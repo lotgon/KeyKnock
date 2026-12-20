@@ -20,11 +20,14 @@ OpenBao keeps the secrets and checks the rights. KeyKnock makes every access vis
 
 ## How it works
 
-```
-your program ──kk run──▶ OpenBao ──"may I? / this happened"──▶ KeyKnock ──▶ window, history
-                            ▲                                      │
-                            └────────── yes / no ──────────────────┘
-```
+![How KeyKnock works: a project keeps names, kk run asks OpenBao for the values, OpenBao asks KeyKnock first](docs/how-it-works.svg)
+
+1. `kk run -- program` reads `keyknock.env` in the project folder. The file has names and places, no values, and lives in git.
+2. For every secret it asks OpenBao, the store on your own PC.
+3. OpenBao asks KeyKnock before it answers. KeyKnock shows a corner window, asks you when the secret is marked so, and writes the history.
+4. Only then the value goes back.
+5. The program starts with the values in its environment.
+6. You, or the AI agent that ran the command, see the program's output with `***` in place of the values.
 
 OpenBao has an [HTTP audit device](https://openbao.org/docs/audit/http/): it reports every request
 before running it and every answer before sending it, and it refuses the request when the report is

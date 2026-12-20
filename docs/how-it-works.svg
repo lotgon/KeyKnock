@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 480" width="900" role="img" aria-labelledby="t d">
+  <title id="t">How KeyKnock works</title>
+  <desc id="d">A project keeps keyknock.env with names and no values. kk run reads the names and asks OpenBao for the values. OpenBao asks KeyKnock first; KeyKnock shows a window, may ask the owner, and writes the history. The values go only into the environment of the started program, and its output shows *** instead of them.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1 L9 5 L1 9" fill="none" stroke="#57606a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .h { font-size: 15px; font-weight: 600; }
+    .s { font-size: 12.5px; }
+    .m { font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; font-size: 11px; }
+    .g .h { fill: #24292f; } .g .s { fill: #57606a; } .g .m { fill: #24292f; }
+    .p .h { fill: #3C3489; } .p .s { fill: #534AB7; } .p .m { fill: #3C3489; }
+    .k .h { fill: #085041; } .k .s { fill: #0F6E56; }
+    .n { font-size: 12px; font-weight: 600; fill: #ffffff; }
+    .l { font-size: 12px; fill: #57606a; }
+    .ar { stroke: #57606a; stroke-width: 1.5; fill: none; }
+  </style>
+
+  <rect x="0.5" y="0.5" width="899" height="479" rx="12" fill="#ffffff" stroke="#d0d7de"/>
+
+  <g class="g">
+    <rect x="30" y="30" width="280" height="150" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text class="h" x="46" y="56">Project folder</text>
+    <text class="s" x="46" y="76">keyknock.env: in git, no values</text>
+    <rect x="42" y="90" width="256" height="74" rx="6" fill="#ffffff" stroke="#d0d7de"/>
+    <text class="m" x="52" y="110">JIRA_URL=https://jira.example.com</text>
+    <text class="m" x="52" y="130">JIRA_USER=kk:acme/jira#user</text>
+    <text class="m" x="52" y="150">JIRA_PASSWORD=kk:acme/jira#password</text>
+  </g>
+
+  <g class="k">
+    <rect x="380" y="65" width="180" height="80" rx="8" fill="#E1F5EE" stroke="#0F6E56"/>
+    <text class="h" x="470" y="99" text-anchor="middle">kk run -- program</text>
+    <text class="s" x="470" y="121" text-anchor="middle">resolves the names</text>
+  </g>
+
+  <g class="p">
+    <rect x="640" y="30" width="230" height="150" rx="8" fill="#EEEDFE" stroke="#534AB7"/>
+    <text class="h" x="656" y="56">OpenBao</text>
+    <text class="s" x="656" y="76">the store, on your own PC</text>
+    <rect x="652" y="90" width="206" height="54" rx="6" fill="#ffffff" stroke="#AFA9EC"/>
+    <text class="m" x="662" y="110">acme/jira</text>
+    <text class="s" x="746" y="110">user, password</text>
+    <text class="m" x="662" y="130">acme/gitlab</text>
+    <text class="s" x="746" y="130">token</text>
+    <text class="s" x="656" y="166">Each secret is stored once</text>
+  </g>
+
+  <g class="k">
+    <rect x="640" y="260" width="230" height="190" rx="8" fill="#E1F5EE" stroke="#0F6E56"/>
+    <text class="h" x="656" y="286">KeyKnock (tray app)</text>
+    <text class="s" x="656" y="306">sees every request first</text>
+    <rect x="652" y="320" width="206" height="114" rx="6" fill="#ffffff" stroke="#9FE1CB"/>
+    <text class="s" x="662" y="342">Corner window for every read</text>
+    <text class="s" x="662" y="364">Question for marked secrets:</text>
+    <text class="s" x="662" y="382">Deny, Allow once, for 1 hour</text>
+    <text class="s" x="662" y="404">History: who, what, when</text>
+    <text class="s" x="662" y="424" font-weight="600">No record, no secret</text>
+  </g>
+
+  <g class="g">
+    <rect x="380" y="260" width="180" height="110" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text class="h" x="470" y="296" text-anchor="middle">Your program</text>
+    <text class="s" x="470" y="320" text-anchor="middle">gets the real values</text>
+    <text class="s" x="470" y="338" text-anchor="middle">in its environment</text>
+  </g>
+
+  <g class="g">
+    <rect x="30" y="260" width="280" height="110" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+    <text class="h" x="46" y="286">You or an AI agent</text>
+    <text class="s" x="46" y="306">run the command, see only its output</text>
+    <rect x="42" y="320" width="256" height="34" rx="6" fill="#ffffff" stroke="#d0d7de"/>
+    <text class="m" x="52" y="341">logged in as bot, password ***</text>
+  </g>
+
+  <line class="ar" x1="312" y1="105" x2="376" y2="105" marker-end="url(#a)"/>
+  <line class="ar" x1="562" y1="90" x2="636" y2="90" marker-end="url(#a)"/>
+  <line class="ar" x1="638" y1="122" x2="564" y2="122" marker-end="url(#a)"/>
+  <line class="ar" x1="755" y1="184" x2="755" y2="256" marker-start="url(#a)" marker-end="url(#a)"/>
+  <line class="ar" x1="470" y1="147" x2="470" y2="256" marker-end="url(#a)"/>
+  <line class="ar" x1="378" y1="315" x2="314" y2="315" marker-end="url(#a)"/>
+
+  <g>
+    <circle cx="344" cy="105" r="11" fill="#57606a"/><text class="n" x="344" y="109" text-anchor="middle">1</text>
+    <circle cx="599" cy="90" r="11" fill="#57606a"/><text class="n" x="599" y="94" text-anchor="middle">2</text>
+    <circle cx="755" cy="220" r="11" fill="#57606a"/><text class="n" x="755" y="224" text-anchor="middle">3</text>
+    <circle cx="601" cy="122" r="11" fill="#57606a"/><text class="n" x="601" y="126" text-anchor="middle">4</text>
+    <circle cx="470" cy="202" r="11" fill="#57606a"/><text class="n" x="470" y="206" text-anchor="middle">5</text>
+    <circle cx="346" cy="315" r="11" fill="#57606a"/><text class="n" x="346" y="319" text-anchor="middle">6</text>
+  </g>
+  <text class="l" x="736" y="224" text-anchor="end">may I?</text>
+  <text class="l" x="774" y="224">yes / no</text>
+
+  <text class="l" x="30" y="412" xml:space="preserve">1 reads the names  ·  2 asks for the values  ·  3 OpenBao asks KeyKnock first</text>
+  <text class="l" x="30" y="432" xml:space="preserve">4 values come back  ·  5 the program starts with them  ·  6 output shows ***</text>
+</svg>
