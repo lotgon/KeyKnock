@@ -68,6 +68,11 @@ Then, with the same `KEYKNOCK_DATA`: `kk import` of a made-up `.env`, `kk set pr
   details. Close an issue only when the owner agrees it is done.
 - Do not create releases, tags, topics or repository settings changes unless the issue asks.
 
+## Language
+
+- The program, its texts, code comments, docs, issues and commit messages are English only.
+  No Russian anywhere in the repository (owner's rule).
+
 ## Talking to the owner
 
 - Russian, short, the result first. Technical terms in English.

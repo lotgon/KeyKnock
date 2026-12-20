@@ -128,7 +128,7 @@ public class WithRealOpenBao
             await Setup.SetClient(owner, data, settings, "stranger", ["infrastructure/jira"]);
             Assert.Equal(["infrastructure/jira", "production/*"], Setup.Clients(data)["proj"]);
 
-            using var client = new BaoClient(settings.Address) { Why = "проверка", Program = "test" };
+            using var client = new BaoClient(settings.Address) { Why = "café check", Program = "test" };
             await client.Login("proj", data.LoadSecret("client-proj"));
             using var stranger = new BaoClient(settings.Address);
             await stranger.Login("stranger", data.LoadSecret("client-stranger"));
@@ -136,7 +136,7 @@ public class WithRealOpenBao
             // an ordinary group: given at once, and recorded
             Assert.Equal("fake-jira", await Read(client, "infrastructure/data/jira"));
             var read = host.History.Last(1)[0];
-            Assert.Equal((AccessKind.Read, "proj", "infrastructure/jira", "test", "проверка"), (read.Kind, read.Who, read.Secret, read.Program, read.Why));
+            Assert.Equal((AccessKind.Read, "proj", "infrastructure/jira", "test", "café check"), (read.Kind, read.Who, read.Secret, read.Program, read.Why));
 
             // not in the client's list: refused by OpenBao, and the owner is not bothered
             Assert.Equal("403", await Read(client, "home/data/x"));

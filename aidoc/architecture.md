@@ -53,7 +53,7 @@ Administrators, SYSTEM.
 
 | Path | What |
 |---|---|
-| `settings.json` | port (8200), hook port (port + 2), language, path of `bao.exe`, answer time in seconds (60), groups |
+| `settings.json` | port (8200), hook port (port + 2), path of `bao.exe`, answer time in seconds (60), groups |
 | `clients.json` | client name → list of secret paths it may read |
 | `keys\seal.bin`, `keys\tray.bin`, `keys\client-<name>.bin` | seal key, password of the tray user, password of each client; encrypted with DPAPI for the Windows user |
 | `history.jsonl` | one JSON line per event: Time, Kind, Who, Secret, Program, Why, Until. Never a value |
@@ -87,7 +87,7 @@ change; `KEYKNOCK_OWNER_PASSWORD` exists for scripts and tests only.
 | `src/KeyKnock.Core/EnvFile.cs` | `.env` parsing, "looks like a secret" rule, `OutputMask` |
 | `src/KeyKnock.Core/CallerProgram.cs` | process name by local TCP port |
 | `src/KeyKnock/Program.cs` | tray icon and menu: History, OpenBao page, Cancel the 1-hour permissions, Start with Windows, Exit |
-| `src/KeyKnock/Windows.cs` | texts (English, Russian), `CornerForm`, `AskForm`, `HistoryForm` |
+| `src/KeyKnock/Windows.cs` | texts, `CornerForm`, `AskForm`, `HistoryForm` |
 | `src/kk/Program.cs` | the `kk` commands |
 | `tests/KeyKnock.Tests/Tests.cs` | unit tests and one test against a real OpenBao |
 
@@ -113,4 +113,4 @@ store is reused whatever project brought it. The guide for people is `docs/from-
 - **Question window**: centre, topmost, countdown; buttons Deny (default), Allow once, This secret
   for 1 hour, All of the group for 1 hour. No click within the answer time = no answer = refused.
 - **History window**: newest first, with a text filter.
-- Language: English or Russian, from `settings.json` or the Windows UI language.
+- All texts are in English. There is no localization.

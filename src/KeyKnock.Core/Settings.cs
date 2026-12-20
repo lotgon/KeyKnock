@@ -13,7 +13,6 @@ public sealed class Settings
 {
     public int Port { get; set; } = 8200;
     public int HookPort { get; set; } = 8202;
-    public string Language { get; set; } = "";
     public string BaoPath { get; set; } = "";
     public int AnswerSeconds { get; set; } = 60;
     public List<Group> Groups { get; set; } = [new("production", true), new("infrastructure", false), new("home", false)];

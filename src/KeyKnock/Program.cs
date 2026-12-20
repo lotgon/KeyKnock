@@ -15,7 +15,7 @@ static class Program
         var data = new DataFolder();
         if (!data.IsSetUp)
         {
-            MessageBox.Show(T.S($"KeyKnock is not set up yet.\nRun in a terminal:  kk setup\n\nData folder: {data.Root}", $"KeyKnock ещё не настроен.\nЗапустите в терминале:  kk setup\n\nПапка данных: {data.Root}"), "KeyKnock");
+            MessageBox.Show($"KeyKnock is not set up yet.\nRun in a terminal:  kk setup\n\nData folder: {data.Root}", "KeyKnock");
             return;
         }
         Application.Run(new TrayContext(data));
@@ -37,19 +37,18 @@ sealed class TrayContext : ApplicationContext
     public TrayContext(DataFolder data)
     {
         _settings = data.LoadSettings();
-        if (_settings.Language is "ru" or "en") T.Russian = _settings.Language == "ru";
         _host = new KeyKnockHost(data, _settings);
         _ = _corner.Handle; // created now, so that background threads can post to the window
 
-        var autostart = new ToolStripMenuItem(T.S("Start with Windows", "Запускать вместе с Windows")) { Checked = Autostart, CheckOnClick = true };
+        var autostart = new ToolStripMenuItem("Start with Windows") { Checked = Autostart, CheckOnClick = true };
         autostart.Click += (_, _) => Autostart = autostart.Checked;
         var menu = new ContextMenuStrip();
-        menu.Items.Add(T.S("History", "История"), null, (_, _) => ShowHistory());
-        menu.Items.Add(T.S("Secrets and rights (OpenBao page)", "Пароли и права (страница OpenBao)"), null, (_, _) => Process.Start(new ProcessStartInfo(_settings.Address + "/ui/") { UseShellExecute = true }));
-        menu.Items.Add(T.S("Cancel the 1-hour permissions", "Отменить разрешения на час"), null, (_, _) => _host.ForgetGrants());
+        menu.Items.Add("History", null, (_, _) => ShowHistory());
+        menu.Items.Add("Secrets and rights (OpenBao page)", null, (_, _) => Process.Start(new ProcessStartInfo(_settings.Address + "/ui/") { UseShellExecute = true }));
+        menu.Items.Add("Cancel the 1-hour permissions", null, (_, _) => _host.ForgetGrants());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(autostart);
-        menu.Items.Add(T.S("Exit", "Выход"), null, (_, _) => Exit());
+        menu.Items.Add("Exit", null, (_, _) => Exit());
         _tray = new NotifyIcon { Icon = _icon, Text = "KeyKnock", ContextMenuStrip = menu, Visible = true };
         _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowHistory(); };
 
@@ -74,7 +73,7 @@ sealed class TrayContext : ApplicationContext
         try { await _host.Start(); }
         catch (Exception e)
         {
-            MessageBox.Show(T.S("KeyKnock could not start OpenBao:\n", "KeyKnock не смог запустить OpenBao:\n") + e.Message, "KeyKnock", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show("KeyKnock could not start OpenBao:\n" + e.Message, "KeyKnock", MessageBoxButtons.OK, MessageBoxIcon.Error);
             await Close();
         }
     }
@@ -96,7 +95,7 @@ sealed class TrayContext : ApplicationContext
 
     void Exit()
     {
-        var text = T.S("While KeyKnock is closed, nobody gets any secret. Exit?", "Пока KeyKnock закрыт, пароли не получит никто. Выйти?");
+        var text = "While KeyKnock is closed, nobody gets any secret. Exit?";
         if (MessageBox.Show(text, "KeyKnock", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) _ = Close();
     }
 

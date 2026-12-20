@@ -1,29 +1,24 @@
-using System.Globalization;
 using System.Runtime.InteropServices;
 
 namespace KeyKnock.Tray;
 
-/// <summary>Texts of the windows, English or Russian.</summary>
+/// <summary>Texts of the windows.</summary>
 static class T
 {
-    public static bool Russian = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ru";
-
-    public static string S(string english, string russian) => Russian ? russian : english;
-
     public static string Kind(AccessEvent e) => e.Kind switch
     {
-        AccessKind.Read => S("read", "прочитал"),
-        AccessKind.NotFound => S("asked for a missing secret", "запросил несуществующий"),
-        AccessKind.Ask => S("asks permission", "просит разрешение"),
-        AccessKind.Allowed => e.Until is { } u ? S($"allowed until {u:HH:mm}", $"разрешено до {u:HH:mm}") : S("allowed once", "разрешено один раз"),
-        AccessKind.AllowedByGrant => S($"allowed earlier, until {e.Until:HH:mm}", $"разрешено ранее, до {e.Until:HH:mm}"),
-        AccessKind.Denied => S("DENIED", "ЗАПРЕЩЕНО"),
-        AccessKind.NoAnswer => S("no answer, not given", "нет ответа, не выдано"),
-        AccessKind.Refused => S("REFUSED, no rights", "ОТКАЗАНО, нет прав"),
-        AccessKind.Write => S("changed", "изменил"),
-        AccessKind.Delete => S("deleted", "удалил"),
-        AccessKind.LoginFailed => S("wrong password at login", "неверный пароль при входе"),
-        _ => S("changed the settings", "изменил настройки"),
+        AccessKind.Read => "read",
+        AccessKind.NotFound => "asked for a missing secret",
+        AccessKind.Ask => "asks permission",
+        AccessKind.Allowed => e.Until is { } u ? $"allowed until {u:HH:mm}" : "allowed once",
+        AccessKind.AllowedByGrant => $"allowed earlier, until {e.Until:HH:mm}",
+        AccessKind.Denied => "DENIED",
+        AccessKind.NoAnswer => "no answer, not given",
+        AccessKind.Refused => "REFUSED, no rights",
+        AccessKind.Write => "changed",
+        AccessKind.Delete => "deleted",
+        AccessKind.LoginFailed => "wrong password at login",
+        _ => "changed the settings",
     };
 
     public static Color Color(AccessKind kind) => kind switch
@@ -103,7 +98,7 @@ sealed class CornerForm : Form
         foreach (var (item, count) in _rows)
         {
             var title = item.Secret.Length > 0 ? item.Secret : item.Who;
-            var who = $"{item.Who} {T.Kind(item)}" + (count > 1 ? T.S($", {count} times", $", {count} раз(а)") : "") + (item.Program.Length > 0 ? $"  ·  {item.Program}" : "");
+            var who = $"{item.Who} {T.Kind(item)}" + (count > 1 ? $", {count} times" : "") + (item.Program.Length > 0 ? $"  ·  {item.Program}" : "");
             const TextFormatFlags flags = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
             TextRenderer.DrawText(e.Graphics, title, _bold, new Rectangle(X(14), X(y), X(440), X(24)), Color.White, flags);
             TextRenderer.DrawText(e.Graphics, who, _normal, new Rectangle(X(14), X(y + 24), X(370), X(22)), T.Color(item.Kind), flags);
@@ -124,7 +119,7 @@ sealed class AskForm : Form
     {
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
-        Text = T.S($"KeyKnock: {e.Who} asks for a secret", $"KeyKnock: {e.Who} просит пароль");
+        Text = $"KeyKnock: {e.Who} asks for a secret";
         Font = new Font("Segoe UI", 10);
         ClientSize = new Size(640, 292);
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -136,19 +131,18 @@ sealed class AskForm : Form
         Controls.Add(new Label { Text = e.Secret, Font = new Font("Segoe UI Semibold", 13), Location = new Point(20, 16), Size = new Size(600, 30), AutoEllipsis = true, UseMnemonic = false });
         Controls.Add(new Label
         {
-            Text = T.S($"Who: {e.Who}", $"Кто: {e.Who}") + (e.Program.Length > 0 ? T.S($"     Program: {e.Program}", $"     Программа: {e.Program}") : "")
-                + "\n" + (e.Why.Length > 0 ? T.S($"Why (as the program says): {e.Why}", $"Зачем (со слов программы): {e.Why}") : T.S("The program gave no reason.", "Программа не назвала причину.")),
+            Text = $"Who: {e.Who}" + (e.Program.Length > 0 ? $"     Program: {e.Program}" : "")
+                + "\n" + (e.Why.Length > 0 ? $"Why (as the program says): {e.Why}" : "The program gave no reason."),
             Location = new Point(20, 54), Size = new Size(600, 70), UseMnemonic = false,
         });
 
-        var deny = Button(T.S("Deny", "Запретить"), Answer.Deny, 20, 136, 290);
-        Button(T.S("Allow once", "Разрешить один раз"), Answer.Once, 330, 136, 290);
-        Button(T.S("Allow this secret for 1 hour", "Этот пароль на 1 час"), Answer.SecretForAnHour, 20, 186, 290);
-        Button(T.S($"Allow all of {group} for 1 hour", $"Всё из {group} на 1 час"), Answer.GroupForAnHour, 330, 186, 290);
+        var deny = Button("Deny", Answer.Deny, 20, 136, 290);
+        Button("Allow once", Answer.Once, 330, 136, 290);
+        Button("Allow this secret for 1 hour", Answer.SecretForAnHour, 20, 186, 290);
+        Button($"Allow all of {group} for 1 hour", Answer.GroupForAnHour, 330, 186, 290);
         Controls.Add(new Label
         {
-            Text = T.S($"\"For 1 hour\" applies to {e.Who} only and ends when KeyKnock is closed. No answer in {seconds} s means no.",
-                $"«На 1 час» действует только для {e.Who} и сбрасывается при закрытии KeyKnock. Нет ответа {seconds} с = отказ."),
+            Text = $"\"For 1 hour\" applies to {e.Who} only and ends when KeyKnock is closed. No answer in {seconds} s means no.",
             Location = new Point(20, 240), Size = new Size(600, 44), ForeColor = SystemColors.GrayText, Font = new Font("Segoe UI", 9), UseMnemonic = false,
         });
 
@@ -176,7 +170,7 @@ sealed class HistoryForm : Form
 {
     readonly History _history;
     readonly ListView _list = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, GridLines = true };
-    readonly TextBox _filter = new() { Dock = DockStyle.Top, PlaceholderText = T.S("Filter: client, secret, program...", "Фильтр: кто, пароль, программа...") };
+    readonly TextBox _filter = new() { Dock = DockStyle.Top, PlaceholderText = "Filter: client, secret, program..." };
     List<AccessEvent> _events = [];
 
     public HistoryForm(History history, Icon icon)
@@ -184,12 +178,12 @@ sealed class HistoryForm : Form
         _history = history;
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
-        Text = T.S("KeyKnock: history", "KeyKnock: история");
+        Text = "KeyKnock: history";
         Icon = icon;
         Font = new Font("Segoe UI", 9.5f);
         ClientSize = new Size(1040, 600);
         StartPosition = FormStartPosition.CenterScreen;
-        foreach (var (name, width) in new[] { (T.S("Time", "Время"), 140), (T.S("Who", "Кто"), 130), (T.S("What", "Что"), 220), (T.S("Secret", "Пароль"), 250), (T.S("Program", "Программа"), 110), (T.S("Why", "Зачем"), 400) })
+        foreach (var (name, width) in new[] { ("Time", 140), ("Who", 130), ("What", 220), ("Secret", 250), ("Program", 110), ("Why", 400) })
             _list.Columns.Add(name, width);
         Controls.Add(_list);
         Controls.Add(_filter);

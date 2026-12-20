@@ -14,6 +14,6 @@ Hard rules (details in [aidoc/working-rules.md](aidoc/working-rules.md)):
 - Never press Allow or Deny in a KeyKnock window, and never type the owner password or the
   recovery key: these belong to the owner.
 - No command, log or history line may ever print a secret value.
-- Talk to the owner in Russian, briefly; technical terms stay in English. Code, comments, docs,
-  issues and commit messages are in English.
+- Talk to the owner in Russian, briefly; technical terms stay in English. Everything in the
+  repository is English only: program texts, code, comments, docs, issues, commit messages.
 - Ask before `git push`. Update `aidoc/` in the same change when the design or the status changes.

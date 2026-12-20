@@ -25,7 +25,7 @@ Last updated: 2026-12-21. Update this file in the same commit as the work.
 - **Nobody has clicked a button in the question window.** The window was on screen (found by
   enumerating windows: visible, topmost, foreground, centre) three times and ran out each time.
 - **Nobody confirmed seeing the corner window** of the C# app. Only its code path ran.
-- The Russian texts on screen, the history window, the tray menu items, "Start with Windows".
+- The history window, the tray menu items, "Start with Windows".
 - A question that waits longer than 70 seconds.
 - A long run (days), sleep and wake of the PC, several questions at once from different clients.
 - OpenBao versions other than 2.7.4.
