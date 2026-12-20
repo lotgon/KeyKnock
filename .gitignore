@@ -1,0 +1,11 @@
+bin/
+obj/
+publish/
+*.user
+.vs/
+# never commit anything a running KeyKnock creates
+data/
+*.key
+*.snap
+*.env
+*.log
