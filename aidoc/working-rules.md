@@ -1,0 +1,77 @@
+# Working rules: build, test, demo, safety, git
+
+## Build and test
+
+Needs the .NET 10 SDK and Windows. `TreatWarningsAsErrors` is on.
+
+```powershell
+dotnet build
+$env:KEYKNOCK_BAO = "C:\path\to\bao.exe"; dotnet test
+dotnet publish src/kk -c Release -o publish; dotnet publish src/KeyKnock -c Release -o publish
+```
+
+- Without `KEYKNOCK_BAO` the test against a real OpenBao is skipped: a green run then proves
+  little. Always run with it before saying "tests pass".
+- `bao.exe` is not in the repository. Download the Windows zip from the OpenBao releases and
+  verify the GPG signature and the checksum before using it. Keep it outside the repository.
+- The integration test uses random ports and a temporary data folder, and deletes it afterwards.
+- `publish/`, `bin/`, `obj/`, `*.env`, `*.log`, `*.key`, `*.snap` are git-ignored on purpose.
+
+## Demo on made-up data
+
+Never use the real data folder for a demo. Use a temporary folder and made-up values:
+
+```powershell
+$env:KEYKNOCK_DATA = "<temporary folder>\kkdemo"
+$env:KEYKNOCK_BAO = "C:\path\to\bao.exe"
+$env:KEYKNOCK_OWNER_PASSWORD = "made-up-owner-password"   # demo and tests only
+publish\kk.exe setup
+publish\KeyKnock.exe          # start it in the background; it keeps running
+```
+
+Then, with the same `KEYKNOCK_DATA`: `kk import` of a made-up `.env`, `kk set production/demo-server`
+(pipe a made-up value), `kk client set ...`, `kk run -- <program>`.
+
+- The default ports are 8200, 8201, 8202. Only one KeyKnock can use them: before a new demo check
+  that no `KeyKnock.exe` or `bao.exe` is left (`tasklist`), and ask the owner to close a running
+  one from the tray menu, or stop a demo process you started yourself.
+- Stop only processes you started, after checking what they are. Never stop the owner's real
+  KeyKnock.
+- After the first start a new kv group needs a moment: retry a failed first write.
+- A question window that nobody answers closes after the answer time; the read is then refused
+  and the history gets `NoAnswer`. That is correct behaviour, not a failure.
+- You cannot see the screen. A window "exists" (found by enumerating the windows of the process)
+  is not the same as "the owner saw it". Say which of the two was checked.
+
+## Safety rules
+
+- **Never press a button in the question window** and never answer it by any other means. The
+  point of the product is that the owner decides. Tests may inject answers through
+  `KeyKnockHost.Ask`.
+- **Never type or ask for the owner password or the recovery key** of a real installation. The
+  owner runs `kk setup` for the real store himself.
+- **Real secrets**: the owner keeps them in his own stores outside this repository. Do not read,
+  move or import them until the owner says so, and then one project at a time.
+- **No secret values** in the history, logs, console output, test names, commit messages, issues.
+  A test that handles values checks that the history file does not contain them.
+- **Public repository**: nothing that identifies the owner's servers, employer, projects or
+  network. Examples use generic names (`project-a`, `jira.example.com`).
+- Do not weaken a check to make a test pass. A read that cannot be recorded must stay refused.
+
+## Git and GitHub
+
+- Branch `main`. Commit author is the repository owner's GitHub identity already set in the local
+  git config of this clone; do not change it.
+- Commit messages in English, what and why; end with the `Co-Authored-By` line of the assistant.
+- Commit locally when a piece of work is done and verified. **Ask before `git push`.**
+- Issues, their comments and pull requests are public. Write them in English, without private
+  details. Close an issue only when the owner agrees it is done.
+- Do not create releases, tags, topics or repository settings changes unless the issue asks.
+
+## Talking to the owner
+
+- Russian, short, the result first. Technical terms in English.
+- Say honestly what was verified and how, and what was not. "The test passes" and "the owner saw
+  the window" are different statements.
+- The owner often dictates by voice: when a word makes no sense, think what it sounds like.
+- Do not invent requirements. What the owner did not ask for goes into an issue as a proposal.

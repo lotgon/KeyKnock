@@ -1,0 +1,31 @@
+# aidoc: project knowledge for the AI assistant
+
+These files are written for the AI that continues the work. Documentation for people is
+`README.md` and `docs/`.
+
+| File | What is in it | Read it when |
+|---|---|---|
+| [goals.md](goals.md) | What the owner wants, in the owner's order of importance; what is out of scope | always, first |
+| [architecture.md](architecture.md) | How KeyKnock is built: processes, the audit hook, data folder, users and rights, code map, `kk` commands | before touching code |
+| [openbao-notes.md](openbao-notes.md) | Facts about OpenBao that were checked by experiment, and traps | before changing anything that talks to OpenBao |
+| [decisions.md](decisions.md) | Decisions already made and the alternatives that were rejected, with reasons | before proposing a different approach |
+| [status.md](status.md) | What works, what was verified and how, what was never verified, known defects, the list of issues | at the start of a task |
+| [working-rules.md](working-rules.md) | Build, test, demo on made-up data, safety rules, git rules | before running anything |
+| [related-projects.md](related-projects.md) | Similar tools, what to borrow from them, how to make the project findable | for features and publicity work |
+
+## How to work on an issue
+
+1. `gh issue view <n> --repo lotgon/KeyKnock`.
+2. Read `goals.md` and the files the issue names.
+3. Do only what the issue asks. A good idea outside it becomes a new issue, not extra code.
+4. Verify on made-up data (see `working-rules.md`). Say plainly what was verified and what was not.
+5. Update `status.md` (and other files here when the design changed) in the same commit.
+6. Commit locally. Ask the owner before pushing and before closing the issue.
+
+## Things that must stay true
+
+- **No record, no secret.** A read that KeyKnock could not write to the history gives no value.
+- **Every access is shown.** A corner window for each read, by any client.
+- **The owner decides.** For groups that ask, nothing is given without the owner's click.
+- **No values anywhere** except inside OpenBao and in the environment of the program that asked.
+- **Open source only**, and everything runs on the owner's own computer.

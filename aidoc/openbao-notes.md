@@ -1,0 +1,62 @@
+# OpenBao: checked facts and traps
+
+Everything here was checked by experiment with OpenBao 2.7.4 on Windows (and partly in Docker),
+unless a line says otherwise. Check again when the OpenBao version changes.
+
+## The `http` audit device
+
+- Declared in the config file: `audit "http" "<name>" { options { uri = ..., headers = <JSON> } }`.
+  Header values may be `env://NAME` or `file://path`.
+- It sends a `type=request` record before running a request and a `type=response` record before
+  sending the answer. Several records can come in one POST, one JSON per line.
+- Records hold no secret values (they are HMAC'd). Useful fields: `type`, `error`,
+  `auth.display_name` (`userpass-<name>`, `token-<name>`, `root`), `request.id`, `request.path`,
+  `request.operation`, `request.headers`, `request.remote_port`, `response.data`.
+- Request headers appear in records only after
+  `POST sys/config/auditing/request-headers/<Name>` with `{"hmac": false}`.
+- **When it is the only audit device and the hook does not answer 200, OpenBao answers the client
+  with HTTP 500 and gives nothing.** Checked for: hook closed (connection refused), hook answers
+  non-200.
+- **The hook may hold the `request` record.** Held for 70 seconds: the read then returned 200 with
+  the value. A second read by another client during the hold took 6 ms: nothing else is blocked.
+  **Longer than 70 seconds was never tested.**
+- Hook answers 403 at the `request` stage: the client gets 500 `internal error`, no value. After
+  that OpenBao sends the request and response records of that request once more, so decisions
+  must be cached by `request.id`.
+- OpenBao starts fine while the hook is closed; reads work as soon as the hook is back.
+
+## Seal, storage, backup
+
+- `seal "static" { current_key = "env://NAME" current_key_id = ... }` with a 32-byte hex key:
+  OpenBao unseals by itself after a restart (about 200 ms). The key must not be in the config file.
+- `storage "raft"` on a single node needs `cluster_addr` (KeyKnock uses port + 1).
+- Backup: `GET sys/storage/raft/snapshot` (the tray user has this right). A snapshot of a small
+  store was 23 KB and contained no plain value.
+- Restore: start an **empty** instance with the **same seal key**, then
+  `POST sys/storage/raft/snapshot-force` with the snapshot. Checked: the value was readable again.
+  So a backup is useless without the seal key: the key has to be kept with the backup, protected
+  by something only the owner knows.
+- A new kv mount needs a moment before it accepts writes (the test retries).
+
+## Control Groups: do not use
+
+- They exist in OpenBao since 2.7.0 (`control_group` in an ACL policy; the request returns a
+  wrapping token, an approver calls `sys/control-group/authorize`, the requester unwraps).
+  The flow works in small experiments.
+- In the real demo with the tray app, after two questions that nobody answered, **OpenBao froze
+  completely**, including `sys/health`, while the hook itself answered in 3 ms. Separate
+  experiments with a simple hook did not reproduce it. **The cause was never found.**
+- A call to `auth/token/revoke-accessor` for an unanswered request never returned in one test.
+- The API cannot list pending requests, and the OpenBao UI has no approval page.
+- KeyKnock therefore decides in the audit hook. This is also simpler: one step for the client
+  instead of wrap, wait, unwrap.
+
+## Other facts
+
+- OpenBao has no events subsystem (`sys/events` does not exist), so audit devices are the only
+  hook. (From reading the repository and docs, not from an experiment.)
+- The Windows build needs no Docker. Verify a download: GPG signature of `checksums.txt` and the
+  SHA-256 of the zip.
+- OpenBao's web UI at `http://127.0.0.1:8200/ui` works; the owner logs in with user `owner`.
+- A file audit device was used in early experiments; with a refused read the record has
+  `error` set and no value.
