@@ -27,7 +27,7 @@ OpenBao keeps the secrets and checks the rights. KeyKnock makes every access vis
 3. OpenBao asks KeyKnock before it answers. KeyKnock shows a corner window, asks you when the secret is marked so, and writes the history.
 4. Only then the value goes back.
 5. The program starts with the values in its environment.
-6. You, or the AI agent that ran the command, see the program's output with `***` in place of the values.
+6. The program's output passes through `kk`, which replaces the exact values with `***`. So you, or the AI agent that ran the command, see the output without them. This is a courtesy, not a guarantee: see [What it does not do](#what-it-does-not-do).
 
 OpenBao has an [HTTP audit device](https://openbao.org/docs/audit/http/): it reports every request
 before running it and every answer before sending it, and it refuses the request when the report is
