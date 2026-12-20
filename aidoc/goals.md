@@ -23,6 +23,10 @@ The owner's statements below are translated from Russian.
 6. **One central store** instead of many `.env` files. The owner's remark about the files: a scope
    per project is good, "but the scopes often overlap": the same password sits in several files.
    So: a value is stored once, several projects point to it, each with its own list.
+   Clarified later by the owner: **a secret belongs to a service of a company, not to a project.**
+   "I simply have a Jira that I work with; fifteen projects use it, and I want it to be global."
+   The owner expects to store it as company / service, with several accounts of one service
+   where needed (a read-only viewer and an admin).
 7. **Backups are made regularly and by themselves.** "So that I do not have to think whether
    backups are made." Includes a check that a backup can really be restored.
 8. **A convenient way to look at what is there**: the structure of the secrets (not the values),
@@ -30,6 +34,13 @@ The owner's statements below are translated from Russian.
 9. **A trace that an intruder cannot erase.** "A hacker gets a password, but he cannot delete the
    notification that he accessed it", for example because a copy was already sent to an outside
    place (a monitoring server, a Telegram chat).
+
+10. **One committed file per project that lists every variable the project may use**, the same
+    for everybody on the team. No values in it. Each person's own KeyKnock resolves the names to
+    that person's own credentials. Plain `.env` files with values are not used any more.
+    This file is the **single place** where a project's variables are listed: documentation and
+    AI skills of the project use the variable names and point to this file, instead of each
+    skill describing its own variables ("otherwise it is blurred across the skills").
 
 ## Limits set by the owner
 

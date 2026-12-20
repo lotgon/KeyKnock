@@ -49,8 +49,14 @@ The README says so in its status note; keep that note true.
 
 ## Issues
 
-Suggested order: 1 and 2 first, then 3, then 4 → 5 → 6, then 11 when the owner says go.
-7, 8, 9, 10 are independent of the backup work; 10 needs 9.
+Suggested order: 1, then **12** (it changes names, clients and the project file, so do it before
+the owner's live check and before anything is documented further), then 2 and 3, then
+4 → 5 → 6, then 11 when the owner says go. 7, 8, 9, 10 are independent of the backup work;
+10 needs 9.
+
+**The design in `architecture.md` and the guide in `docs/` describe the code as it is now**
+(groups by sensitivity, one client per project). The owner changed that: see the section
+"Changed on 2026-12-21" in `decisions.md` and issue 12.
 
 | # | Issue | Needs |
 |---|---|---|
@@ -64,4 +70,5 @@ Suggested order: 1 and 2 first, then 3, then 4 → 5 → 6, then 11 when the own
 | [8](https://github.com/lotgon/KeyKnock/issues/8) | `kk run`: mask encoded forms, refuse dangerous variables | |
 | [9](https://github.com/lotgon/KeyKnock/issues/9) | First release: screenshots, zip, build from a tag | 2, 4, 5 |
 | [10](https://github.com/lotgon/KeyKnock/issues/10) | Announcement drafts for the owner to publish | 9 |
-| [11](https://github.com/lotgon/KeyKnock/issues/11) | First real use: setup by the owner, moving projects from `.env` | 2, 4, 5 and the owner's "go" |
+| [11](https://github.com/lotgon/KeyKnock/issues/11) | First real use: setup by the owner, moving projects from `.env` | 2, 4, 5, 12 and the owner's "go" |
+| [12](https://github.com/lotgon/KeyKnock/issues/12) | Secrets by company and service, shared project file, one default account | |
