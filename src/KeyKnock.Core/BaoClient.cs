@@ -1,0 +1,79 @@
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+
+namespace KeyKnock;
+
+public sealed class BaoException(int status, string message) : Exception(message)
+{
+    public int Status { get; } = status;
+}
+
+/// <summary>The few OpenBao API calls KeyKnock needs.</summary>
+public sealed class BaoClient(string address) : IDisposable
+{
+    public const string WhyHeader = "X-KeyKnock-Why";
+    public const string ProgramHeader = "X-KeyKnock-Program";
+
+    // No proxy: the address is always this computer.
+    readonly HttpClient _http = new(new SocketsHttpHandler { UseProxy = false }) { BaseAddress = new Uri(address + "/v1/"), Timeout = TimeSpan.FromMinutes(5) };
+
+    public string? Token { get; set; }
+    public string? Why { get; set; }
+    public string? Program { get; set; }
+
+    public async Task<(int Status, JsonNode? Body)> Send(HttpMethod method, string path, object? body = null, CancellationToken ct = default)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        if (Token != null) request.Headers.Add("X-Vault-Token", Token);
+        // Header values must be ASCII, so the text travels percent-encoded.
+        if (Why != null) request.Headers.Add(WhyHeader, Uri.EscapeDataString(Why));
+        if (Program != null) request.Headers.Add(ProgramHeader, Uri.EscapeDataString(Program));
+        if (body != null) request.Content = JsonContent.Create(body, new MediaTypeHeaderValue("application/json"));
+        using var response = await _http.SendAsync(request, ct);
+        var text = await response.Content.ReadAsStringAsync(ct);
+        JsonNode? json = null;
+        if (text.Length > 0) try { json = JsonNode.Parse(text); } catch (System.Text.Json.JsonException) { }
+        return ((int)response.StatusCode, json);
+    }
+
+    /// <summary>Sends the request and throws unless it succeeded. The message never contains the sent values.</summary>
+    public async Task<JsonNode?> Must(HttpMethod method, string path, object? body = null, CancellationToken ct = default)
+    {
+        var (status, json) = await Send(method, path, body, ct);
+        if (status < 300) return json;
+        var errors = json?["errors"] is JsonArray a ? string.Join("; ", a.Select(x => x?.ToString().Trim())) : "";
+        throw new BaoException(status, $"{method} {path}: {status} {errors}");
+    }
+
+    public Task<JsonNode?> Get(string path, CancellationToken ct = default) => Must(HttpMethod.Get, path, null, ct);
+    public Task<JsonNode?> Post(string path, object? body = null, CancellationToken ct = default) => Must(HttpMethod.Post, path, body ?? new { }, ct);
+
+    public async Task Login(string user, string password, CancellationToken ct = default)
+    {
+        Token = null;
+        var r = await Post($"auth/userpass/login/{Uri.EscapeDataString(user)}", new { password }, ct);
+        Token = (string?)r?["auth"]?["client_token"] ?? throw new InvalidOperationException("OpenBao returned no token");
+    }
+
+    /// <summary>501 not initialized, 503 sealed, 200 ready, 0 no connection.</summary>
+    public async Task<int> Health(CancellationToken ct = default)
+    {
+        try { using var r = await _http.GetAsync("sys/health", ct); return (int)r.StatusCode; }
+        catch (HttpRequestException) { return 0; }
+    }
+
+    public async Task WaitFor(int[] health, TimeSpan limit, CancellationToken ct = default)
+    {
+        var end = DateTime.UtcNow + limit;
+        while (true)
+        {
+            var last = await Health(ct);
+            if (Array.IndexOf(health, last) >= 0) return;
+            if (DateTime.UtcNow > end) throw new TimeoutException($"OpenBao did not become ready (health {last})");
+            await Task.Delay(100, ct);
+        }
+    }
+
+    public void Dispose() => _http.Dispose();
+}

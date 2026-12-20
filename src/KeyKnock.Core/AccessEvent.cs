@@ -1,0 +1,91 @@
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+
+namespace KeyKnock;
+
+[JsonConverter(typeof(JsonStringEnumConverter<AccessKind>))]
+public enum AccessKind { Read, NotFound, Ask, Allowed, AllowedByGrant, Denied, NoAnswer, Refused, Write, Delete, LoginFailed, Admin }
+
+/// <summary>One line of the history. It never holds a secret value.</summary>
+public sealed partial record AccessEvent(DateTimeOffset Time, AccessKind Kind, string Who, string Secret, string Program = "", string Why = "")
+{
+    /// <summary>OpenBao's id of the request: the same in its "before" and "after" records.</summary>
+    [JsonIgnore] public string? RequestId { get; init; }
+    [JsonIgnore] public int RemotePort { get; init; }
+
+    /// <summary>For a permission "for an hour": when it ends.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DateTimeOffset? Until { get; init; }
+
+    public const string TrayUser = "keyknock";
+
+    /// <summary>Turns an OpenBao audit record into a history line, or null when there is nothing to show.</summary>
+    public static AccessEvent? FromAudit(JsonNode? audit)
+    {
+        if ((string?)audit?["type"] != "response" || audit["request"] is not JsonNode request) return null;
+        var path = (string?)request["path"] ?? "";
+        var operation = (string?)request["operation"] ?? "";
+        var failed = !string.IsNullOrEmpty((string?)audit["error"]);
+        var who = UserPrefix().Replace((string?)audit["auth"]?["display_name"] ?? "", "");
+        var wrap = audit["response"]?["wrap_info"];
+        AccessKind kind;
+        string secret;
+
+        if (LoginPath().Match(path) is { Success: true } login)
+        {
+            if (!failed) return null;
+            (kind, secret, who) = (AccessKind.LoginFailed, "", login.Groups[1].Value);
+        }
+        else if (SecretPath().Match(path) is { Success: true } m && !path.StartsWith("sys/") && !path.StartsWith("auth/") && !path.StartsWith("identity/"))
+        {
+            secret = m.Groups[1].Value + "/" + m.Groups[3].Value;
+            var values = m.Groups[2].Value == "data";
+            if (operation is "list" or "help" || (!values && operation == "read")) { if (!failed) return null; kind = AccessKind.Refused; }
+            else if (failed) kind = AccessKind.Refused;
+            else if (wrap != null) kind = AccessKind.Read; // a wrapped answer hands the secret over too
+            else if (operation == "read") kind = audit["response"]?["data"]?["data"] == null ? AccessKind.NotFound : AccessKind.Read;
+            else kind = operation == "delete" || m.Groups[2].Value is "delete" or "destroy" ? AccessKind.Delete : AccessKind.Write;
+        }
+        else if (operation is "create" or "update" or "delete" or "patch" ? AdminPath().IsMatch(path) : path.StartsWith("sys/storage/raft/snapshot"))
+        {
+            if (who == TrayUser) return null;
+            (kind, secret) = (failed ? AccessKind.Refused : AccessKind.Admin, path);
+        }
+        else return null;
+
+        return new AccessEvent(DateTimeOffset.Now, kind, who.Length > 0 ? who : "?", secret, Header(request, BaoClient.ProgramHeader), Header(request, BaoClient.WhyHeader))
+        {
+            RequestId = (string?)request["id"],
+            RemotePort = (int?)request["remote_port"] ?? 0,
+        };
+    }
+
+    /// <summary>A read of secret values that is about to run: OpenBao's "request" record. Null for anything else.</summary>
+    public static AccessEvent? Upcoming(JsonNode? audit)
+    {
+        if ((string?)audit?["type"] != "request" || audit["request"] is not JsonNode request) return null;
+        // A request OpenBao refuses by itself (no rights, bad token) is not worth a question.
+        if (!string.IsNullOrEmpty((string?)audit["error"]) || (string?)request["operation"] != "read") return null;
+        var path = (string?)request["path"] ?? "";
+        if (SecretPath().Match(path) is not { Success: true } m || m.Groups[2].Value != "data" || path.StartsWith("sys/") || path.StartsWith("auth/") || path.StartsWith("identity/")) return null;
+        var who = UserPrefix().Replace((string?)audit["auth"]?["display_name"] ?? "", "");
+        return new AccessEvent(DateTimeOffset.Now, AccessKind.Ask, who.Length > 0 ? who : "?", m.Groups[1].Value + "/" + m.Groups[3].Value, Header(request, BaoClient.ProgramHeader), Header(request, BaoClient.WhyHeader))
+        {
+            RequestId = (string?)request["id"],
+            RemotePort = (int?)request["remote_port"] ?? 0,
+        };
+    }
+
+    static string Header(JsonNode request, string name)
+    {
+        var text = (string?)(request["headers"]?[name.ToLowerInvariant()] as JsonArray)?.FirstOrDefault() ?? "";
+        text = Spaces().Replace(Uri.UnescapeDataString(text), " ").Trim();
+        return text.Length > 300 ? text[..300] : text;
+    }
+
+    [GeneratedRegex(@"^userpass-")] private static partial Regex UserPrefix();
+    [GeneratedRegex(@"^auth/[^/]+/login/(.+)$")] private static partial Regex LoginPath();
+    [GeneratedRegex(@"^([^/]+)/(data|metadata|delete|undelete|destroy|subkeys)/(.*)$")] private static partial Regex SecretPath();
+    [GeneratedRegex(@"^(sys/(policies|policy|mounts|auth|audit|config|seal|storage|generate-root|rekey|rotate)|auth/[^/]+/(users|create|role)|identity/)")] private static partial Regex AdminPath();
+    [GeneratedRegex(@"[\s\p{C}]+")] private static partial Regex Spaces();
+}

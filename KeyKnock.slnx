@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/KeyKnock.Core/KeyKnock.Core.csproj" />
+    <Project Path="src/KeyKnock/KeyKnock.csproj" />
+    <Project Path="src/kk/kk.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/KeyKnock.Tests/KeyKnock.Tests.csproj" />
+  </Folder>
+</Solution>
