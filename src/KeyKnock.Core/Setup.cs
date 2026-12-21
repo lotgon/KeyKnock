@@ -9,6 +9,8 @@ namespace KeyKnock;
 public static partial class Setup
 {
     public const string OwnerUser = "owner";
+    public const string OwnerPath = "auth/userpass/users/" + OwnerUser;
+    public const int MinOwnerPassword = 10;
     public const string DownloadPage = "https://github.com/openbao/openbao/releases";
 
     public static string FindBao(string? given)
@@ -52,8 +54,7 @@ public static partial class Setup
             path "*" { capabilities = ["create", "read", "update", "patch", "delete", "list", "sudo"] }
             """, ct);
         await bao.Post($"auth/userpass/users/{AccessEvent.TrayUser}", new { password = trayPassword, token_policies = new[] { "keyknock-tray" } }, ct);
-        // an owner login (the OpenBao page) lives one hour
-        await bao.Post($"auth/userpass/users/{OwnerUser}", new { password = ownerPassword, token_policies = new[] { "keyknock-owner" }, token_ttl = "1h", token_max_ttl = "1h" }, ct);
+        await WriteOwner(bao, ownerPassword, ct);
         // Everything that runs through kk uses this account, so a project needs no setup in the store.
         await WriteClient(bao, data, DefaultClient, ["*"]);
 
@@ -62,6 +63,10 @@ public static partial class Setup
         data.SaveSecret("tray", trayPassword);
         return recovery;
     }
+
+    /// <summary>The owner's account with this password. An owner login (the OpenBao page) lives one hour.</summary>
+    public static Task WriteOwner(BaoClient root, string password, CancellationToken ct = default) =>
+        root.Post(OwnerPath, new { password, token_policies = new[] { "keyknock-owner" }, token_ttl = "1h", token_max_ttl = "1h" }, ct);
 
     static async Task ShowHeaders(BaoClient bao, CancellationToken ct = default)
     {
@@ -80,7 +85,7 @@ public static partial class Setup
         path "{{SecretRef.Mount}}/subkeys/*" { capabilities = ["read"] }
         path "sys/policies/acl/client-*" { capabilities = ["create", "read", "update", "delete"] }
         path "auth/userpass/users/*" { capabilities = ["create", "update", "delete"] }
-        path "auth/userpass/users/{{OwnerUser}}" { capabilities = ["deny"] }
+        path "{{OwnerPath}}" { capabilities = ["deny"] }
         path "auth/userpass/users/{{AccessEvent.TrayUser}}" { capabilities = ["deny"] }
         """, ct);
 
@@ -98,7 +103,7 @@ public static partial class Setup
         await ShowHeaders(owner);
         await Policy(owner, "client-" + DefaultClient, ClientPolicyText(DefaultClient, ["*"]));
         // owner logins of the oldest stores live a month
-        await owner.Post($"auth/userpass/users/{OwnerUser}", new { token_ttl = "1h", token_max_ttl = "1h" });
+        await owner.Post(OwnerPath, new { token_ttl = "1h", token_max_ttl = "1h" });
         await TrayPolicy(owner); // last: MayChange looks at it
         data.DeleteSecret("owner-session"); // an owner token kept by kk before 2026-12-22
     }

@@ -55,7 +55,7 @@ sealed class UpdateForm : Form
             MessageBox.Show(this, "Done. Changes are now allowed with a click.", "KeyKnock");
             Close();
         }
-        catch (BaoException x) when (x.Status == 400) { _problem.Text = "Wrong owner password."; }
+        catch (BaoException x) when (x.Status == 400) { _problem.Text = "Wrong owner password. Forgot it? See the menu of the KeyKnock icon."; }
         catch (Exception x) { Log.Error("The update of the store failed", x); _problem.Text = "The update failed: " + x.Message; }
         finally { _update.Enabled = true; }
     }

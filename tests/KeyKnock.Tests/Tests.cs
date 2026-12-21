@@ -50,6 +50,9 @@ public class AccessEventTests
     [InlineData("userpass-keyknock", "read", "secrets/data/acme/x", Verdict.Read)]
     [InlineData("userpass-owner", "update", "sys/mounts/x", Verdict.Pass)]
     [InlineData("userpass-root", "update", "sys/mounts/x", Verdict.OwnerOnly)]
+    [InlineData("root", "update", "sys/mounts/x", Verdict.Root)]
+    [InlineData("root", "read", "secrets/data/acme/x", Verdict.Root)]
+    [InlineData("", "update", "sys/generate-root/update", Verdict.OwnerOnly)]
     [InlineData("token-owner", "update", "sys/mounts/x", Verdict.OwnerOnly)]
     [InlineData("", "update", "auth/userpass/login/owner", Verdict.Pass)]
     [InlineData("userpass-default", "update", "sys/audit/test", Verdict.OwnerOnly)]
@@ -348,10 +351,114 @@ public class WithRealOpenBao
         finally
         {
             Environment.SetEnvironmentVariable("KEYKNOCK_DATA", oldData);
-            foreach (var folder in new[] { data.Root, projects })
-                for (var i = 0; i < 20 && Directory.Exists(folder); i++)
-                    try { Directory.Delete(folder, true); } catch (IOException) { await Task.Delay(200); } catch (UnauthorizedAccessException) { await Task.Delay(200); }
+            await Delete(data.Root, projects);
         }
+    }
+
+    [BaoFact]
+    public async Task The_recovery_key_sets_a_new_owner_password()
+    {
+        const string newPassword = "new-owner-password-for-the-test", attempt = "sys/generate-root/attempt";
+        var port = 40000 + Random.Shared.Next(900) * 10;
+        var settings = new Settings { Port = port, HookPort = port + 2, AnswerSeconds = 5 };
+        var data = new DataFolder(Path.Combine(Path.GetTempPath(), "keyknock-test-" + Guid.NewGuid().ToString("N")));
+        try
+        {
+            var key = await Setup.Run(data, settings, OwnerPassword);
+            await using var host = new KeyKnockHost(data, settings);
+            var problems = new ConcurrentQueue<string>();
+            host.Problem += problems.Enqueue;
+            await host.Start();
+
+            using var anybody = new BaoClient(settings.Address);
+            using var owner = new BaoClient(settings.Address);
+            await owner.Login(Setup.OwnerUser, OwnerPassword);
+            await WriteWhenReady(owner, "acme/gitlab", "fake-gitlab-token");
+            // an older store does not show KeyKnock's change number to the hook
+            await owner.Must(HttpMethod.Delete, "sys/config/auditing/request-headers/" + BaoClient.ChangeHeader);
+            async Task<bool> Works(string password)
+            {
+                using var login = new BaoClient(settings.Address);
+                try { await login.Login(Setup.OwnerUser, password); } catch (BaoException x) when (x.Status == 400) { return false; }
+                var self = await login.Get("auth/token/lookup-self");
+                Assert.InRange((int?)self?["data"]?["ttl"] ?? 0, 1, 3600);
+                return await Read(login, "acme/gitlab") == "fake-gitlab-token";
+            }
+            async Task EndpointIsOff() => Assert.Equal(405, (await anybody.Send(HttpMethod.Get, attempt)).Status);
+            await EndpointIsOff();
+
+            // what can not be right is refused before OpenBao is touched
+            await Assert.ThrowsAsync<ArgumentException>(() => host.RecoverOwner(key, "too-short"));
+            foreach (var bad in new[] { "", "not a key", key[..^4], key + key })
+                await Assert.ThrowsAsync<ArgumentException>(() => host.RecoverOwner(bad, newPassword));
+            Assert.Equal(200, await anybody.Health());
+
+            // a wrong key changes nothing
+            var wrong = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+            Assert.False(await host.RecoverOwner(wrong, newPassword));
+            Assert.Equal((AccessKind.LoginFailed, KeyKnockHost.RecoveryKey), (host.History.Last(1)[0].Kind, host.History.Last(1)[0].Who));
+            Assert.True(await Works(OwnerPassword));
+            Assert.False(await Works(newPassword));
+            await EndpointIsOff();
+
+            // the right key, typed with spaces, while another program hammers the endpoint: it gets nothing and does not disturb
+            using var other = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("curl.exe",
+                ["-s", "-o", "NUL", "--connect-timeout", "0.05", "-w", "%{http_code} ", "-X", "PUT", "-d", "{}", $"{settings.Address}/v1/{attempt}?n=[1-100000]"])
+                { RedirectStandardOutput = true, UseShellExecute = false })!;
+            var codes = other.StandardOutput.ReadToEndAsync();
+            Assert.True(await host.RecoverOwner(" " + key[..20] + " " + key[20..] + "\r\n", newPassword));
+            other.Kill();
+            var answers = (await codes).Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
+            Assert.Contains("500", answers); // the endpoint was on and the hook refused
+            Assert.DoesNotContain(answers, a => a.StartsWith('2') || a == "400");
+
+            Assert.True(await Works(newPassword));
+            Assert.False(await Works(OwnerPassword));
+            await EndpointIsOff();
+            var history = host.History.Last(100_000);
+            Assert.Single(history, e => (e.Kind, e.Who, e.Secret) == (AccessKind.Admin, KeyKnockHost.RecoveryKey, Setup.OwnerPath));
+            Assert.Contains(history, e => e.Kind == AccessKind.Refused && e.Secret == attempt && e.Program == "curl");
+            // KeyKnock itself goes on
+            Assert.Empty(await host.ReloadAsk());
+            Assert.Empty(problems);
+
+            // no root token is left
+            await owner.Login(Setup.OwnerUser, newPassword);
+            var tokens = (await owner.Must(new HttpMethod("LIST"), "auth/token/accessors"))?["data"]?["keys"] as JsonArray;
+            Assert.NotEmpty(tokens!);
+            foreach (var accessor in tokens!)
+            {
+                var (status, token) = await owner.Send(HttpMethod.Post, "auth/token/lookup-accessor", new { accessor = (string?)accessor });
+                Assert.Equal(200, status);
+                Assert.DoesNotContain(token?["data"]?["policies"] as JsonArray ?? [], p => (string?)p == "root");
+            }
+
+            // and one made in another way (here by the owner) can do nothing: root is for the setup and the recovery only
+            var started = await owner.Must(HttpMethod.Put, "sys/generate-root-token/attempt", new { });
+            var given = await owner.Must(HttpMethod.Put, "sys/generate-root-token/update", new { key, nonce = (string?)(started?["data"] ?? started)?["nonce"] });
+            var encoded = (string)(given?["data"] ?? given)!["encoded_token"]!;
+            var otp = (string)(started?["data"] ?? started)!["otp"]!;
+            using var root = new BaoClient(settings.Address) { Token = Encoding.ASCII.GetString([.. Convert.FromBase64String(encoded.PadRight((encoded.Length + 3) / 4 * 4, '=')).Select((b, i) => (byte)(b ^ otp[i]))]) };
+            Assert.Equal("500", await Read(root, "acme/gitlab"));
+            Assert.Equal(500, (await root.Send(HttpMethod.Post, Setup.OwnerPath, new { password = OwnerPassword })).Status);
+            Assert.True(await Works(newPassword));
+
+            // nothing secret in any file KeyKnock or OpenBao writes as text
+            foreach (var file in new[] { data.HistoryFile, data.LogFile, data.AppLogFile, data.BaoConfig }.Where(File.Exists))
+            {
+                using var reader = new StreamReader(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+                var text = await reader.ReadToEndAsync();
+                foreach (var secret in new[] { key, wrong, newPassword, OwnerPassword, root.Token! }) Assert.False(text.Contains(secret), "a secret is in " + Path.GetFileName(file));
+            }
+        }
+        finally { await Delete(data.Root); }
+    }
+
+    static async Task Delete(params string[] folders)
+    {
+        foreach (var folder in folders)
+            for (var i = 0; i < 20 && Directory.Exists(folder); i++)
+                try { Directory.Delete(folder, true); } catch (IOException) { await Task.Delay(200); } catch (UnauthorizedAccessException) { await Task.Delay(200); }
     }
 
     static async Task Changes_need_the_owner(KeyKnockHost host, Settings settings, DataFolder data, BaoClient owner, string projects,

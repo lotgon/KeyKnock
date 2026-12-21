@@ -62,7 +62,7 @@ sealed class SetupForm : Form
         Controls.Add(new Label { Text = "Once more", Location = new Point(24, y + 52), Size = new Size(170, 26) });
         _again.SetBounds(200, y + 48, PageWidth - 224, 28);
         Controls.Add(_again);
-        y = Line("At least 10 characters.", y + 82, 24, _small, SystemColors.GrayText);
+        y = Line($"At least {Setup.MinOwnerPassword} characters.", y + 82, 24, _small, SystemColors.GrayText);
 
         y = Line($"Data folder:  {_data.Root}", y + 12, 22, _small, SystemColors.GrayText);
         if (_settings.BaoPath.Length > 0) y = Line($"OpenBao:  {_settings.BaoPath}", y, 22, _small, SystemColors.GrayText);
@@ -104,7 +104,7 @@ sealed class SetupForm : Form
     {
         _problem.Text = "";
         if (_settings.BaoPath.Length == 0) { _problem.Text = "Choose bao.exe first."; return; }
-        if (_password.Text.Length < 10) { _problem.Text = "The owner password must have at least 10 characters."; return; }
+        if (_password.Text.Length < Setup.MinOwnerPassword) { _problem.Text = $"The owner password must have at least {Setup.MinOwnerPassword} characters."; return; }
         if (_password.Text != _again.Text) { _problem.Text = "The two passwords differ."; return; }
 
         _create.Enabled = _password.Enabled = _again.Enabled = false;
@@ -132,7 +132,7 @@ sealed class SetupForm : Form
         Controls.Clear();
         _keyShown = true;
         var y = Line("The store is ready. Now the recovery key", 18, 32, _title);
-        y = Line("It is shown only now and is stored nowhere. With it a new owner password can be made if you forget yours.", y + 4, 46);
+        y = Line("It is shown only now and is stored nowhere. If you forget the owner password, it sets a new one (\"Forgot the owner password\" in KeyKnock's menu).", y + 4, 46);
         var key = new TextBox
         {
             Text = recovery, ReadOnly = true, Font = new Font("Consolas", 13), TextAlign = HorizontalAlignment.Center,

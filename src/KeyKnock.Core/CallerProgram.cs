@@ -20,7 +20,8 @@ public static class CallerProgram
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return ""; }
     }
 
-    static int Pid(int port)
+    /// <summary>The process id, or 0 when there is no such connection.</summary>
+    public static int Pid(int port)
     {
         const int ipv4 = 2, ownerPidAll = 5, row = 24;
         var size = 0;
