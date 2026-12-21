@@ -141,6 +141,12 @@ sealed class SetupForm : Form
         Controls.Add(key);
         y = Line("Write it down on paper or put it into a password manager, and keep it away from this computer.", y + 56, 46, _small, SystemColors.GrayText);
         var kept = new CheckBox { Text = "I have written down the recovery key", Location = new Point(24, y + 10), AutoSize = true };
+        y += 50;
+        y = Line("KeyKnock lives as a key icon near the clock. Windows may hide new icons: in Settings, under " +
+                 "\"Other system tray icons\", switch KeyKnock on.", y + 10, 46, _small, SystemColors.GrayText);
+        var icons = new Button { Text = "Open these Settings", Location = new Point(24, y + 4), Size = new Size(200, 32) };
+        icons.Click += (_, _) => OpenTaskbarSettings();
+        Controls.Add(icons);
         var start = new Button { Text = "Start KeyKnock", Enabled = false };
         start.SetBounds(PageWidth - 24 - 200, ClientSize.Height - 56, 200, 36);
         kept.CheckedChanged += (_, _) => start.Enabled = _keyKept = kept.Checked;
@@ -150,6 +156,12 @@ sealed class SetupForm : Form
         AcceptButton = start;
         CancelButton = null;
         ActiveControl = kept;
+    }
+
+    internal static void OpenTaskbarSettings()
+    {
+        try { Process.Start(new ProcessStartInfo("ms-settings:taskbar") { UseShellExecute = true }); }
+        catch (Exception x) { Log.Error("Could not open the taskbar settings", x); }
     }
 
     protected override void Dispose(bool disposing)

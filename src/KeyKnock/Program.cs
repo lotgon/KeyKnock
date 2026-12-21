@@ -98,9 +98,11 @@ sealed class TrayContext : ApplicationContext
     }
 
     /// <summary>
-    /// Windows 11 puts a new tray icon under the ^ arrow. KeyKnock's icon is the one place to see and stop it,
-    /// so the first time Windows lists it, KeyKnock asks to show it next to the clock (IsPromoted = 1).
-    /// If the owner hides it later, Windows writes 0 and KeyKnock leaves that alone.
+    /// Windows 11 puts a new tray icon under the ^ arrow (or nowhere, when the hidden icon menu is off).
+    /// The first time Windows lists KeyKnock's icon, KeyKnock sets IsPromoted = 1. A running Explorer does not
+    /// read the value again (checked on Windows 11: the icon stayed hidden), so this helps only after Explorer
+    /// restarts; the sure way is the Settings page the setup window links to. If the owner hides the icon
+    /// later, Windows writes 0 and KeyKnock leaves that alone.
     /// </summary>
     static async Task ShowIconNearClock()
     {
@@ -119,7 +121,7 @@ sealed class TrayContext : ApplicationContext
                     if (icon!.GetValue("IsPromoted") == null)
                     {
                         icon.SetValue("IsPromoted", 1, RegistryValueKind.DWord);
-                        Log.Info("Asked Windows to show the icon next to the clock");
+                        Log.Info("Set IsPromoted for the icon; Windows applies it after Explorer restarts. Settings > Taskbar > Other system tray icons shows it now");
                     }
                     return;
                 }
