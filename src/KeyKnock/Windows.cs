@@ -44,6 +44,7 @@ sealed class CornerForm : Form
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
         BackColor = Color.FromArgb(32, 34, 38);
+        Opacity = 0.75; // semi-transparent, like a chat notification (owner's wish)
         DoubleBuffered = true;
         _hide.Tick += (_, _) => Clear();
         Click += (_, _) => Clear();

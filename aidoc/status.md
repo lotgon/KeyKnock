@@ -16,6 +16,7 @@ Last updated: 2026-12-21. Update this file in the same commit as the work.
 | `kk run`: exit code passed through, values masked in stdout and stderr, `--only`, refusal with exit code 5 | manual run; unit tests for `OutputMask` |
 | No value in the history file | test and manual run |
 | OpenBao keeps working after refused questions | test; 5 minutes of health checks and reads after an unanswered question |
+| Corner window | seen by the owner on 2026-12-21 (demo on made-up data); at the owner's wish it is now semi-transparent (opacity 0.75) |
 | Backup and restore of a raft snapshot | by hand only, with OpenBao directly (not KeyKnock code) |
 
 `dotnet test` with `KEYKNOCK_BAO` set: 29 tests pass.
@@ -24,8 +25,8 @@ Last updated: 2026-12-21. Update this file in the same commit as the work.
 
 - **Nobody has clicked a button in the question window.** The window was on screen (found by
   enumerating windows: visible, topmost, foreground, centre) three times and ran out each time.
-- **Nobody confirmed seeing the corner window** of the C# app. Only its code path ran.
-- The history window, the tray menu items, "Start with Windows".
+- The question window, the history window, the tray menu items, "Start with Windows" (issue 2
+  was paused by the owner after the corner window; it resumes after issue 12).
 - A question that waits longer than 70 seconds.
 - A long run (days), sleep and wake of the PC, several questions at once from different clients.
 - OpenBao versions other than 2.7.4.
