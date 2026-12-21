@@ -25,6 +25,17 @@ unless a line says otherwise. Check again when the OpenBao version changes.
   must be cached by `request.id`.
 - OpenBao starts fine while the hook is closed; reads work as soon as the hook is back.
 
+- Paths in the records are normalized already: `a//b`, `a/%62`, `a/../a/b` and a trailing `/` all arrive as `a/b`.
+- A request without rights has `error` set in its `request` record too. At start OpenBao sends an `update` of
+  `sys/audit/test` without a login. `sys/health` and `sys/seal-status` are not reported.
+- Content of a request is hashed, so the hook can not show what a write contains.
+
+## Recovery key: `generate-root` is switched off
+
+- `sys/generate-root/attempt` answered 405 `unsupported operation` to GET, PUT and DELETE without a login. So with
+  KeyKnock's config **the recovery key can not make a new owner password**, although the setup window says so.
+  The listener option `disable_unauthed_generate_root_endpoints` is probably what decides; not tried yet.
+
 ## Seal, storage, backup
 
 - `seal "static" { current_key = "env://NAME" current_key_id = ... }` with a 32-byte hex key:

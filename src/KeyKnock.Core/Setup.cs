@@ -45,18 +45,14 @@ public static partial class Setup
         // KeyKnock's own settings that a program must not change without the owner password: the ask rules.
         await bao.Post($"sys/mounts/{RulesMount}", new { type = "kv", options = new { version = "2" } }, ct);
         // These headers are shown in the history as they are, the rest stays out of the audit records.
-        foreach (var header in new[] { BaoClient.WhyHeader, BaoClient.ProgramHeader, BaoClient.FolderHeader })
-            await bao.Post($"sys/config/auditing/request-headers/{header}", new { hmac = false }, ct);
+        await ShowHeaders(bao, ct);
 
-        await Policy(bao, "keyknock-tray", $$"""
-            path "sys/storage/raft/snapshot" { capabilities = ["read"] }
-            path "{{RulesPath}}" { capabilities = ["read"] }
-            """, ct);
+        await TrayPolicy(bao, ct);
         await Policy(bao, "keyknock-owner", """
             path "*" { capabilities = ["create", "read", "update", "patch", "delete", "list", "sudo"] }
             """, ct);
         await bao.Post($"auth/userpass/users/{AccessEvent.TrayUser}", new { password = trayPassword, token_policies = new[] { "keyknock-tray" } }, ct);
-        // an owner login lives one hour: the owner session (OwnerSession)
+        // an owner login (the OpenBao page) lives one hour
         await bao.Post($"auth/userpass/users/{OwnerUser}", new { password = ownerPassword, token_policies = new[] { "keyknock-owner" }, token_ttl = "1h", token_max_ttl = "1h" }, ct);
         // Everything that runs through kk uses this account, so a project needs no setup in the store.
         await WriteClient(bao, data, DefaultClient, ["*"]);
@@ -65,6 +61,46 @@ public static partial class Setup
         bao.Token = null;
         data.SaveSecret("tray", trayPassword);
         return recovery;
+    }
+
+    static async Task ShowHeaders(BaoClient bao, CancellationToken ct = default)
+    {
+        foreach (var header in new[] { BaoClient.WhyHeader, BaoClient.ProgramHeader, BaoClient.FolderHeader, BaoClient.ChangeHeader })
+            await bao.Post($"sys/config/auditing/request-headers/{header}", new { hmac = false }, ct);
+    }
+
+    /// <summary>
+    /// KeyKnock's own account carries out the changes the owner allowed. It can write but not read a value,
+    /// and the hook refuses its writes unless they belong to an allowed change (see KeyKnockHost).
+    /// </summary>
+    static Task TrayPolicy(BaoClient bao, CancellationToken ct = default) => Policy(bao, "keyknock-tray", $$"""
+        path "sys/storage/raft/snapshot" { capabilities = ["read"] }
+        path "{{RulesPath}}" { capabilities = ["create", "read", "update"] }
+        path "{{SecretRef.Mount}}/data/*" { capabilities = ["create", "update", "patch"] }
+        path "{{SecretRef.Mount}}/subkeys/*" { capabilities = ["read"] }
+        path "sys/policies/acl/client-*" { capabilities = ["create", "read", "update", "delete"] }
+        path "auth/userpass/users/*" { capabilities = ["create", "update", "delete"] }
+        path "auth/userpass/users/{{OwnerUser}}" { capabilities = ["deny"] }
+        path "auth/userpass/users/{{AccessEvent.TrayUser}}" { capabilities = ["deny"] }
+        """, ct);
+
+    /// <summary>Whether KeyKnock's account has the rights for changes. Not in a store made before 2026-12-22.</summary>
+    public static async Task<bool> MayChange(BaoClient tray)
+    {
+        var path = SecretRef.Mount + "/data/x";
+        var r = await tray.Post("sys/capabilities-self", new { paths = new[] { path } });
+        return (r?["data"]?[path] as JsonArray ?? []).Any(c => (string?)c == "patch");
+    }
+
+    /// <summary>Brings a store made by an older KeyKnock up to date.</summary>
+    public static async Task Update(BaoClient owner, DataFolder data)
+    {
+        await ShowHeaders(owner);
+        await Policy(owner, "client-" + DefaultClient, ClientPolicyText(DefaultClient, ["*"]));
+        // owner logins of the oldest stores live a month
+        await owner.Post($"auth/userpass/users/{OwnerUser}", new { token_ttl = "1h", token_max_ttl = "1h" });
+        await TrayPolicy(owner); // last: MayChange looks at it
+        data.DeleteSecret("owner-session"); // an owner token kept by kk before 2026-12-22
     }
 
     static Task Policy(BaoClient bao, string name, string text, CancellationToken ct = default) =>
@@ -76,6 +112,8 @@ public static partial class Setup
     public const string DefaultClient = "default";
 
     static string ClientsFile(DataFolder data) => Path.Combine(data.Root, "clients.json");
+
+    public static string ClientPolicy(string name) => "sys/policies/acl/client-" + name;
 
     /// <summary>Client name → what it may read. A copy for display; OpenBao enforces its own policy.</summary>
     public static SortedDictionary<string, string[]> Clients(DataFolder data) => File.Exists(ClientsFile(data))
@@ -90,26 +128,49 @@ public static partial class Setup
 
     static async Task WriteClient(BaoClient owner, DataFolder data, string name, IEnumerable<string> read)
     {
-        var paths = read.Select(p => p.Trim()).Where(p => p.Length > 0).Distinct().Order().ToArray();
-        if (paths.Length == 0) throw new ArgumentException("a client needs at least one record it may read");
-        var policy = new System.Text.StringBuilder();
-        foreach (var path in paths)
-        {
-            if (!ReadPath().IsMatch(path)) throw new ArgumentException($"bad record '{path}': use company/service, or a prefix ending with * such as acme/*");
-            // subkeys: the names of the fields without their values, so kk can say what is missing before anything is read
-            foreach (var kind in new[] { "data", "subkeys" })
-                policy.AppendLine($"path \"{SecretRef.Mount}/{kind}/{path}\" {{ capabilities = [\"read\"] }}");
-        }
-        // Every client may see the ask rules: kk tells the user when a read will wait for the owner.
-        policy.AppendLine($"path \"{RulesPath}\" {{ capabilities = [\"read\"] }}");
+        var paths = CheckReads(read);
         var password = DataFolder.NewPassword();
-        await Policy(owner, "client-" + name, policy.ToString());
+        await Policy(owner, "client-" + name, ClientPolicyText(name, paths));
         await owner.Post($"auth/userpass/users/{name}", new { password, token_policies = new[] { "client-" + name } });
         data.SaveSecret("client-" + name, password);
         var all = Clients(data);
         all[name] = paths;
         File.WriteAllText(ClientsFile(data), JsonSerializer.Serialize(all, new JsonSerializerOptions { WriteIndented = true }));
     }
+
+    public static string[] CheckReads(IEnumerable<string> read)
+    {
+        var paths = read.Select(p => p.Trim()).Where(p => p.Length > 0).Distinct().Order().ToArray();
+        if (paths.Length == 0) throw new ArgumentException("a client needs at least one record it may read");
+        return paths.FirstOrDefault(p => !ReadPath().IsMatch(p)) is { } bad
+            ? throw new ArgumentException($"bad record '{bad}': use company/service, or a prefix ending with * such as acme/*") : paths;
+    }
+
+    static string ClientPolicyText(string name, IEnumerable<string> paths)
+    {
+        var policy = new System.Text.StringBuilder();
+        foreach (var path in paths)
+            // subkeys: the names of the fields without their values, so kk can say what is missing before anything is read
+            foreach (var kind in new[] { "data", "subkeys" })
+                policy.AppendLine($"path \"{SecretRef.Mount}/{kind}/{path}\" {{ capabilities = [\"read\"] }}");
+        // the names of all records, for kk list and kk import
+        if (name == DefaultClient) policy.AppendLine($"path \"{SecretRef.Mount}/metadata/*\" {{ capabilities = [\"list\"] }}");
+        // Every client may see the ask rules: kk tells the user when a read will wait for the owner.
+        policy.AppendLine($"path \"{RulesPath}\" {{ capabilities = [\"read\"] }}");
+        return policy.ToString();
+    }
+
+    /// <summary>What a client may read according to OpenBao, or null when there is no such client.</summary>
+    public static async Task<string[]?> ClientReads(BaoClient bao, string name)
+    {
+        var (status, body) = await bao.Send(HttpMethod.Get, ClientPolicy(name));
+        if (status == 404) return null;
+        if (status >= 300) throw new BaoException(status, $"rights of client {name}: {status}");
+        return [.. PolicyRead().Matches((string?)body?["data"]?["policy"] ?? "").Select(m => m.Groups[1].Value)];
+    }
+
+    /// <summary>Whether everything the entry "wanted" may read is covered by the entry "has".</summary>
+    public static bool Covers(string has, string wanted) => has == wanted || (has.EndsWith('*') && wanted.StartsWith(has[..^1]));
 
     public static async Task RemoveClient(BaoClient owner, DataFolder data, string name)
     {
@@ -122,7 +183,7 @@ public static partial class Setup
         File.WriteAllText(ClientsFile(data), JsonSerializer.Serialize(all, new JsonSerializerOptions { WriteIndented = true }));
     }
 
-    static void CheckClientName(string name)
+    public static void CheckClientName(string name)
     {
         if (!ClientName().IsMatch(name) || name is OwnerUser or AccessEvent.TrayUser or DefaultClient)
             throw new ArgumentException($"bad client name '{name}': use lower case letters, digits and '-'; owner, keyknock and default are taken");
@@ -130,9 +191,9 @@ public static partial class Setup
 
     // ---- ask rules -----------------------------------------------------------------------------
 
-    /// <summary>The mount of KeyKnock's own records. Only the owner may write it.</summary>
+    /// <summary>The mount of KeyKnock's own records. No program may write it.</summary>
     public const string RulesMount = "keyknock";
-    const string RulesPath = RulesMount + "/data/ask";
+    public const string RulesPath = RulesMount + "/data/ask";
 
     /// <summary>The ask rules: records the owner must allow on every read. Empty when none were set.</summary>
     public static async Task<List<string>> ReadAskRules(BaoClient bao, CancellationToken ct = default)
@@ -144,7 +205,12 @@ public static partial class Setup
         return (body?["data"]?["data"]?["patterns"] as JsonArray ?? []).Select(p => (string?)p ?? "").Where(p => p.Length > 0).ToList();
     }
 
-    /// <summary>Replaces the ask rules. Needs the owner.</summary>
+    public static void CheckAskPattern(string pattern)
+    {
+        if (!AskPattern().IsMatch(pattern)) throw new ArgumentException($"bad pattern '{pattern}': use a record name, * stands for any text: acme/jira-admin, acme/prod-*, */prod-*");
+    }
+
+    /// <summary>Replaces the ask rules.</summary>
     public static Task WriteAskRules(BaoClient owner, IEnumerable<string> patterns) =>
         owner.Post(RulesPath, new { data = new { patterns = patterns.Distinct().ToArray() } });
 
@@ -181,16 +247,14 @@ public static partial class Setup
         return (body?["data"]?["data"] as JsonObject)?.ToDictionary(p => p.Key, p => p.Value?.ToString() ?? "");
     }
 
-    /// <summary>Sets one field and keeps the other fields of the secret.</summary>
-    public static async Task WriteSecret(BaoClient owner, SecretRef secret, string value)
-    {
-        var fields = await ReadSecret(owner, secret) ?? [];
-        fields[secret.Field] = value;
-        await owner.Post(secret.DataPath, new { data = fields });
-    }
+    /// <summary>Sets fields of a record and keeps its other fields, without reading any value.</summary>
+    public static Task WriteFields(BaoClient bao, string record, IReadOnlyDictionary<string, string> fields, bool isNew) =>
+        bao.Must(isNew ? HttpMethod.Post : HttpMethod.Patch, $"{SecretRef.Mount}/data/{record}", new { data = fields });
 
-    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,40}$")] private static partial Regex ClientName();
-    [GeneratedRegex(@"^(\*|[a-z0-9][a-z0-9_.-]*(/[a-z0-9][a-z0-9_.-]*)*(/\*|\*)?)$")] private static partial Regex ReadPath();
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,40}\z")] private static partial Regex ClientName();
+    [GeneratedRegex(@"^(\*|[a-z0-9][a-z0-9_.-]*(/[a-z0-9][a-z0-9_.-]*)*(/\*|\*)?)\z")] private static partial Regex ReadPath();
+    [GeneratedRegex(@"^[a-z0-9_.*-]+(/[a-z0-9_.*-]+)*\z")] private static partial Regex AskPattern();
+    [GeneratedRegex(@"^path ""secrets/data/([^""]+)""", RegexOptions.Multiline)] private static partial Regex PolicyRead();
 }
 
 /// <summary>

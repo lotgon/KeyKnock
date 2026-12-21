@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 namespace KeyKnock;
 
 [JsonConverter(typeof(JsonStringEnumConverter<AccessKind>))]
-public enum AccessKind { Read, NotFound, Ask, Allowed, AllowedByGrant, Denied, NoAnswer, Refused, Write, Delete, LoginFailed, Admin }
+public enum AccessKind { Read, NotFound, Ask, AskChange, Allowed, AllowedByGrant, Denied, NoAnswer, Refused, Write, Delete, LoginFailed, Admin }
 
 /// <summary>One line of the history. It never holds a secret value.</summary>
 public sealed partial record AccessEvent(DateTimeOffset Time, AccessKind Kind, string Who, string Secret, string Program = "", string Why = "", string Folder = "")
@@ -15,6 +15,12 @@ public sealed partial record AccessEvent(DateTimeOffset Time, AccessKind Kind, s
     [JsonIgnore] public int RemotePort { get; init; }
     /// <summary>The kv mount of a record: "secrets" for the owner's records, "keyknock" for KeyKnock's own.</summary>
     [JsonIgnore] public string Mount { get; init; } = "";
+
+    /// <summary>For a request that is about to run: what it needs.</summary>
+    [JsonIgnore] public Verdict Verdict { get; init; }
+    [JsonIgnore] public string Path { get; init; } = "";
+    /// <summary>The number KeyKnock gave to its own write.</summary>
+    [JsonIgnore] public string Change { get; init; } = "";
 
     /// <summary>For a permission "for an hour": when it ends.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DateTimeOffset? Until { get; init; }
@@ -28,7 +34,7 @@ public sealed partial record AccessEvent(DateTimeOffset Time, AccessKind Kind, s
         var path = (string?)request["path"] ?? "";
         var operation = (string?)request["operation"] ?? "";
         var failed = !string.IsNullOrEmpty((string?)audit["error"]);
-        var who = UserPrefix().Replace((string?)audit["auth"]?["display_name"] ?? "", "");
+        var who = Account((string?)audit["auth"]?["display_name"]);
         var wrap = audit["response"]?["wrap_info"];
         AccessKind kind;
         string secret;
@@ -53,7 +59,7 @@ public sealed partial record AccessEvent(DateTimeOffset Time, AccessKind Kind, s
         }
         else if (operation is "create" or "update" or "delete" or "patch" ? AdminPath().IsMatch(path) : path.StartsWith("sys/storage/raft/snapshot"))
         {
-            if (who == TrayUser) return null;
+            if (who == TrayUser && operation == "read") return null;
             (kind, secret) = (failed ? AccessKind.Refused : AccessKind.Admin, path);
         }
         else return null;
@@ -63,23 +69,29 @@ public sealed partial record AccessEvent(DateTimeOffset Time, AccessKind Kind, s
             RequestId = (string?)request["id"],
             RemotePort = (int?)request["remote_port"] ?? 0,
             Mount = path[..Math.Max(0, path.IndexOf('/'))],
+            Path = path,
+            Change = Header(request, BaoClient.ChangeHeader),
         };
     }
 
-    /// <summary>A read of secret values that is about to run: OpenBao's "request" record. Null for anything else.</summary>
+    /// <summary>A request that is about to run: OpenBao's "request" record. Null for anything else, and for one OpenBao refuses by itself.</summary>
     public static AccessEvent? Upcoming(JsonNode? audit)
     {
         if ((string?)audit?["type"] != "request" || audit["request"] is not JsonNode request) return null;
-        // A request OpenBao refuses by itself (no rights, bad token) is not worth a question.
-        if (!string.IsNullOrEmpty((string?)audit["error"]) || (string?)request["operation"] != "read") return null;
+        // No rights or a bad token: not worth a question.
+        if (!string.IsNullOrEmpty((string?)audit["error"])) return null;
         var path = (string?)request["path"] ?? "";
-        if (SecretPath().Match(path) is not { Success: true } m || m.Groups[2].Value != "data" || path.StartsWith("sys/") || path.StartsWith("auth/") || path.StartsWith("identity/")) return null;
-        var who = UserPrefix().Replace((string?)audit["auth"]?["display_name"] ?? "", "");
-        return new AccessEvent(DateTimeOffset.Now, AccessKind.Ask, who.Length > 0 ? who : "?", Record(m), Header(request, BaoClient.ProgramHeader), Header(request, BaoClient.WhyHeader), Header(request, BaoClient.FolderHeader))
+        var account = (string?)audit["auth"]?["display_name"] ?? "";
+        var who = Account(account);
+        var record = path.StartsWith(SecretRef.Mount + "/") && SecretPath().Match(path) is { Success: true } m ? Record(m) : path;
+        return new AccessEvent(DateTimeOffset.Now, AccessKind.Ask, who.Length > 0 ? who : "?", record, Header(request, BaoClient.ProgramHeader), Header(request, BaoClient.WhyHeader), Header(request, BaoClient.FolderHeader))
         {
             RequestId = (string?)request["id"],
             RemotePort = (int?)request["remote_port"] ?? 0,
-            Mount = m.Groups[1].Value,
+            Mount = path[..Math.Max(0, path.IndexOf('/'))],
+            Path = path,
+            Change = Header(request, BaoClient.ChangeHeader),
+            Verdict = Gate.Judge(account, (string?)request["operation"] ?? "", path),
         };
     }
 
@@ -89,7 +101,16 @@ public sealed partial record AccessEvent(DateTimeOffset Time, AccessKind Kind, s
     static string Header(JsonNode request, string name)
     {
         var text = (string?)(request["headers"]?[name.ToLowerInvariant()] as JsonArray)?.FirstOrDefault() ?? "";
-        text = Spaces().Replace(Uri.UnescapeDataString(text), " ").Trim();
+        return Clean(Uri.UnescapeDataString(text));
+    }
+
+    /// <summary>The account of a login: OpenBao's display name without the login method.</summary>
+    public static string Account(string? displayName) => UserPrefix().Replace(displayName ?? "", "");
+
+    /// <summary>A text a program gave, for one line of a window or the history.</summary>
+    public static string Clean(string? text)
+    {
+        text = Spaces().Replace(text ?? "", " ").Trim();
         return text.Length > 300 ? text[..300] : text;
     }
 

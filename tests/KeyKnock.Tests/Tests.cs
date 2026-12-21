@@ -45,6 +45,25 @@ public class AccessEventTests
     [InlineData("keyknock/data/ask", "read")]
     public void Nothing_to_show(string path, string operation) => Assert.Null(Parse(path, operation));
 
+    [Theory]
+    [InlineData("userpass-default", "read", "secrets/data/acme/x", Verdict.Read)]
+    [InlineData("userpass-keyknock", "read", "secrets/data/acme/x", Verdict.Read)]
+    [InlineData("userpass-owner", "update", "sys/mounts/x", Verdict.Pass)]
+    [InlineData("userpass-root", "update", "sys/mounts/x", Verdict.OwnerOnly)]
+    [InlineData("token-owner", "update", "sys/mounts/x", Verdict.OwnerOnly)]
+    [InlineData("", "update", "auth/userpass/login/owner", Verdict.Pass)]
+    [InlineData("userpass-default", "update", "sys/audit/test", Verdict.OwnerOnly)]
+    [InlineData("userpass-default", "create", "secrets/data/acme/x", Verdict.OwnerOnly)]
+    [InlineData("userpass-default", "read", "sys/storage/raft/snapshot", Verdict.OwnerOnly)]
+    [InlineData("userpass-keyknock", "read", "sys/storage/raft/snapshot", Verdict.Pass)]
+    [InlineData("userpass-default", "read", "something/new", Verdict.OwnerOnly)]
+    public void The_gate_knows_what_it_lets_through(string account, string operation, string path, Verdict verdict) =>
+        Assert.Equal(verdict, Gate.Judge(account, operation, path));
+
+    [Fact]
+    public void A_change_never_prints_its_value() =>
+        Assert.DoesNotContain("fake-value", new Change(ChangeKind.Set, "acme/x", "value", "fake-value").ToString());
+
     [Fact]
     public void Own_requests_of_KeyKnock_are_not_shown() =>
         Assert.Null(Parse("sys/storage/raft/snapshot", "read", user: "userpass-keyknock"));
@@ -176,37 +195,45 @@ public class WithRealOpenBao
             await WriteWhenReady(owner, "acme/prod-db#password", "fake-prod-pass");
             await WriteWhenReady(owner, "acme/gitlab", "fake-gitlab-token");
 
-            // which records ask is a record in OpenBao that only the owner may write; every change is recorded and shown
+            // a change: the owner sees what it does, KeyKnock does it, no password; it is recorded as a change by who asked
             Assert.Empty(host.AskRules);
-            // the owner password once: it starts an owner session of one hour, OpenBao ends the token itself
-            // (as in a store made before owner sessions, where an owner login lived a month)
-            await owner.Post($"auth/userpass/users/{Setup.OwnerUser}", new { token_ttl = 0, token_max_ttl = 0 });
-            Environment.SetEnvironmentVariable("KEYKNOCK_OWNER_PASSWORD", OwnerPassword);
-            Assert.Equal(0, (await Kk("ask", "add", "acme/jira-admin")).Code);
-            Environment.SetEnvironmentVariable("KEYKNOCK_OWNER_PASSWORD", null);
-            var until = OwnerSession.Until(data);
-            Assert.NotNull(until);
-            Assert.InRange(until!.Value, DateTimeOffset.Now.AddMinutes(55), DateTimeOffset.Now.AddMinutes(61));
+            Assert.False(host.NeedsUpdate);
+            var questions = new ConcurrentQueue<ChangeQuestion>();
+            bool? change = true;
+            host.AskChange = q => { questions.Enqueue(q); return Task.FromResult(change); };
+            string[] Asked() { Assert.True(questions.TryDequeue(out var q)); Assert.Empty(questions); return [.. q!.Lines.Select(l => $"{(l.Weakens ? "!" : "")}{l.Action}: {l.What}")]; }
+
+            Assert.Equal(0, (await Kk("ask", "add", "acme/jira-admin", "--why", "admin is dangerous")).Code);
+            Assert.Equal(["ask me about: acme/jira-admin"], Asked());
             Assert.Equal(0, (await Kk("ask", "add", "*/prod-*")).Code);
             Assert.Equal(0, (await Kk("ask", "add", "acme/to-be-removed")).Code);
-            // kk logout revokes it: the next change wants the password again (here no console to type it)
-            Assert.Equal(0, (await Kk("logout")).Code);
-            Assert.Null(OwnerSession.Until(data));
-            Assert.Equal(2, (await Kk("ask", "remove", "acme/to-be-removed")).Code);
-            Environment.SetEnvironmentVariable("KEYKNOCK_OWNER_PASSWORD", OwnerPassword);
+            questions.Clear();
+            // nothing to change: no question
+            Assert.Equal(0, (await Kk("ask", "add", "acme/to-be-removed")).Code);
+            Assert.Equal(2, (await Kk("ask", "remove", "acme/no-such-rule")).Code);
+            Assert.Empty(questions);
+            // no, and no answer: nothing changes
+            change = false;
+            var denied = await Kk("ask", "remove", "acme/to-be-removed");
+            Assert.Equal(5, denied.Code);
+            Assert.Contains("the owner denied it", denied.Output);
+            Assert.Equal(["!STOP asking me about: acme/to-be-removed"], Asked());
+            change = null;
+            Assert.Equal(5, (await Kk("ask", "remove", "acme/to-be-removed")).Code);
+            Assert.Equal(["acme/jira-admin", "*/prod-*", "acme/to-be-removed"], await host.ReloadAsk());
+            change = true;
             Assert.Equal(0, (await Kk("ask", "remove", "acme/to-be-removed")).Code);
-            Environment.SetEnvironmentVariable("KEYKNOCK_OWNER_PASSWORD", null);
-            // a revoked token in the file does not count: OpenBao is asked, not the file
-            var kept = new BaoClient(settings.Address);
-            Assert.True(await OwnerSession.Resume(data, kept));
-            await kept.Send(HttpMethod.Post, "auth/token/revoke-self");
-            Assert.False(await OwnerSession.Resume(data, new BaoClient(settings.Address)));
-            Assert.Null(OwnerSession.Until(data));
             Assert.Equal(["acme/jira-admin", "*/prod-*"], await host.ReloadAsk());
-            var changes = host.History.Last(30);
-            Assert.Contains(changes, e => (e.Kind, e.Who, e.Secret, e.Why) == (AccessKind.Write, Setup.OwnerUser, "keyknock/ask", "kk ask add */prod-*"));
+            questions.Clear();
+            var changes = host.History.Last(60);
+            Assert.Contains(changes, e => (e.Kind, e.Who, e.Secret, e.Why, e.Program) == (AccessKind.Write, Setup.DefaultClient, "keyknock/ask", "admin is dangerous", "kk ask add"));
+            Assert.Contains(changes, e => (e.Kind, e.Who, e.Secret) == (AccessKind.AskChange, Setup.DefaultClient, "ask rules"));
             Assert.Contains(changes, e => (e.Kind, e.Who, e.Secret) == (AccessKind.Admin, "ask rules", "removed acme/to-be-removed"));
             Assert.Contains("acme/jira-admin", (await Kk("ask")).Output);
+
+            await Changes_need_the_owner(host, settings, data, owner, projects, questions, Asked, v => change = v);
+            asked = 0;
+            host.ForgetGrants();
 
             // two project files that use the same record, with a plain value and comments
             Directory.CreateDirectory(projects);
@@ -217,7 +244,7 @@ public class WithRealOpenBao
             File.WriteAllText(b, "TOKEN=kk:acme/jira-viewer#password\nGITLAB_TOKEN=kk:acme/gitlab\n# cleanup script only\nADMIN=kk:acme/jira-admin#password\n");
             File.WriteAllText(c, "CONFLUENCE=kk:acme/confluence#password\nJIRA_USER=kk:acme/jira-viewer#user\n");
 
-            // the default account may see the rules, not change them
+            // the default account may see the rules, not change them: OpenBao refuses it before anybody is asked
             using var account = new BaoClient(settings.Address);
             await account.Login(Setup.DefaultClient, data.LoadSecret("client-" + Setup.DefaultClient));
             Assert.Equal(403, (await Assert.ThrowsAsync<BaoException>(() => Setup.WriteAskRules(account, []))).Status);
@@ -312,7 +339,7 @@ public class WithRealOpenBao
 
             // OpenBao keeps working after refusals, and no value is in the history
             // (Deleting a mount is not used here: OpenBao sometimes never answers it, see openbao-notes.md.)
-            await Setup.WriteSecret(owner, SecretRef.Parse("other/after-refusals"), "fake-after");
+            await Write(owner, "other/after-refusals", "fake-after");
             Assert.Equal("fake-after", await Read(owner, "other/after-refusals"));
             Assert.Equal(200, await owner.Health());
             Assert.Empty(problems);
@@ -325,6 +352,137 @@ public class WithRealOpenBao
                 for (var i = 0; i < 20 && Directory.Exists(folder); i++)
                     try { Directory.Delete(folder, true); } catch (IOException) { await Task.Delay(200); } catch (UnauthorizedAccessException) { await Task.Delay(200); }
         }
+    }
+
+    static async Task Changes_need_the_owner(KeyKnockHost host, Settings settings, DataFolder data, BaoClient owner, string projects,
+        ConcurrentQueue<ChangeQuestion> questions, Func<string[]> asked, Action<bool?> answer)
+    {
+        // kk set: a new record, a second field, a replaced value; the other fields stay
+        Environment.SetEnvironmentVariable("KK_TEST_VALUE", "fake-set-1");
+        Assert.Equal(0, (await Kk("set", "made/by-click#password", "--from-env", "KK_TEST_VALUE", "--why", "test set")).Code);
+        Assert.Equal(["new record: made/by-click#password"], asked());
+        Environment.SetEnvironmentVariable("KK_TEST_VALUE", "fake-set-2");
+        Assert.Equal(0, (await Kk("set", "made/by-click#user", "--from-env", "KK_TEST_VALUE")).Code);
+        Assert.Equal(["new field: made/by-click#user"], asked());
+        Assert.Equal(0, (await Kk("set", "made/by-click#password", "--from-env", "KK_TEST_VALUE")).Code);
+        Assert.Equal(["replace: made/by-click#password"], asked());
+        Assert.Equal(("fake-set-2", "fake-set-2"), (await Read(owner, "made/by-click#password"), await Read(owner, "made/by-click#user")));
+        answer(false);
+        Environment.SetEnvironmentVariable("KK_TEST_VALUE", "fake-set-3");
+        Assert.Equal(5, (await Kk("set", "made/by-click#password", "--from-env", "KK_TEST_VALUE")).Code);
+        Assert.Equal(5, (await Kk("set", "made/never", "--from-env", "KK_TEST_VALUE")).Code);
+        Environment.SetEnvironmentVariable("KK_TEST_VALUE", null);
+        Assert.Equal(("fake-set-2", "404"), (await Read(owner, "made/by-click#password"), await Read(owner, "made/never")));
+        questions.Clear();
+        answer(true);
+
+        // kk import: one question for the whole file; a value that is stored already is shared; a record that asks is not read
+        Directory.CreateDirectory(projects);
+        var env = Path.Combine(projects, ".env");
+        File.WriteAllText(env, "URL=https://x.example.com\nONE_TOKEN=fake-import-1\nTWO_TOKEN=fake-import-2\nSAME_TOKEN=fake-gitlab-token\n");
+        var import = await Kk("import", env, "--to", "imported", "--out", Path.Combine(projects, "imported.env"));
+        Assert.Equal(0, import.Code);
+        Assert.Contains("Not compared", import.Output);
+        Assert.Contains("SAME_TOKEN: already stored as acme/gitlab", import.Output);
+        Assert.Equal(["new record: imported/one-token#value", "new record: imported/two-token#value"], asked());
+        Assert.Equal("fake-import-2", await Read(owner, "imported/two-token"));
+        Assert.Contains("imported/one-token", (await Kk("list")).Output);
+
+        // clients: getting more is marked and comes first, getting less is not
+        Assert.Equal(0, (await Kk("client", "set", "robot", "--read", "acme/gitlab")).Code);
+        Assert.Equal(["new client robot may read: acme/gitlab"], asked());
+        Assert.Equal(0, (await Kk("client", "set", "robot", "--read", "acme/gitlab,acme/jira-*")).Code);
+        Assert.Equal(["!client robot may read MORE: acme/jira-*"], asked());
+        Assert.Equal(0, (await Kk("client", "set", "robot", "--read", "acme/jira-viewer")).Code);
+        Assert.Equal(["client robot may read only: acme/jira-viewer"], asked());
+        using (var robot = await Login(settings, data, "robot"))
+            Assert.Equal(("fake-viewer-pass", "403"), (await Read(robot, "acme/jira-viewer#password"), await Read(robot, "acme/gitlab")));
+        Assert.Equal(2, (await Kk("client", "set", "owner", "--read", "*")).Code);
+        Assert.Equal(0, (await Kk("client", "remove", "robot")).Code);
+        Assert.Equal(["remove the client: robot"], asked());
+        Assert.False(data.HasSecret("client-robot"));
+
+        // around kk: no account of a program may write, and KeyKnock's own account may not either without the owner's yes
+        using var program = await Login(settings, data, Setup.DefaultClient);
+        using var tray = new BaoClient(settings.Address);
+        await tray.Login(AccessEvent.TrayUser, data.LoadSecret("tray"));
+        var value = new { data = new { value = "fake-attack" } };
+        (string Path, object Body)[] attacks =
+        [
+            ("secrets/data/acme/gitlab", value), ("secrets/data/made/attack", value), (Setup.RulesPath, new { data = new { patterns = Array.Empty<string>() } }),
+            (Setup.ClientPolicy("evil"), new { policy = "path \"*\" { capabilities = [\"read\"] }" }),
+            ("auth/userpass/users/evil", new { password = "fake-attack-pass", token_policies = new[] { "keyknock-owner" } }),
+            ("auth/userpass/users/owner", new { password = "fake-attack-pass" }), ("sys/mounts/evil", new { type = "kv" }),
+        ];
+        foreach (var (path, body) in attacks)
+        {
+            Assert.Equal(403, (await program.Send(HttpMethod.Post, path, body)).Status);
+            // OpenBao would let the tray account write some of these, the hook does not
+            foreach (var number in new[] { null, "0123456789" })
+            {
+                tray.Change = number;
+                Assert.InRange((await tray.Send(HttpMethod.Post, path, body)).Status, 400, 500);
+            }
+        }
+        Assert.Equal(500, (await tray.Send(HttpMethod.Post, "secrets/data/acme/gitlab", value)).Status);
+        Assert.Equal(AccessKind.Refused, host.History.Last(1)[0].Kind);
+        Assert.Equal("403", await Read(tray, "acme/gitlab")); // it can not read a value at all
+        Assert.Equal(("fake-gitlab-token", "404"), (await Read(owner, "acme/gitlab"), await Read(owner, "made/attack")));
+        Assert.Equal(["acme/jira-admin", "*/prod-*"], await host.ReloadAsk());
+        // a path KeyKnock does not know is refused even when a policy allows it
+        await owner.Must(HttpMethod.Put, "sys/policies/acl/loose", new { policy = "path \"*\" { capabilities = [\"create\", \"read\", \"update\", \"list\", \"sudo\"] }" });
+        await owner.Post("auth/userpass/users/loose", new { password = "fake-loose-pass", token_policies = new[] { "loose" } });
+        using var loose = new BaoClient(settings.Address);
+        await loose.Login("loose", "fake-loose-pass");
+        foreach (var path in new[] { "sys/mounts", "secrets/config", "sys/policies/acl/keyknock-owner", "sys/storage/raft/snapshot" })
+            Assert.Equal(500, (await loose.Send(HttpMethod.Get, path)).Status);
+        Assert.Equal(500, (await loose.Send(HttpMethod.Post, "secrets/data/acme/gitlab", value)).Status);
+        Assert.Equal(500, (await loose.Send(HttpMethod.Post, "auth/token/create", new { })).Status);
+        // another spelling of a path does not get around an ask rule
+        foreach (var odd in new[] { "acme/jira-admin/", "acme//jira-admin", "acme/%6Aira-admin", "acme/x/../jira-admin" })
+            Assert.Equal(500, (await loose.Send(HttpMethod.Get, "secrets/data/" + odd)).Status);
+
+        // the change request itself: only with a login, and never half checked
+        using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { BaseAddress = new Uri($"http://127.0.0.1:{settings.HookPort}/") };
+        async Task<int> Order(string? token, params Change[] changes)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "change") { Content = System.Net.Http.Json.JsonContent.Create(new ChangeOrder("", "", "", changes)) };
+            if (token != null) request.Headers.Add(KeyKnockHost.TokenHeader, token);
+            using var response = await http.SendAsync(request);
+            return (int)response.StatusCode;
+        }
+        var good = new Change(ChangeKind.Set, "made/order", "value", "fake-order");
+        Assert.Equal(401, await Order(null, good));
+        Assert.Equal(401, await Order("s.wrong", good));
+        Assert.Equal(400, await Order(program.Token));
+        Assert.Equal(400, await Order(program.Token, good, new(ChangeKind.Set, "../keyknock/data/ask", "value", "x")));
+        Assert.Equal(400, await Order(program.Token, good, new(ChangeKind.ClientSet, "keyknock", Read: ["*"])));
+        Assert.Equal(400, await Order(program.Token, good, new(ChangeKind.ClientSet, "evil", Read: ["*\" { }\npath \"x"])));
+        Assert.Equal(400, await Order(program.Token, good, good));
+        Assert.Empty(questions);
+        Assert.Equal("404", await Read(owner, "made/order"));
+        // the dangerous line is on top of a mixed list
+        answer(false);
+        Assert.Equal(403, await Order(program.Token, good, new(ChangeKind.AskRemove, "*/prod-*")));
+        Assert.Equal(["!STOP asking me about: */prod-*", "new record: made/order#value"], asked());
+        answer(true);
+
+        // a store of an older KeyKnock: reads work, changes want the update, which needs the owner password once
+        await owner.Must(HttpMethod.Put, "sys/policies/acl/keyknock-tray", new { policy = $"path \"{Setup.RulesPath}\" {{ capabilities = [\"read\"] }}" });
+        await Assert.ThrowsAsync<BaoException>(() => host.FinishUpdate("wrong-password"));
+        await using (var older = new KeyKnockHost(data, settings)) Assert.False(await older.Tray(Setup.MayChange));
+        await host.FinishUpdate(OwnerPassword);
+        Assert.False(host.NeedsUpdate);
+        Assert.Equal(200, await Order(program.Token, good));
+        Assert.Equal("fake-order", await Read(owner, "made/order"));
+        questions.Clear();
+    }
+
+    static async Task Write(BaoClient owner, string secret, string value)
+    {
+        var s = SecretRef.Parse(secret);
+        var (_, fields) = await Setup.Fields(owner, s.Name);
+        await Setup.WriteFields(owner, s.Name, new Dictionary<string, string> { [s.Field] = value }, isNew: fields == null);
     }
 
     static int Lines(KeyKnockHost host) => host.History.Last(100_000).Count;
@@ -351,7 +509,7 @@ public class WithRealOpenBao
     static async Task WriteWhenReady(BaoClient owner, string secret, string value)
     {
         for (var i = 0; ; i++)
-            try { await Setup.WriteSecret(owner, SecretRef.Parse(secret), value); return; }
+            try { await Write(owner, secret, value); return; }
             catch (BaoException) when (i < 50) { await Task.Delay(200); }
     }
 

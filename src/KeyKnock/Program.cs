@@ -61,6 +61,7 @@ sealed class TrayContext : ApplicationContext
     readonly Icon _icon = DrawIcon();
     readonly NotifyIcon _tray;
     HistoryForm? _historyWindow;
+    UpdateForm? _updateWindow;
 
     public TrayContext(DataFolder data, bool dataFromVariable)
     {
@@ -74,19 +75,9 @@ sealed class TrayContext : ApplicationContext
         menu.Items.Add("History", null, (_, _) => ShowHistory());
         menu.Items.Add("Secrets and rights (OpenBao page)", null, (_, _) => Process.Start(new ProcessStartInfo(_settings.Address + "/ui/") { UseShellExecute = true }));
         menu.Items.Add("Cancel the 1-hour permissions", null, (_, _) => _host.ForgetGrants());
-        var session = new ToolStripMenuItem("End the owner session");
-        session.Click += async (_, _) =>
-        {
-            try { if (await OwnerSession.End(data, _settings.Address)) Log.Info("Owner session ended from the menu"); }
-            catch (Exception x) { Log.Error("Could not end the owner session", x); _tray?.ShowBalloonTip(10_000, "KeyKnock", "Could not end the owner session: " + x.Message, ToolTipIcon.Warning); }
-        };
-        menu.Items.Add(session);
-        menu.Opening += (_, _) =>
-        {
-            var until = OwnerSession.Until(data);
-            session.Enabled = until != null;
-            session.Text = until is { } u ? $"End the owner session (until {u:HH:mm})" : "No owner session";
-        };
+        var update = new ToolStripMenuItem("Finish the update...", null, (_, _) => ShowUpdate()) { Visible = false };
+        menu.Items.Add(update);
+        menu.Opening += (_, _) => update.Visible = _host.NeedsUpdate;
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(autostart);
         menu.Items.Add("Exit", null, (_, _) => Exit());
@@ -102,6 +93,17 @@ sealed class TrayContext : ApplicationContext
             {
                 var window = new AskForm(e, _settings.AnswerSeconds) { Icon = _icon };
                 window.FormClosed += (_, _) => { answer.TrySetResult(window.Answer); window.Dispose(); };
+                window.Show();
+            });
+            return answer.Task;
+        };
+        _host.AskChange = question =>
+        {
+            var answer = new TaskCompletionSource<bool?>();
+            _corner.BeginInvoke(() =>
+            {
+                var window = new ChangeForm(question, _settings.AnswerSeconds) { Icon = _icon };
+                window.FormClosed += (_, _) => { answer.TrySetResult(window.Allowed); window.Dispose(); };
                 window.Show();
             });
             return answer.Task;
@@ -151,6 +153,7 @@ sealed class TrayContext : ApplicationContext
         {
             await _host.Start();
             Log.Info("KeyKnock is running");
+            if (_host.NeedsUpdate) ShowUpdate();
             // a store other than the usual one, chosen by a variable of the terminal it was started from
             if (dataFromVariable)
                 _tray.ShowBalloonTip(10_000, "KeyKnock", $"Uses the data folder from KEYKNOCK_DATA:\n{data.Root}", ToolTipIcon.Info);
@@ -166,8 +169,15 @@ sealed class TrayContext : ApplicationContext
     void OnEvent(AccessEvent e)
     {
         // The question has its own window, and "allowed" is followed by the read itself.
-        if (e.Kind is not (AccessKind.Ask or AccessKind.Allowed or AccessKind.AllowedByGrant)) _corner.Add(e);
+        if (e.Kind is not (AccessKind.Ask or AccessKind.AskChange or AccessKind.Allowed or AccessKind.AllowedByGrant)) _corner.Add(e);
         if (_historyWindow is { IsDisposed: false }) _historyWindow.Reload();
+    }
+
+    void ShowUpdate()
+    {
+        if (_updateWindow is not { IsDisposed: false }) _updateWindow = new UpdateForm(_host, _icon);
+        _updateWindow.Show();
+        _updateWindow.Activate();
     }
 
     void ShowHistory()

@@ -19,7 +19,7 @@ public enum Answer { NoAnswer, Deny, Once, SecretForAnHour, CompanyForAnHour }
 /// answer before it is sent, and refuses the request when the report is not accepted. So a read that
 /// could not be recorded, or that the owner did not allow, gives no secret: to any client, not only to kk.
 /// </summary>
-public sealed class KeyKnockHost(DataFolder data, Settings settings) : IAsyncDisposable
+public sealed partial class KeyKnockHost(DataFolder data, Settings settings) : IAsyncDisposable
 {
     const string HookHeader = "X-KeyKnock-Hook";
     public static readonly TimeSpan GrantTime = TimeSpan.FromHours(1);
@@ -58,6 +58,7 @@ public sealed class KeyKnockHost(DataFolder data, Settings settings) : IAsyncDis
         builder.WebHost.UseUrls($"http://127.0.0.1:{settings.HookPort}");
         _web = builder.Build();
         _web.MapPost("/audit", Audit);
+        _web.MapPost("/change", TakeOrder);
         _web.MapGet("/refusal/{**what}", (string what) =>
             Results.Text(_refusals.TryGetValue(what, out var r) && r.Time > DateTimeOffset.Now.AddSeconds(-15) ? r.Kind.ToString() : ""));
         await _web.StartAsync(ct);
@@ -69,7 +70,12 @@ public sealed class KeyKnockHost(DataFolder data, Settings settings) : IAsyncDis
         await Bao.WaitFor([200, 501], TimeSpan.FromSeconds(60), ct);
         var health = await Bao.Health(ct);
         Log.Info($"OpenBao is ready, health {health}");
-        if (health == 200 && data.IsSetUp) await TryReloadAsk();
+        if (health == 200 && data.IsSetUp)
+        {
+            await TryReloadAsk();
+            await CheckVersion();
+            if (NeedsUpdate) Log.Warn("The store was made by an older KeyKnock: changes need the update, reads work");
+        }
         _ = WatchRules(_stop.Token);
     }
 
@@ -163,11 +169,13 @@ public sealed class KeyKnockHost(DataFolder data, Settings settings) : IAsyncDis
             JsonNode? record;
             try { record = JsonNode.Parse(line); } catch (JsonException) { return Results.StatusCode(400); }
 
-            // Before the read: does the owner have to allow it?
-            if (AccessEvent.Upcoming(record) is { RequestId: not null } upcoming && await NeedsOwner(upcoming))
+            // Before the request runs: may it, or does the owner have to allow it?
+            if (AccessEvent.Upcoming(record) is { } upcoming)
             {
+                var refuse = upcoming.Verdict == Verdict.OwnerOnly && !IsOwnChange(upcoming);
+                if (!refuse && !(upcoming.Verdict == Verdict.Read && await NeedsOwner(upcoming))) continue;
                 if (_asked.Count > 2000) _asked.Clear();
-                var kind = await _asked.GetOrAdd(upcoming.RequestId, _ => new(() => Decide(upcoming))).Value;
+                var kind = await _asked.GetOrAdd(upcoming.RequestId ?? "", _ => new(() => refuse ? Task.FromResult(Refuse(upcoming)) : Decide(upcoming))).Value;
                 if (kind is not (AccessKind.Allowed or AccessKind.AllowedByGrant)) return Results.StatusCode(403);
                 continue;
             }
@@ -176,6 +184,8 @@ public sealed class KeyKnockHost(DataFolder data, Settings settings) : IAsyncDis
             if (AccessEvent.FromAudit(record) is not { } e) continue;
             if (e.RequestId != null && _asked.TryGetValue(e.RequestId, out var asked) && asked.Value is { IsCompletedSuccessfully: true, Result: not (AccessKind.Allowed or AccessKind.AllowedByGrant) })
                 continue; // the refusal is in the history already
+            // a write by KeyKnock itself is shown as a change by the account that asked for it
+            if (e.Change.Length > 0 && _running.TryGetValue(e.Change, out var running)) e = e with { Who = running.Who };
             if (e.Program.Length == 0) e = e with { Program = CallerProgram.Name(e.RemotePort) };
             // An exception here becomes a 500 for OpenBao, and OpenBao then refuses the request.
             History.Add(e);
@@ -192,10 +202,18 @@ public sealed class KeyKnockHost(DataFolder data, Settings settings) : IAsyncDis
         return Results.Ok();
     }
 
-    // The owner typed the owner password to log in; everybody else is asked about the records that ask.
+    bool IsOwnChange(AccessEvent e) => e.Change.Length > 0 && _running.TryGetValue(e.Change, out var running) && running.Paths.Contains(e.Path);
+
+    AccessKind Refuse(AccessEvent e)
+    {
+        if (e.Program.Length == 0) e = e with { Program = CallerProgram.Name(e.RemotePort) };
+        Log.Warn($"Refused: {e.Who} on {e.Path}, program {e.Program}");
+        return Record(e with { Kind = AccessKind.Refused });
+    }
+
+    // The gate let the owner through already; everybody else is asked about the records that ask.
     async Task<bool> NeedsOwner(AccessEvent e)
     {
-        if (e.Who is Setup.OwnerUser or AccessEvent.TrayUser || e.Mount != SecretRef.Mount) return false;
         if (_reload is { } reload) await reload;
         return _ask is not { } rules || rules.Any(p => Settings.Matches(p, e.Secret));
     }

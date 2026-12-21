@@ -15,6 +15,8 @@ public sealed class BaoClient(string address) : IDisposable
     public const string WhyHeader = "X-KeyKnock-Why";
     public const string ProgramHeader = "X-KeyKnock-Program";
     public const string FolderHeader = "X-KeyKnock-Folder";
+    /// <summary>Marks a write KeyKnock makes after the owner allowed it, see <see cref="KeyKnockHost"/>.</summary>
+    public const string ChangeHeader = "X-KeyKnock-Change";
 
     // No proxy: the address is always this computer.
     readonly HttpClient _http = new(new SocketsHttpHandler { UseProxy = false }) { BaseAddress = new Uri(address + "/v1/"), Timeout = TimeSpan.FromMinutes(5) };
@@ -24,6 +26,7 @@ public sealed class BaoClient(string address) : IDisposable
     public string? Program { get; set; }
     /// <summary>The working folder of the program that asks: with one shared account it tells the projects apart.</summary>
     public string? Folder { get; set; }
+    public string? Change { get; set; }
 
     public async Task<(int Status, JsonNode? Body)> Send(HttpMethod method, string path, object? body = null, CancellationToken ct = default)
     {
@@ -33,7 +36,8 @@ public sealed class BaoClient(string address) : IDisposable
         if (Why != null) request.Headers.Add(WhyHeader, Uri.EscapeDataString(Why));
         if (Program != null) request.Headers.Add(ProgramHeader, Uri.EscapeDataString(Program));
         if (Folder != null) request.Headers.Add(FolderHeader, Uri.EscapeDataString(Folder));
-        if (body != null) request.Content = JsonContent.Create(body, new MediaTypeHeaderValue("application/json"));
+        if (Change != null) request.Headers.Add(ChangeHeader, Change);
+        if (body != null) request.Content = JsonContent.Create(body, new MediaTypeHeaderValue(method == HttpMethod.Patch ? "application/merge-patch+json" : "application/json"));
         using var response = await _http.SendAsync(request, ct);
         var text = await response.Content.ReadAsStringAsync(ct);
         JsonNode? json = null;
