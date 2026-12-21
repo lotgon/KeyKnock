@@ -10,10 +10,11 @@ static class T
         AccessKind.Read => "read",
         AccessKind.NotFound => "asked for a missing secret",
         AccessKind.Ask => "asks permission",
+        AccessKind.AskChange => "asks to change",
         AccessKind.Allowed => e.Until is { } u ? $"allowed until {u:HH:mm}" : "allowed once",
         AccessKind.AllowedByGrant => $"allowed earlier, until {e.Until:HH:mm}",
         AccessKind.Denied => "DENIED",
-        AccessKind.NoAnswer => "no answer, not given",
+        AccessKind.NoAnswer => "no answer, not allowed",
         AccessKind.Refused => "REFUSED, no rights",
         AccessKind.Write => "changed",
         AccessKind.Delete => "deleted",
@@ -27,7 +28,7 @@ static class T
     public static Color Color(AccessKind kind) => kind switch
     {
         AccessKind.Read or AccessKind.Allowed or AccessKind.AllowedByGrant => System.Drawing.Color.FromArgb(140, 200, 140),
-        AccessKind.Ask or AccessKind.Write or AccessKind.Delete or AccessKind.Admin or AccessKind.NotFound => System.Drawing.Color.FromArgb(240, 190, 90),
+        AccessKind.Ask or AccessKind.AskChange or AccessKind.Write or AccessKind.Delete or AccessKind.Admin or AccessKind.NotFound => System.Drawing.Color.FromArgb(240, 190, 90),
         _ => System.Drawing.Color.FromArgb(245, 120, 110),
     };
 }

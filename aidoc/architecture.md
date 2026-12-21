@@ -25,6 +25,7 @@ and OpenBao refuses a request when no audit device accepted the record. So:
 
 | Stage | What KeyKnock does | Effect |
 |---|---|---|
+| `request`, anything but a read of secret values, a login or a few harmless look-ups (`Gate.cs`), by somebody other than the owner | answers 403 and records `Refused`, unless it is KeyKnock's own write for an allowed change | the default is no: a path KeyKnock does not know is refused, even when a policy allows it |
 | `request`, a read of `secrets/data/<record>` where the record matches an ask rule, by somebody other than the owner | checks the 1-hour permissions; otherwise writes `Ask` to the history, shows the question window and **holds the HTTP answer**; then answers 200 (allowed) or 403 | the owner decides before the value leaves OpenBao; works for every client, not only `kk` |
 | `response` | turns the record into an `AccessEvent`, writes it to the history file (flushed to disk), shows the corner window, answers 200 | no record, no secret: an exception here is a 500, and OpenBao then refuses the request |
 
@@ -39,12 +40,12 @@ Details that matter (`KeyKnockHost.cs`):
   record of that company). They are per account, vanish when KeyKnock exits, and can be cancelled
   from the tray menu.
 - Ask rules are the record `keyknock/data/ask` in OpenBao (field `patterns`: record names or patterns
-  with `*`, such as `acme/jira-admin`, `*/prod-*`). Only the owner may write it, so a program running as
-  the user cannot switch asking off without the owner password. The tray reads the rules at start,
+  with `*`, such as `acme/jira-admin`, `*/prod-*`). No program may write it; `kk ask` goes through the
+  change window. The tray reads the rules at start,
   again as soon as the hook sees a write to the `keyknock` mount (not awaited inside the hook, because
   OpenBao waits for the hook's answer; a read that may ask waits for that reload instead), and once a
   minute. **While the rules are unknown, every read asks.** Every rule added or removed is recorded as
-  an `Admin` line by `ask rules`, next to the owner's `Write` of `keyknock/ask`. Only reads in the
+  an `Admin` line by `ask rules`, next to the `Write` of `keyknock/ask`. Only reads in the
   `secrets` mount can ask; successful reads of the rules are not shown (they are no secret, and `kk`
   reads them on every run).
 - `GET /refusal/{client}/{record}` returns `Denied` or `NoAnswer` for 15 seconds after a
@@ -55,9 +56,36 @@ Details that matter (`KeyKnockHost.cs`):
 - The program name comes from the header `X-KeyKnock-Program` when the client sends it, otherwise
   from the process that owns the client's TCP port (`CallerProgram.cs`). The reason comes from
   `X-KeyKnock-Why`, the working folder from `X-KeyKnock-Folder` (`kk` sends its current folder: with
-  one shared account it tells the projects apart). The three headers are enabled for auditing at setup.
+  one shared account it tells the projects apart). These headers and `X-KeyKnock-Change` are enabled for auditing at setup.
 - Records live in the one kv mount `secrets`; events and the history name them without it
   (`acme/jira-viewer`).
+
+## Changes: a click instead of the owner password (`Changes.cs`)
+
+`kk set`, `kk import`, `kk ask add|remove` and `kk client set|remove` do not write to OpenBao. They POST a
+`ChangeOrder` (the changes with their values, reason, program, folder) to `/change` on the hook port, with the
+OpenBao token of their own login in `X-KeyKnock-Token`. KeyKnock:
+
+1. looks the token up: that is who asks (401 without one; a web page can not send the header);
+2. checks every change and works out what it does now (`Plan`): new record, new field, replace, ask rule,
+   client. One bad change refuses the whole order (400), a change that changes nothing asks nothing;
+3. shows `ChangeForm` with those lines, never a value. Lines that weaken the protection (an ask rule removed, a
+   client that may read more, compared with its policy in OpenBao) are red and first;
+4. after Allow makes exactly these changes itself, with the account `keyknock`. Deny or no answer: 403.
+
+- The window shows what KeyKnock will do, not what a program claims. One order is one window, orders wait for
+  each other, a permission is used once.
+- The account `keyknock` may write records, the ask rules, `client-*` policies and users other than `owner` and
+  itself, and can not read a value. Its password lies in `keys\tray.bin` (DPAPI), so a program of the same
+  Windows user could log in with it: therefore each allowed order gets a random number, sent in
+  `X-KeyKnock-Change`, and the hook refuses every write without a number of a running order and one of its paths.
+- The history has `AskChange`, the answer, and a `Write` or `Admin` line by the account that asked.
+- A record is changed with PATCH, so KeyKnock does not read its other fields.
+- `kk import` compares its values with stored ones through the account of the caller; records that ask are left
+  out and named.
+- A store made before 2026-12-22 lacks these rights. The tray finds out at start (`sys/capabilities-self`), shows
+  `UpdateForm` (also "Finish the update..." in the menu), and takes the owner password once. Until then
+  reads work and changes answer 409.
 
 ## Data folder
 
@@ -69,20 +97,12 @@ Administrators, SYSTEM.
 | `keyknock.log` | KeyKnock's own log (`Log.cs`): start (version, path, data folder and whether it came from `KEYKNOCK_DATA`), OpenBao start and exits, hook port, ask rules loaded or not, setup window steps, every unhandled exception with its stack. Never a value. Over 2 MB it is moved to `keyknock.log.old` at start. **Read it first when the owner reports a problem.** |
 | `settings.json` | port (8200), hook port (port + 2), path of `bao.exe`, answer time in seconds (60). Start-up settings only: rules about access are in OpenBao |
 | `clients.json` | client name → list of records it may read (`default` → `*`) |
-| `keys\seal.bin`, `keys\tray.bin`, `keys\client-<name>.bin`, `keys\owner-session.bin` | seal key, password of the tray user, password of each client, the owner session token while one runs; encrypted with DPAPI for the Windows user |
+| `keys\seal.bin`, `keys\tray.bin`, `keys\client-<name>.bin` | seal key, password of the tray user, password of each client; encrypted with DPAPI for the Windows user |
 | `history.jsonl` | one JSON line per event: Time, Kind, Who, Secret (the record), Program, Why, Folder, Until. Never a value |
 | `openbao.hcl`, the raft data folder, `openbao-server.log` | OpenBao's own files. The config has no keys in it |
 
-The owner password is stored nowhere. `kk` asks for it (hidden input) when records, ask rules or
-clients change and no owner session runs; `KEYKNOCK_OWNER_PASSWORD` exists for scripts and tests only.
-
-Owner session (`OwnerSession.cs`): an owner login token lives one hour (`token_ttl` and
-`token_max_ttl` of the userpass user `owner`, set at setup; for a store made before, `kk` sets them
-at the next password login, revokes the month-long token and logs in again). `kk` keeps the token
-with its end time in `keys\owner-session.bin` (DPAPI) and uses it for every owner command until it
-ends. Before using it, `kk` asks OpenBao (`auth/token/lookup-self`), so a revoked or expired token in
-the file does not count. `kk logout` and the tray menu "End the owner session" revoke it
-(`auth/token/revoke-self`) and delete the file. Writes in a session are still `Write` by `owner`.
+The owner password is stored nowhere. It is typed at setup, on the OpenBao page (a login lives one hour) and
+once to update an older store; `KEYKNOCK_OWNER_PASSWORD` exists for `kk setup` in scripts and tests only.
 
 ## OpenBao setup (`Setup.cs`, done by the setup window or `kk setup`)
 
@@ -95,13 +115,13 @@ key" is ticked, and closing the window before that asks again. Then the tray sta
   environment (so it unseals by itself after a restart).
 - `sys/init` with one recovery share: the recovery key is shown once and never stored.
 - kv v2 mount `keyknock` for KeyKnock's own records: the ask rules (`keyknock/data/ask`). Written by
-  the owner only; read by the tray and by every client (`kk` says when a read will wait for the owner).
+  KeyKnock after a click, or by the owner; read by the tray and by every client (`kk` says when a read will wait for the owner).
 - kv v2 mount `secrets` for the owner's records. A record is `secrets/data/<company>/<service>[-<role>]`, lower case, with
   fields (`url`, `user`, `password`, or `value` for a secret with one value). The first part of the
   name needs no setup: it exists once a record is stored under it.
 - Users (auth method userpass): `owner` (policy `keyknock-owner`: everything), `keyknock` (the
-  tray, policy `keyknock-tray`: read the raft snapshot and the ask rules), `default` (everything `kk` runs; may read
-  every record), and one user and one policy `client-<name>` per restricted client. A client policy
+  tray, policy `keyknock-tray`: read the raft snapshot, carry out allowed changes), `default` (everything `kk` runs; may read
+  every record and list the names), and one user and one policy `client-<name>` per restricted client. A client policy
   gives `read` on `secrets/data/<p>` and `secrets/subkeys/<p>` for each listed record or prefix
   (`*` allowed at the end). `subkeys` gives the field names without values: `kk` checks with it that
   every variable exists before it reads anything.
@@ -115,7 +135,9 @@ key" is ticked, and closing the window before that asks again. Then the tray sta
 | `src/KeyKnock.Core/BaoServer.cs` | writes `openbao.hcl`, runs and restarts `bao.exe` |
 | `src/KeyKnock.Core/BaoClient.cs` | small HTTP client for OpenBao; timeout 5 minutes because a read can wait for the owner |
 | `src/KeyKnock.Core/KeyKnockHost.cs` | the audit hook, questions, 1-hour permissions |
-| `src/KeyKnock.Core/AccessEvent.cs` | audit record → `AccessEvent`; `AccessKind`: Read, NotFound, Ask, Allowed, AllowedByGrant, Denied, NoAnswer, Refused, Write, Delete, LoginFailed, Admin |
+| `src/KeyKnock.Core/Gate.cs` | which requests pass, which are reads of values, and that everything else is for the owner only |
+| `src/KeyKnock.Core/Changes.cs` | changes of records, rules and clients: checking, the question, carrying out |
+| `src/KeyKnock.Core/AccessEvent.cs` | audit record → `AccessEvent`; `AccessKind`: Read, NotFound, Ask, AskChange, Allowed, AllowedByGrant, Denied, NoAnswer, Refused, Write, Delete, LoginFailed, Admin |
 | `src/KeyKnock.Core/History.cs` | append and read `history.jsonl` |
 | `src/KeyKnock.Core/Setup.cs` | first setup, clients (`default` and restricted ones), records, field names, ask rules, `SecretRef` (`company/service#field`, default field `value`) |
 | `src/KeyKnock.Core/EnvFile.cs` | `.env` and `keyknock.env` parsing with comments, line-preserving rewrite for import, "looks like a secret" rule, `OutputMask` |
@@ -123,6 +145,7 @@ key" is ticked, and closing the window before that asks again. Then the tray sta
 | `src/KeyKnock.Core/CallerProgram.cs` | process name by local TCP port |
 | `src/KeyKnock/Program.cs` | tray icon and menu: History, OpenBao page, Cancel the 1-hour permissions, Start with Windows, Exit |
 | `src/KeyKnock/Windows.cs` | texts, `CornerForm`, `AskForm`, `HistoryForm` |
+| `src/KeyKnock/ChangeForm.cs`, `UpdateForm.cs` | the window that asks about changes; the one-time update of an older store |
 | `src/KeyKnock/SetupForm.cs` | the first setup window: owner password, recovery key page |
 | `src/kk/Program.cs` | the `kk` commands |
 | `tests/KeyKnock.Tests/Tests.cs` | unit tests and one test against a real OpenBao |

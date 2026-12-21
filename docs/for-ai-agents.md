@@ -19,6 +19,9 @@ ever seeing them.
   quote it so that the program's own shell expands it: `kk run -- sh -c 'curl -u "$JIRA_USER:$JIRA_TOKEN" "$JIRA_URL/..."'`.
 - Never try to read, print, copy or save a secret value, and do not look for KeyKnock's or OpenBao's
   files. The program's output shows `***` in place of the values; leave it that way.
+- `kk set <company/service#field> --from-env NAME --why "<reason>"` and `kk import` store secrets, `kk ask`
+  and `kk client` change rules. The owner sees a window with the changes and allows or denies them; the
+  command waits up to a minute. Make related changes with one command, not with many windows.
 - When kk says a variable is missing, that the owner denied it or did not answer, or that the account
   may not read it: stop and tell the user what kk said. Do not work around it.
 ```

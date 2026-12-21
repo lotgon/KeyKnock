@@ -53,8 +53,8 @@ sealed class SetupForm : Form
         var y = Line("Welcome to KeyKnock", 18, 32, _title);
         y = Line("KeyKnock keeps your secrets in OpenBao on this computer and shows you every read. " +
                  "First choose the owner password.", y + 4, 46);
-        y = Line("It is asked when you add or change secrets, ask rules and clients, and to see values on the OpenBao page. " +
-                 "Programs that read secrets do not need it. It is stored nowhere.", y + 4, 66, _small, SystemColors.GrayText);
+        y = Line("It opens the OpenBao page, where you can see the values. Everyday work does not need it: " +
+                 "programs read by themselves, and changes you allow with a click. It is stored nowhere.", y + 4, 66, _small, SystemColors.GrayText);
 
         Controls.Add(new Label { Text = "Owner password", Location = new Point(24, y + 14), Size = new Size(170, 26) });
         _password.SetBounds(200, y + 10, PageWidth - 224, 28);
