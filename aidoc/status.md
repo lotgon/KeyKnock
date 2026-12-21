@@ -15,7 +15,7 @@ Last updated: 2026-12-21. Update this file in the same commit as the work.
 | `kk vars`: record, set up or missing, asks or not, comment; no value | test (output checked for values); manual run |
 | Ask rules (`kk ask add`, patterns with `*`): no answer, Deny, Allow once | test (answers injected); the corner/question windows of this version were not looked at |
 | "This record for 1 hour", "All of acme/* for 1 hour", cancel | test (answers injected) |
-| A change of the ask rules is recorded and shown (`Admin` by `settings.json`) | test; manual run |
+| Ask rules in OpenBao: only the owner may change them (`default` gets 403); a change is recorded and shown; a new rule holds for the very next read | test |
 | A restricted client (`--as`, `KEYKNOCK_CLIENT`) gets only its list; a refusal starts nothing (exit code 5) | test |
 | The owner is not asked | test |
 | `kk import --to acme`: same lines and comments, secrets replaced by record names, a stored value reused | unit test for the rewrite; manual run on a made-up `.env` |
@@ -25,7 +25,7 @@ Last updated: 2026-12-21. Update this file in the same commit as the work.
 | Corner window | seen by the owner on 2026-12-21 (demo on made-up data); at the owner's wish it is now semi-transparent (opacity 0.75) |
 | Backup and restore of a raft snapshot | by hand only, with OpenBao directly (not KeyKnock code) |
 
-`dotnet test` with `KEYKNOCK_BAO` set: 39 tests pass (2026-12-21, after issue 12).
+`dotnet test` with `KEYKNOCK_BAO` set: 41 tests pass (2026-12-21, ask rules in OpenBao).
 
 ## Never verified
 

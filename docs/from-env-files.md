@@ -32,7 +32,8 @@ project-b/keyknock.env   JIRA_TOKEN=kk:acme/jira-viewer#password ──┘      
 - A **variable** of a project points to one field: `JIRA_TOKEN=kk:acme/jira-viewer#password`. The
   project decides which account of a service it uses.
 - **Asking** is a rule on records, not on projects: `kk ask add acme/jira-admin`, or a pattern such as
-  `kk ask add */prod-*`. Such a record is given only after your click.
+  `kk ask add */prod-*`. Such a record is given only after your click. The rules are kept in OpenBao
+  itself, so changing them needs the owner password, and every change shows in the corner window.
 - **One account** (`default`) reads for everything that runs through `kk`. Projects are told apart in
   the corner window and the history by program and folder. Restricted clients exist for the cases
   where you want a short list, such as an AI agent (see below).

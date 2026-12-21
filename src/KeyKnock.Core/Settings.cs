@@ -13,13 +13,9 @@ public sealed class Settings
     public int HookPort { get; set; } = 8202;
     public string BaoPath { get; set; } = "";
     public int AnswerSeconds { get; set; } = 60;
-    /// <summary>Records the owner must allow on every read: names, or patterns where * stands for any text ("acme/prod-*", "*/jira-admin").</summary>
-    public List<string> Ask { get; set; } = [];
-
     public string Address => $"http://127.0.0.1:{Port}";
 
-    public bool Asks(string record) => Ask.Any(p => Matches(p, record));
-
+    /// <summary>An ask rule: a record name, or a pattern where * stands for any text ("acme/prod-*", "*/jira-admin"). The rules live in OpenBao, see <see cref="Setup.ReadAskRules"/>.</summary>
     public static bool Matches(string pattern, string record) =>
         Regex.IsMatch(record, "^" + string.Join(".*", pattern.Split('*').Select(Regex.Escape)) + "$");
 }

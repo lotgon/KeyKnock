@@ -13,8 +13,8 @@ Do not reopen these without a new fact. When a decision changes, edit the line a
 | Static seal, key on the same PC (DPAPI) | The owner wants it to start by itself; protection from a local attacker is secondary |
 | Records by company and service: `<company>/<service>[-<role>]` with fields (`url`, `user`, `password`, or `value`) | The owner thinks of a secret as "the Jira of that company", used from many projects; two accounts of one service are two records. Replaced groups by sensitivity (2026-12-21) |
 | One kv mount `secrets`, the company is the first part of the name | A new company needs no setup and no wait for a new mount; one path for every policy |
-| "Asks the owner" is a rule on record names (`Ask` in `settings.json`, patterns with `*`) | The owner marks what would hurt, wherever it lives. The 1-hour buttons are "this record" and "everything of this company" |
-| Ask rules live in `settings.json`; `kk ask` wants the owner password; every change of the file is recorded and shown | The file is the user's own and can be edited without `kk`. Protection from a local attacker is secondary (goals), so the answer is visibility: whoever removes a rule, the owner sees it in the corner window and the history |
+| "Asks the owner" is a rule on record names (patterns with `*`) | The owner marks what would hurt, wherever it lives. The 1-hour buttons are "this record" and "everything of this company" |
+| Ask rules are a record in OpenBao (`keyknock/data/ask`) that only the owner may write; every change is recorded and shown | First they were in `settings.json`, which any program running as the user can edit. The owner asked (2026-12-21) to keep them in OpenBao: switching asking off now needs the owner password. The tray reloads them when it sees a write, without waiting inside the hook; while they are unknown every read asks |
 | One account `default` for everything `kk` runs, may read every record; restricted clients only where the owner wants a short list | Most secrets are not project specific; setting up fifteen projects for one Jira is nonsense. Visibility (program, folder, reason) matters more than restriction. Replaced one client per project (2026-12-21) |
 | `kk` sends its working folder (`X-KeyKnock-Folder`) | With one account the folder tells the projects apart in the corner window and the history |
 | `keyknock.env` is the project's committed list of variables, comments kept, no client name | Shared by the team; each person's store holds their own credentials under the same names. The mapping "variable → record field" is in the file, because the project decides which account it uses |
@@ -43,7 +43,6 @@ the table above):
 
 | Alternative | Why not |
 |---|---|
-| Ask rules stored in OpenBao instead of `settings.json` | The hook would have to call OpenBao while OpenBao waits for the hook; the file plus a visible change record is simpler and fits "visibility, not a fortress" |
 | `kk import --to` naming one record with all secrets of a `.env` as its fields | A `.env` mixes several services; one record per variable, renamed by the owner afterwards, is clearer |
 | OpenBao Control Groups for approval | OpenBao froze completely in the demo and the cause was never found; no UI for approvals; no way to list pending requests. See `openbao-notes.md` |
 | Infisical | Its audit log needs a paid licence |

@@ -13,6 +13,8 @@ public sealed partial record AccessEvent(DateTimeOffset Time, AccessKind Kind, s
     /// <summary>OpenBao's id of the request: the same in its "before" and "after" records.</summary>
     [JsonIgnore] public string? RequestId { get; init; }
     [JsonIgnore] public int RemotePort { get; init; }
+    /// <summary>The kv mount of a record: "secrets" for the owner's records, "keyknock" for KeyKnock's own.</summary>
+    [JsonIgnore] public string Mount { get; init; } = "";
 
     /// <summary>For a permission "for an hour": when it ends.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DateTimeOffset? Until { get; init; }
@@ -39,6 +41,8 @@ public sealed partial record AccessEvent(DateTimeOffset Time, AccessKind Kind, s
         else if (SecretPath().Match(path) is { Success: true } m && !path.StartsWith("sys/") && !path.StartsWith("auth/") && !path.StartsWith("identity/"))
         {
             secret = Record(m);
+            // Reading the ask rules is not news: they are no secret, and kk reads them on every run.
+            if (m.Groups[1].Value == Setup.RulesMount && operation == "read" && !failed) return null;
             var values = m.Groups[2].Value == "data";
             if (operation is "list" or "help" || (!values && operation == "read")) { if (!failed) return null; kind = AccessKind.Refused; }
             else if (failed) kind = AccessKind.Refused;
@@ -57,6 +61,7 @@ public sealed partial record AccessEvent(DateTimeOffset Time, AccessKind Kind, s
         {
             RequestId = (string?)request["id"],
             RemotePort = (int?)request["remote_port"] ?? 0,
+            Mount = path[..Math.Max(0, path.IndexOf('/'))],
         };
     }
 
@@ -73,6 +78,7 @@ public sealed partial record AccessEvent(DateTimeOffset Time, AccessKind Kind, s
         {
             RequestId = (string?)request["id"],
             RemotePort = (int?)request["remote_port"] ?? 0,
+            Mount = m.Groups[1].Value,
         };
     }
 

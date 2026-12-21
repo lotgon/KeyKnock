@@ -32,11 +32,12 @@ public sealed class KeyKnockHost(DataFolder data, Settings settings) : IAsyncDis
     readonly ConcurrentDictionary<string, DateTimeOffset> _grants = new();
     // "client/acme/jira-admin" → the last refusal, for the client's error message
     readonly ConcurrentDictionary<string, (AccessKind Kind, DateTimeOffset Time)> _refusals = new();
-    // the patterns that ask, as in settings.json when it was last read
-    readonly Lock _askLock = new();
+    // The ask rules as last read from OpenBao; null while they are unknown, and then every read asks.
     readonly CancellationTokenSource _stop = new();
-    List<string> _ask = settings.Ask;
-    DateTime _askTime;
+    volatile List<string>? _ask;
+    // a reload started because somebody wrote KeyKnock's records; a read that may ask waits for it
+    volatile Task? _reload;
+    readonly SemaphoreSlim _reloading = new(1, 1);
     WebApplication? _web;
     BaoServer? _server;
 
@@ -65,46 +66,52 @@ public sealed class KeyKnockHost(DataFolder data, Settings settings) : IAsyncDis
         _server.Crashed += code => Problem?.Invoke($"OpenBao stopped (exit code {code}), starting it again");
         _server.Start();
         await Bao.WaitFor([200, 501], TimeSpan.FromSeconds(60), ct);
-        AskList();
-        _ = WatchSettings(_stop.Token);
+        if (await Bao.Health(ct) == 200 && data.IsSetUp)
+            try { await ReloadAsk(); } catch (Exception x) when (x is BaoException or HttpRequestException) { Problem?.Invoke("Could not read the ask rules, every read asks until they are read: " + x.Message); }
+        _ = WatchRules(_stop.Token);
     }
 
-    async Task WatchSettings(CancellationToken ct)
+    async Task WatchRules(CancellationToken ct)
     {
-        try { while (true) { await Task.Delay(2000, ct); AskList(); } }
+        var last = DateTime.UtcNow;
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(2000, ct);
+                // retry soon while the rules are unknown, otherwise a check once a minute
+                if (_ask != null && DateTime.UtcNow - last < TimeSpan.FromMinutes(1)) continue;
+                if (!data.IsSetUp || await Bao.Health(ct) != 200) continue;
+                try { await ReloadAsk(); last = DateTime.UtcNow; }
+                catch (Exception x) when (x is BaoException or HttpRequestException) { }
+            }
+        }
         catch (OperationCanceledException) { }
     }
 
+    /// <summary>The ask rules KeyKnock goes by; empty while they are unknown (then every read asks).</summary>
+    public IReadOnlyList<string> AskRules => _ask ?? [];
+
     /// <summary>
-    /// The patterns that ask. settings.json is read again when it changed, and every pattern added or
-    /// removed is recorded and shown: whoever edits the file, the owner sees that the rule changed.
+    /// Reads the ask rules from OpenBao. Every rule added or removed since the last read is recorded and
+    /// shown, next to the Write line of whoever changed them.
     /// </summary>
-    public IReadOnlyList<string> AskList()
+    public async Task<IReadOnlyList<string>> ReloadAsk()
     {
-        var changes = new List<AccessEvent>();
-        IReadOnlyList<string> result;
-        lock (_askLock)
+        await _reloading.WaitAsync();
+        try
         {
-            try
+            var now = await Tray(bao => Setup.ReadAskRules(bao));
+            var before = _ask;
+            _ask = now;
+            if (before != null)
             {
-                var time = File.GetLastWriteTimeUtc(data.SettingsFile);
-                if (time != _askTime)
-                {
-                    var now = data.LoadSettings().Ask;
-                    if (_askTime != default)
-                    {
-                        foreach (var p in _ask.Except(now)) changes.Add(new(DateTimeOffset.Now, AccessKind.Admin, "settings.json", "ask: removed " + p));
-                        foreach (var p in now.Except(_ask)) changes.Add(new(DateTimeOffset.Now, AccessKind.Admin, "settings.json", "ask: added " + p));
-                    }
-                    (_ask, _askTime) = (now, time);
-                }
+                foreach (var p in before.Except(now)) Record(new(DateTimeOffset.Now, AccessKind.Admin, "ask rules", "removed " + p));
+                foreach (var p in now.Except(before)) Record(new(DateTimeOffset.Now, AccessKind.Admin, "ask rules", "added " + p));
             }
-            catch (Exception x) when (x is IOException or JsonException or UnauthorizedAccessException) { } // being written: keep the last list, try again later
-            result = _ask;
+            return now;
         }
-        foreach (var e in changes)
-            try { Record(e); } catch (IOException x) { Problem?.Invoke("Could not record a change of the ask list: " + x.Message); }
-        return result;
+        finally { _reloading.Release(); }
     }
 
     /// <summary>Permissions "for an hour" that are still valid.</summary>
@@ -125,7 +132,7 @@ public sealed class KeyKnockHost(DataFolder data, Settings settings) : IAsyncDis
             try { record = JsonNode.Parse(line); } catch (JsonException) { return Results.StatusCode(400); }
 
             // Before the read: does the owner have to allow it?
-            if (AccessEvent.Upcoming(record) is { RequestId: not null } upcoming && NeedsOwner(upcoming))
+            if (AccessEvent.Upcoming(record) is { RequestId: not null } upcoming && await NeedsOwner(upcoming))
             {
                 if (_asked.Count > 2000) _asked.Clear();
                 var kind = await _asked.GetOrAdd(upcoming.RequestId, _ => new(() => Decide(upcoming))).Value;
@@ -141,12 +148,25 @@ public sealed class KeyKnockHost(DataFolder data, Settings settings) : IAsyncDis
             // An exception here becomes a 500 for OpenBao, and OpenBao then refuses the request.
             History.Add(e);
             Publish(e);
+            // The owner changed KeyKnock's records: read the rules again. Not awaited, because OpenBao waits
+            // for this answer; a read that may ask waits for the reload instead.
+            if (e.Mount == Setup.RulesMount && e.Kind is AccessKind.Write or AccessKind.Delete)
+                _reload = Task.Run(async () =>
+                {
+                    try { await ReloadAsk(); }
+                    catch (Exception x) { _ask = null; Problem?.Invoke("Could not read the changed ask rules, every read asks until they are read: " + x.Message); }
+                });
         }
         return Results.Ok();
     }
 
     // The owner typed the owner password to log in; everybody else is asked about the records that ask.
-    bool NeedsOwner(AccessEvent e) => e.Who != Setup.OwnerUser && AskList().Any(p => Settings.Matches(p, e.Secret));
+    async Task<bool> NeedsOwner(AccessEvent e)
+    {
+        if (e.Who is Setup.OwnerUser or AccessEvent.TrayUser || e.Mount != SecretRef.Mount) return false;
+        if (_reload is { } reload) await reload;
+        return _ask is not { } rules || rules.Any(p => Settings.Matches(p, e.Secret));
+    }
 
     static string CompanyKey(AccessEvent e) => $"{e.Who}|{e.Secret[..(e.Secret.IndexOf('/') + 1)]}*";
 
@@ -179,7 +199,7 @@ public sealed class KeyKnockHost(DataFolder data, Settings settings) : IAsyncDis
     }
 
     /// <summary>Calls OpenBao as KeyKnock itself, logging in again when the token is gone.</summary>
-    public async Task<JsonNode?> Tray(Func<BaoClient, Task<JsonNode?>> call)
+    public async Task<T> Tray<T>(Func<BaoClient, Task<T>> call)
     {
         if (Bao.Token == null) await Bao.Login(AccessEvent.TrayUser, data.LoadSecret("tray"));
         try { return await call(Bao); }

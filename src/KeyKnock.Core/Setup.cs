@@ -42,12 +42,15 @@ public static partial class Setup
 
         await bao.Post("sys/auth/userpass", new { type = "userpass" }, ct);
         await bao.Post($"sys/mounts/{SecretRef.Mount}", new { type = "kv", options = new { version = "2" } }, ct);
+        // KeyKnock's own settings that a program must not change without the owner password: the ask rules.
+        await bao.Post($"sys/mounts/{RulesMount}", new { type = "kv", options = new { version = "2" } }, ct);
         // These headers are shown in the history as they are, the rest stays out of the audit records.
         foreach (var header in new[] { BaoClient.WhyHeader, BaoClient.ProgramHeader, BaoClient.FolderHeader })
             await bao.Post($"sys/config/auditing/request-headers/{header}", new { hmac = false }, ct);
 
-        await Policy(bao, "keyknock-tray", """
+        await Policy(bao, "keyknock-tray", $$"""
             path "sys/storage/raft/snapshot" { capabilities = ["read"] }
+            path "{{RulesPath}}" { capabilities = ["read"] }
             """, ct);
         await Policy(bao, "keyknock-owner", """
             path "*" { capabilities = ["create", "read", "update", "patch", "delete", "list", "sudo"] }
@@ -96,6 +99,8 @@ public static partial class Setup
             foreach (var kind in new[] { "data", "subkeys" })
                 policy.AppendLine($"path \"{SecretRef.Mount}/{kind}/{path}\" {{ capabilities = [\"read\"] }}");
         }
+        // Every client may see the ask rules: kk tells the user when a read will wait for the owner.
+        policy.AppendLine($"path \"{RulesPath}\" {{ capabilities = [\"read\"] }}");
         var password = DataFolder.NewPassword();
         await Policy(owner, "client-" + name, policy.ToString());
         await owner.Post($"auth/userpass/users/{name}", new { password, token_policies = new[] { "client-" + name } });
@@ -121,6 +126,25 @@ public static partial class Setup
         if (!ClientName().IsMatch(name) || name is OwnerUser or AccessEvent.TrayUser or DefaultClient)
             throw new ArgumentException($"bad client name '{name}': use lower case letters, digits and '-'; owner, keyknock and default are taken");
     }
+
+    // ---- ask rules -----------------------------------------------------------------------------
+
+    /// <summary>The mount of KeyKnock's own records. Only the owner may write it.</summary>
+    public const string RulesMount = "keyknock";
+    const string RulesPath = RulesMount + "/data/ask";
+
+    /// <summary>The ask rules: records the owner must allow on every read. Empty when none were set.</summary>
+    public static async Task<List<string>> ReadAskRules(BaoClient bao, CancellationToken ct = default)
+    {
+        var (status, body) = await bao.Send(HttpMethod.Get, RulesPath, null, ct);
+        if (status == 404) return [];
+        if (status >= 300) throw new BaoException(status, $"reading the ask rules: {status}");
+        return (body?["data"]?["data"]?["patterns"] as JsonArray ?? []).Select(p => (string?)p ?? "").Where(p => p.Length > 0).ToList();
+    }
+
+    /// <summary>Replaces the ask rules. Needs the owner.</summary>
+    public static Task WriteAskRules(BaoClient owner, IEnumerable<string> patterns) =>
+        owner.Post(RulesPath, new { data = new { patterns = patterns.Distinct().ToArray() } });
 
     // ---- secrets -------------------------------------------------------------------------------
 

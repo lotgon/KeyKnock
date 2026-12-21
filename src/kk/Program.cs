@@ -30,6 +30,7 @@ static partial class Cli
                  Moves the secrets of a .env file into records <company>/<variable> and writes keyknock.env with the
                  same lines and comments. A value that is already stored is reused, whatever record holds it.
           kk ask [add|remove <pattern>]         Records the owner must allow on every read: acme/jira-admin, */prod-*
+                                                The rules are kept in OpenBao: changing them needs the owner password.
 
         Accounts: kk uses the account "default", which may read every record. A restricted client:
           kk client set <name> --read <company/service,company/*>    Creates it or replaces what it may read.
@@ -127,7 +128,8 @@ static partial class Cli
         var (bao, client) = await Account(data, settings, options["--as"]);
         using var _ = bao;
         // Everything is checked before anything is read: a missing record starts nothing and asks nobody.
-        var checks = await Project.Check(bao, settings.Ask, wanted);
+        var ask = await Setup.ReadAskRules(bao);
+        var checks = await Project.Check(bao, ask, wanted);
         if (checks.Where(c => c.State == VarState.NotAllowed).Select(c => c.Line.Secret!.Name).Distinct().ToList() is { Count: > 0 } refused)
             throw new RefusedException($"client '{client}' may not read: {string.Join(", ", refused)}. Nothing was started.");
         if (checks.Where(c => c.State is VarState.MissingRecord or VarState.MissingField).ToList() is { Count: > 0 } missing)
@@ -142,7 +144,7 @@ static partial class Cli
         {
             if (line.Secret is not { } secret) { environment[line.Key] = line.Value; continue; }
             // one read per record, however many variables come from it: one corner line, at most one question
-            if (!records.TryGetValue(secret.Name, out var fields)) records[secret.Name] = fields = await Fetch(bao, settings, client, secret);
+            if (!records.TryGetValue(secret.Name, out var fields)) records[secret.Name] = fields = await Fetch(bao, settings, ask, client, secret);
             environment[line.Key] = fields.GetValueOrDefault(secret.Field) ?? throw new MissingException(MissingText([new(line, VarState.MissingField, false)]));
             secrets.Add(environment[line.Key]);
         }
@@ -158,11 +160,11 @@ static partial class Cli
         return text.Append("Ask the project's team which account to use, if you do not know.").ToString();
     }
 
-    static async Task<Dictionary<string, string>> Fetch(BaoClient bao, Settings settings, string client, SecretRef secret)
+    static async Task<Dictionary<string, string>> Fetch(BaoClient bao, Settings settings, List<string> ask, string client, SecretRef secret)
     {
         var request = bao.Send(HttpMethod.Get, secret.DataPath);
         // OpenBao holds the answer while KeyKnock asks the owner.
-        if (settings.Asks(secret.Name) && await Task.WhenAny(request, Task.Delay(1000)) != request)
+        if (ask.Any(p => Settings.Matches(p, secret.Name)) && await Task.WhenAny(request, Task.Delay(1000)) != request)
             Console.Error.WriteLine($"kk: {secret.Name} needs the owner's permission, waiting for the answer...");
         var (status, body) = await request;
         if (status == 403) throw new RefusedException($"client '{client}' may not read {secret.Name}");
@@ -193,7 +195,7 @@ static partial class Cli
         var (file, lines) = ProjectFile(o["--file"]);
         var (bao, client) = await Account(data, settings, o["--as"]);
         using var _ = bao;
-        var checks = await Project.Check(bao, settings.Ask, lines);
+        var checks = await Project.Check(bao, await Setup.ReadAskRules(bao), lines);
         Console.WriteLine($"{Path.GetFullPath(file)}, account '{client}':\n");
         var rows = checks.Select(c => new[]
         {
@@ -298,13 +300,14 @@ static partial class Cli
         var (_, settings) = Open();
         using var owner = await Owner(settings);
         var names = await Setup.ListSecrets(owner);
+        var ask = await Setup.ReadAskRules(owner);
         if (names.Count == 0) Console.WriteLine("No records yet: add one with  kk set <company/service#field>");
         foreach (var name in names)
         {
             var (_, fields) = await Setup.Fields(owner, name);
-            Console.WriteLine($"  {name}   {string.Join(", ", fields ?? [])}{(settings.Asks(name) ? "   (asks the owner)" : "")}");
+            Console.WriteLine($"  {name}   {string.Join(", ", fields ?? [])}{(ask.Any(p => Settings.Matches(p, name)) ? "   (asks the owner)" : "")}");
         }
-        Console.WriteLine(settings.Ask.Count == 0 ? "\nNo record asks the owner. Add a rule with: kk ask add <pattern>" : $"\nAsk the owner for: {string.Join(", ", settings.Ask)}");
+        Console.WriteLine(ask.Count == 0 ? "\nNo record asks the owner. Add a rule with: kk ask add <pattern>" : $"\nAsk the owner for: {string.Join(", ", ask)}");
         return 0;
     }
 
@@ -314,18 +317,26 @@ static partial class Cli
         switch (o.Positional.FirstOrDefault())
         {
             case null:
-                Console.WriteLine(settings.Ask.Count == 0 ? "No record asks the owner." : string.Join('\n', settings.Ask));
+                var (bao, _) = await Account(data, settings, null);
+                using (bao)
+                {
+                    var rules = await Setup.ReadAskRules(bao);
+                    Console.WriteLine(rules.Count == 0 ? "No record asks the owner." : string.Join('\n', rules));
+                }
                 return 0;
             case "add" or "remove" when o.Positional.Count == 2:
                 var pattern = o.Positional[1].Trim();
                 if (!AskPattern().IsMatch(pattern)) throw new UsageException($"bad pattern '{pattern}': use a record name, * stands for any text: acme/jira-admin, acme/prod-*, */prod-*");
-                // The rule is a file; the owner password makes sure the owner is the one at the keyboard.
-                using (await Owner(settings)) { }
-                settings = data.LoadSettings();
-                if (o.Positional[0] == "add") { if (!settings.Ask.Contains(pattern)) settings.Ask.Add(pattern); }
-                else if (!settings.Ask.Remove(pattern)) throw new UsageException($"no rule '{pattern}'; the rules are: {string.Join(", ", settings.Ask)}");
-                data.SaveSettings(settings);
-                Console.WriteLine($"{(o.Positional[0] == "add" ? "added" : "removed")} {pattern}. KeyKnock picks it up within 2 seconds and shows the change.");
+                // The rules are a record in OpenBao that only the owner may write.
+                using (var owner = await Owner(settings))
+                {
+                    var rules = await Setup.ReadAskRules(owner);
+                    if (o.Positional[0] == "add") { if (!rules.Contains(pattern)) rules.Add(pattern); }
+                    else if (!rules.Remove(pattern)) throw new UsageException($"no rule '{pattern}'; the rules are: {string.Join(", ", rules)}");
+                    owner.Why = $"kk ask {o.Positional[0]} {pattern}";
+                    await Setup.WriteAskRules(owner, rules);
+                }
+                Console.WriteLine($"{(o.Positional[0] == "add" ? "added" : "removed")} {pattern}");
                 return 0;
             default:
                 throw new UsageException("usage: kk ask | kk ask add <pattern> | kk ask remove <pattern>");
@@ -388,7 +399,13 @@ static partial class Cli
         using var bao = new BaoClient(settings.Address);
         var health = await bao.Health();
         Console.WriteLine(health switch { 200 => "OpenBao: running", 0 => "OpenBao: not running (start KeyKnock)", var h => $"OpenBao: not ready ({h})" });
-        Console.WriteLine($"Asks:    {(settings.Ask.Count == 0 ? "nothing" : string.Join(", ", settings.Ask))}");
+        if (health == 200)
+            try
+            {
+                var (account, _) = await Account(data, settings, null);
+                using (account) { var rules = await Setup.ReadAskRules(account); Console.WriteLine($"Asks:    {(rules.Count == 0 ? "nothing" : string.Join(", ", rules))}"); }
+            }
+            catch (Exception e) when (e is BaoException or UsageException) { Console.WriteLine("Asks:    could not read the rules: " + e.Message); }
         Console.WriteLine($"Clients: {string.Join(", ", Setup.Clients(data).Keys)}");
         return health == 200 ? 0 : 1;
     }

@@ -32,6 +32,7 @@ public class AccessEventTests
     [InlineData("secrets/metadata/a/b", "delete", "{}", "", AccessKind.Delete)]
     [InlineData("secrets/metadata/", "list", "{}", "permission denied", AccessKind.Refused)]
     [InlineData("sys/policies/acl/x", "update", "{}", "", AccessKind.Admin)]
+    [InlineData("keyknock/data/ask", "create", "{}", "", AccessKind.Write)]
     [InlineData("auth/userpass/login/owner", "update", "{}", "invalid username or password", AccessKind.LoginFailed)]
     public void Kinds(string path, string operation, string response, string error, AccessKind kind) =>
         Assert.Equal(kind, Parse(path, operation, response, error)!.Kind);
@@ -41,6 +42,7 @@ public class AccessEventTests
     [InlineData("auth/userpass/login/proj", "update")]
     [InlineData("sys/wrapping/unwrap", "update")]
     [InlineData("sys/health", "read")]
+    [InlineData("keyknock/data/ask", "read")]
     public void Nothing_to_show(string path, string operation) => Assert.Null(Parse(path, operation));
 
     [Fact]
@@ -166,12 +168,19 @@ public class WithRealOpenBao
             await WriteWhenReady(owner, "acme/prod-db#password", "fake-prod-pass");
             await WriteWhenReady(owner, "acme/gitlab", "fake-gitlab-token");
 
-            // which records ask is a rule in settings.json; a change of it is recorded and shown
-            var rules = data.LoadSettings();
-            rules.Ask.AddRange(["acme/jira-admin", "*/prod-*"]);
-            data.SaveSettings(rules);
-            Assert.Equal(["acme/jira-admin", "*/prod-*"], host.AskList());
-            Assert.Equal(["ask: added */prod-*", "ask: added acme/jira-admin"], host.History.Last(2).Select(e => e.Secret));
+            // which records ask is a record in OpenBao that only the owner may write; every change is recorded and shown
+            Assert.Empty(host.AskRules);
+            Environment.SetEnvironmentVariable("KEYKNOCK_OWNER_PASSWORD", OwnerPassword);
+            Assert.Equal(0, (await Kk("ask", "add", "acme/jira-admin")).Code);
+            Assert.Equal(0, (await Kk("ask", "add", "*/prod-*")).Code);
+            Assert.Equal(0, (await Kk("ask", "add", "acme/to-be-removed")).Code);
+            Assert.Equal(0, (await Kk("ask", "remove", "acme/to-be-removed")).Code);
+            Environment.SetEnvironmentVariable("KEYKNOCK_OWNER_PASSWORD", null);
+            Assert.Equal(["acme/jira-admin", "*/prod-*"], await host.ReloadAsk());
+            var changes = host.History.Last(30);
+            Assert.Contains(changes, e => (e.Kind, e.Who, e.Secret, e.Why) == (AccessKind.Write, Setup.OwnerUser, "keyknock/ask", "kk ask add */prod-*"));
+            Assert.Contains(changes, e => (e.Kind, e.Who, e.Secret) == (AccessKind.Admin, "ask rules", "removed acme/to-be-removed"));
+            Assert.Contains("acme/jira-admin", (await Kk("ask")).Output);
 
             // two project files that use the same record, with a plain value and comments
             Directory.CreateDirectory(projects);
@@ -182,14 +191,18 @@ public class WithRealOpenBao
             File.WriteAllText(b, "TOKEN=kk:acme/jira-viewer#password\nGITLAB_TOKEN=kk:acme/gitlab\n# cleanup script only\nADMIN=kk:acme/jira-admin#password\n");
             File.WriteAllText(c, "CONFLUENCE=kk:acme/confluence#password\nJIRA_USER=kk:acme/jira-viewer#user\n");
 
-            // checking a project reads no value: nothing in the history, nobody asked
+            // the default account may see the rules, not change them
             using var account = new BaoClient(settings.Address);
             await account.Login(Setup.DefaultClient, data.LoadSecret("client-" + Setup.DefaultClient));
+            Assert.Equal(403, (await Assert.ThrowsAsync<BaoException>(() => Setup.WriteAskRules(account, []))).Status);
+            Assert.Equal(["acme/jira-admin", "*/prod-*"], await Setup.ReadAskRules(account));
+
+            // checking a project reads no value: nothing in the history, nobody asked
             var lines = Lines(host);
-            Assert.Equal([VarState.Present, VarState.Present, VarState.Plain], (await Project.Check(account, host.AskList(), EnvFile.Read(a))).Select(x => x.State));
-            var checkB = await Project.Check(account, host.AskList(), EnvFile.Read(b));
+            Assert.Equal([VarState.Present, VarState.Present, VarState.Plain], (await Project.Check(account, host.AskRules, EnvFile.Read(a))).Select(x => x.State));
+            var checkB = await Project.Check(account, host.AskRules, EnvFile.Read(b));
             Assert.Equal([(VarState.Present, false), (VarState.Present, false), (VarState.Present, true)], checkB.Select(x => (x.State, x.Asks)));
-            Assert.Equal([VarState.MissingRecord, VarState.MissingField], (await Project.Check(account, host.AskList(), EnvFile.Read(c))).Select(x => x.State));
+            Assert.Equal([VarState.MissingRecord, VarState.MissingField], (await Project.Check(account, host.AskRules, EnvFile.Read(c))).Select(x => x.State));
             Assert.Equal((lines, 0), (Lines(host), asked));
 
             // kk run in both projects with the default account, no client set up: the values reach the program
@@ -229,6 +242,15 @@ public class WithRealOpenBao
             Assert.Equal([AccessKind.Read, AccessKind.Allowed, AccessKind.Ask], host.History.Last(3).Select(e => e.Kind));
             Assert.Equal(Environment.CurrentDirectory, host.History.Last(3)[2].Folder);
             Assert.Equal(3, asked);
+
+            // a new rule holds for the very next read: the hook waits for its reload
+            await Setup.WriteAskRules(owner, ["acme/jira-admin", "*/prod-*", "acme/gitlab"]);
+            Assert.Equal("500", await Read(account, "acme/gitlab"));
+            Assert.Equal(4, asked);
+            await Setup.WriteAskRules(owner, ["acme/jira-admin", "*/prod-*"]);
+            Assert.Equal("fake-gitlab-token", await Read(account, "acme/gitlab"));
+            Assert.Equal(4, asked);
+            asked = 3;
 
             // "this record for an hour": not asked again; another record that asks still is
             answers.Enqueue(Answer.SecretForAnHour);

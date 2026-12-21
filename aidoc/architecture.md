@@ -38,10 +38,15 @@ Details that matter (`KeyKnockHost.cs`):
 - 1-hour permissions live in memory only, keyed `client|acme/jira-admin` or `client|acme/*` (every
   record of that company). They are per account, vanish when KeyKnock exits, and can be cancelled
   from the tray menu.
-- Ask rules are `Ask` in `settings.json`: record names or patterns with `*` (`acme/jira-admin`,
-  `*/prod-*`). The hook re-reads the file when its time stamp changes (checked on every read that
-  could ask, and every 2 seconds), and records every rule added or removed as an `Admin` line by
-  `settings.json`, so a change shows in the corner window whoever made it.
+- Ask rules are the record `keyknock/data/ask` in OpenBao (field `patterns`: record names or patterns
+  with `*`, such as `acme/jira-admin`, `*/prod-*`). Only the owner may write it, so a program running as
+  the user cannot switch asking off without the owner password. The tray reads the rules at start,
+  again as soon as the hook sees a write to the `keyknock` mount (not awaited inside the hook, because
+  OpenBao waits for the hook's answer; a read that may ask waits for that reload instead), and once a
+  minute. **While the rules are unknown, every read asks.** Every rule added or removed is recorded as
+  an `Admin` line by `ask rules`, next to the owner's `Write` of `keyknock/ask`. Only reads in the
+  `secrets` mount can ask; successful reads of the rules are not shown (they are no secret, and `kk`
+  reads them on every run).
 - `GET /refusal/{client}/{record}` returns `Denied` or `NoAnswer` for 15 seconds after a
   refusal. `kk` uses it to print a clear message, because OpenBao itself only says
   "internal error" (HTTP 500).
@@ -61,7 +66,7 @@ Administrators, SYSTEM.
 
 | Path | What |
 |---|---|
-| `settings.json` | port (8200), hook port (port + 2), path of `bao.exe`, answer time in seconds (60), `Ask`: the ask rules |
+| `settings.json` | port (8200), hook port (port + 2), path of `bao.exe`, answer time in seconds (60). Start-up settings only: rules about access are in OpenBao |
 | `clients.json` | client name → list of records it may read (`default` → `*`) |
 | `keys\seal.bin`, `keys\tray.bin`, `keys\client-<name>.bin` | seal key, password of the tray user, password of each client; encrypted with DPAPI for the Windows user |
 | `history.jsonl` | one JSON line per event: Time, Kind, Who, Secret (the record), Program, Why, Folder, Until. Never a value |
@@ -75,11 +80,13 @@ clients change; `KEYKNOCK_OWNER_PASSWORD` exists for scripts and tests only.
 - Single node raft storage, listener on 127.0.0.1, UI on, `seal "static"` with the key from the
   environment (so it unseals by itself after a restart).
 - `sys/init` with one recovery share: the recovery key is shown once and never stored.
-- One kv v2 mount, `secrets`. A record is `secrets/data/<company>/<service>[-<role>]`, lower case, with
+- kv v2 mount `keyknock` for KeyKnock's own records: the ask rules (`keyknock/data/ask`). Written by
+  the owner only; read by the tray and by every client (`kk` says when a read will wait for the owner).
+- kv v2 mount `secrets` for the owner's records. A record is `secrets/data/<company>/<service>[-<role>]`, lower case, with
   fields (`url`, `user`, `password`, or `value` for a secret with one value). The first part of the
   name needs no setup: it exists once a record is stored under it.
 - Users (auth method userpass): `owner` (policy `keyknock-owner`: everything), `keyknock` (the
-  tray, policy `keyknock-tray`: read the raft snapshot), `default` (everything `kk` runs; may read
+  tray, policy `keyknock-tray`: read the raft snapshot and the ask rules), `default` (everything `kk` runs; may read
   every record), and one user and one policy `client-<name>` per restricted client. A client policy
   gives `read` on `secrets/data/<p>` and `secrets/subkeys/<p>` for each listed record or prefix
   (`*` allowed at the end). `subkeys` gives the field names without values: `kk` checks with it that
@@ -90,13 +97,13 @@ clients change; `KEYKNOCK_OWNER_PASSWORD` exists for scripts and tests only.
 
 | File | Responsibility |
 |---|---|
-| `src/KeyKnock.Core/Settings.cs` | `Settings` (with the ask rules and their pattern match), `DataFolder` (paths, ACL, DPAPI secrets) |
+| `src/KeyKnock.Core/Settings.cs` | `Settings` (start-up settings, the pattern match of ask rules), `DataFolder` (paths, ACL, DPAPI secrets) |
 | `src/KeyKnock.Core/BaoServer.cs` | writes `openbao.hcl`, runs and restarts `bao.exe` |
 | `src/KeyKnock.Core/BaoClient.cs` | small HTTP client for OpenBao; timeout 5 minutes because a read can wait for the owner |
 | `src/KeyKnock.Core/KeyKnockHost.cs` | the audit hook, questions, 1-hour permissions |
 | `src/KeyKnock.Core/AccessEvent.cs` | audit record → `AccessEvent`; `AccessKind`: Read, NotFound, Ask, Allowed, AllowedByGrant, Denied, NoAnswer, Refused, Write, Delete, LoginFailed, Admin |
 | `src/KeyKnock.Core/History.cs` | append and read `history.jsonl` |
-| `src/KeyKnock.Core/Setup.cs` | first setup, clients (`default` and restricted ones), records, field names, `SecretRef` (`company/service#field`, default field `value`) |
+| `src/KeyKnock.Core/Setup.cs` | first setup, clients (`default` and restricted ones), records, field names, ask rules, `SecretRef` (`company/service#field`, default field `value`) |
 | `src/KeyKnock.Core/EnvFile.cs` | `.env` and `keyknock.env` parsing with comments, line-preserving rewrite for import, "looks like a secret" rule, `OutputMask` |
 | `src/KeyKnock.Core/Project.cs` | checks the variables of a project against the store without reading values (`VarState`) |
 | `src/KeyKnock.Core/CallerProgram.cs` | process name by local TCP port |
