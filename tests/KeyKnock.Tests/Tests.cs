@@ -388,6 +388,22 @@ public class WithRealOpenBao
         Assert.Equal("fake-import-2", await Read(owner, "imported/two-token"));
         Assert.Contains("imported/one-token", (await Kk("list")).Output);
 
+        // kk set for several variables of a project file: one question; a variable without a value stores nothing
+        var many = Path.Combine(projects, "many.env");
+        File.WriteAllText(many, "KK_TEST_A=kk:many/one#password\nKK_TEST_B=kk:many/one#user\nKK_TEST_C=kk:many/two\nPLAIN=1\n");
+        Environment.SetEnvironmentVariable("KK_TEST_A", "fake-many-a");
+        Environment.SetEnvironmentVariable("KK_TEST_B", "fake-many-b");
+        Assert.Equal(2, (await Kk("set", "--from-env", "KK_TEST_A,KK_TEST_C", "--file", many)).Code);
+        Assert.Equal(2, (await Kk("set", "--from-env", "KK_TEST_A,PLAIN", "--file", many)).Code);
+        Assert.Empty(questions);
+        Environment.SetEnvironmentVariable("KK_TEST_C", "fake-many-c");
+        var set = await Kk("set", "--from-env", "KK_TEST_A,KK_TEST_B,KK_TEST_C", "--file", many);
+        foreach (var name in new[] { "KK_TEST_A", "KK_TEST_B", "KK_TEST_C" }) Environment.SetEnvironmentVariable(name, null);
+        Assert.Equal(0, set.Code);
+        Assert.DoesNotContain("fake-", set.Output);
+        Assert.Equal(["new record: many/one#password", "new record: many/one#user", "new record: many/two#value"], asked());
+        Assert.Equal(("fake-many-a", "fake-many-b", "fake-many-c"), (await Read(owner, "many/one#password"), await Read(owner, "many/one#user"), await Read(owner, "many/two")));
+
         // clients: getting more is marked and comes first, getting less is not
         Assert.Equal(0, (await Kk("client", "set", "robot", "--read", "acme/gitlab")).Code);
         Assert.Equal(["new client robot may read: acme/gitlab"], asked());

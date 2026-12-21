@@ -25,6 +25,8 @@ static partial class Cli
           kk set <company/service[#field]> [--from-env NAME]
                  Stores a value: typed hidden, read from a pipe, or taken from the environment variable NAME
                  (to move a secret from another tool that puts it there). Field "value" when no #field.
+          kk set --from-env NAME,NAME [--file keyknock.env]
+                 Stores these environment variables under the records keyknock.env names for them, with one question.
           kk list                               All records and their field names, no values.
           kk import <.env file> --to <company> [--out keyknock.env]
                  Moves the secrets of a .env file into records <company>/<variable> and writes keyknock.env with the
@@ -52,7 +54,7 @@ static partial class Cli
                 "run" => await RunProgram(args[1..]),
                 "vars" => await Vars(new Options(args[1..], "--as", "--file")),
                 "import" => await Import(new Options(args[1..], "--to", "--out", "--why", "--as")),
-                "set" => await Set(new Options(args[1..], "--from-env", "--why", "--as")),
+                "set" => await Set(new Options(args[1..], "--from-env", "--file", "--why", "--as")),
                 "list" => await List(new Options(args[1..], "--as")),
                 "ask" => await AskRule(new Options(args[1..], "--why", "--as")),
                 "client" => await Client(new Options(args[1..], "--read", "--why", "--as")),
@@ -305,7 +307,8 @@ static partial class Cli
 
     static async Task<int> Set(Options o)
     {
-        if (o.Positional.Count != 1) throw new UsageException("usage: kk set <company/service[#field]> [--from-env NAME]");
+        if (o.Positional.Count == 0 && o["--from-env"] is { } list) return await SetFromProject(o, list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        if (o.Positional.Count != 1) throw new UsageException("usage: kk set <company/service[#field]> [--from-env NAME] | kk set --from-env NAME,NAME [--file keyknock.env]");
         var secret = SecretRef.Parse(o.Positional[0]);
         var value = o["--from-env"] is { } variable
             ? Environment.GetEnvironmentVariable(variable) ?? throw new UsageException($"no environment variable {variable}")
@@ -313,6 +316,22 @@ static partial class Cli
         if (value.Length == 0) throw new UsageException("empty value, nothing stored");
         await Change(o, "kk set", KeyKnock.Change.Set(secret, value));
         Console.WriteLine($"stored {secret.Name}#{secret.Field}");
+        return 0;
+    }
+
+    /// <summary>Stores environment variables under the records that keyknock.env names for them: one question for all.</summary>
+    static async Task<int> SetFromProject(Options o, string[] names)
+    {
+        var (file, lines) = ProjectFile(o["--file"]);
+        var changes = new List<Change>();
+        foreach (var name in names.Distinct())
+        {
+            if (lines.FirstOrDefault(l => l.Key == name)?.Secret is not { } secret) throw new UsageException($"{file} has no record for {name}");
+            if (Environment.GetEnvironmentVariable(name) is not { Length: > 0 } value) throw new UsageException($"no environment variable {name}, nothing stored");
+            changes.Add(KeyKnock.Change.Set(secret, value));
+        }
+        await Change(o, "kk set", [.. changes]);
+        foreach (var c in changes) Console.WriteLine($"stored {c.Name}#{c.Field}");
         return 0;
     }
 

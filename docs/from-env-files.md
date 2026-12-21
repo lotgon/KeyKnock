@@ -69,7 +69,8 @@ Written C:\work\project-a\keyknock.env (no values inside: commit it, it is the p
   `keyknock.env`, and delete the old record on the OpenBao page.
 - Values encrypted by another tool (`encrypted:...`) are skipped. Move each one with that tool's own
   "run with the secrets in the environment" command, so the value is never shown:
-  `dotenvx run -f secrets.env -- kk set acme/jira-viewer#password --from-env JIRA_PASSWORD`.
+  `dotenvx run -f secrets.env -- kk set acme/jira-viewer#password --from-env JIRA_PASSWORD`. Many at once, with one
+  question: write their lines into `keyknock.env` first, then `... -- kk set --from-env JIRA_PASSWORD,GITLAB_TOKEN`.
 
 ### 2. Import the next project: shared values are found for you
 
