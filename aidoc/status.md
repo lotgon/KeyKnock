@@ -8,9 +8,9 @@ Last updated: 2026-12-22. Update this file in the same commit as the work.
 |---|---|
 | Tray icon on Windows 11: the setup window tells the owner to switch it on and opens Settings > Taskbar; KeyKnock also sets `IsPromoted` = 1 in `HKCU\Control Panel\NotifyIconSettings\<id>` when Windows has no value yet | manual run. A running Explorer ignores that value: even promoted, a new icon stayed hidden (KeyKnock and a test icon from PowerShell); icons switched on in Settings show at once. It may help after Explorer restarts, not checked |
 | `keyknock.log`; a second start says "already running"; a store from `KEYKNOCK_DATA` is announced in a balloon; failing rule reads retried from 2 s up to a minute and reported once | tests for the history part; manual run of the second start |
-| Changes with a click (`kk set`, `import`, `ask`, `client`): one window for an order, Deny and no answer change nothing, weakening lines marked and first | test against real OpenBao (answers injected); the windows seen only as rendered pictures, not on the screen |
+| Changes with a click (`kk set`, `import`, `ask`, `client`): one window for an order, Deny and no answer change nothing, weakening lines marked and first | test against real OpenBao (answers injected); used by the owner on the real store, Allow only |
 | No way around it: writes by `default`, by KeyKnock's own account, by an account with a loose policy, unknown paths, other spellings of a path | test; two copies of the code with the protection broken made it fail |
-| Update of a store made by an older KeyKnock with the owner password | test; run on a store made by the version of 2026-12-21; the form itself not used |
+| Update of a store made by an older KeyKnock with the owner password | test; run on a store made by the version of 2026-12-21; the owner updated the real store in the window |
 | Setup window on the first start of `KeyKnock.exe` (password twice, recovery key page, then the tray) | manual run on a temporary data folder with a made-up password |
 | `kk setup`: store (one `secrets` mount), users, `default` account, policies, recovery key, root token revoked | test against a real OpenBao 2.7.4; manual run on made-up data |
 | Records by company and service with fields; two accounts of one service | test; manual run (`acme/jira-viewer`, `acme/jira-admin`, `acme/gitlab`) |
@@ -83,4 +83,4 @@ independent of the backup work; 10 needs 9.
 | [10](https://github.com/lotgon/KeyKnock/issues/10) | Announcement drafts for the owner to publish | 9 |
 | [11](https://github.com/lotgon/KeyKnock/issues/11) | First real use: setup by the owner, moving projects from `.env` | 2, 4, 5, 12 and the owner's "go" |
 | [12](https://github.com/lotgon/KeyKnock/issues/12) | Secrets by company and service, shared project file, one default account | done 2026-12-21; closed |
-| [13](https://github.com/lotgon/KeyKnock/issues/13) | Confirm changes with a click in a window instead of the owner password | implemented; the owner has not seen the window yet |
+| [13](https://github.com/lotgon/KeyKnock/issues/13) | Confirm changes with a click in a window instead of the owner password | implemented on branch `confirm-changes`; used by the owner on 2026-12-22 (15 records in one window, one ask rule) |
