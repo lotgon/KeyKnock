@@ -65,7 +65,7 @@ The README says so in its status note; keep that note true.
 
 Suggested order: 1, then 2 (resume the live check: question window, history, tray menu; the
 corner window is done) and 3, then 4 → 5 → 6, then 11 when the owner says go. 7, 8, 9, 10 are
-independent of the backup work; 10 needs 9. Issue 12 is implemented and waits for the owner to close it.
+independent of the backup work; 10 needs 9.
 
 | # | Issue | Needs |
 |---|---|---|
@@ -80,4 +80,5 @@ independent of the backup work; 10 needs 9. Issue 12 is implemented and waits fo
 | [9](https://github.com/lotgon/KeyKnock/issues/9) | First release: an AI agent installs KeyKnock (`install.ps1`) and moves the project to it | 2, 4, 5 |
 | [10](https://github.com/lotgon/KeyKnock/issues/10) | Announcement drafts for the owner to publish | 9 |
 | [11](https://github.com/lotgon/KeyKnock/issues/11) | First real use: setup by the owner, moving projects from `.env` | 2, 4, 5, 12 and the owner's "go" |
-| [12](https://github.com/lotgon/KeyKnock/issues/12) | Secrets by company and service, shared project file, one default account | done 2026-12-21; the owner agreed the naming; to close |
+| [12](https://github.com/lotgon/KeyKnock/issues/12) | Secrets by company and service, shared project file, one default account | done 2026-12-21; closed |
+| [13](https://github.com/lotgon/KeyKnock/issues/13) | Confirm changes with a click in a window instead of the owner password | 2 |
