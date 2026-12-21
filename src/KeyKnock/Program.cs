@@ -15,8 +15,9 @@ static class Program
         var data = new DataFolder();
         if (!data.IsSetUp)
         {
-            MessageBox.Show($"KeyKnock is not set up yet.\nRun in a terminal:  kk setup\n\nData folder: {data.Root}", "KeyKnock");
-            return;
+            // The first start: the owner password, the store, the recovery key. Then the tray as usual.
+            using (var setup = new SetupForm(data, TrayContext.DrawIcon())) Application.Run(setup);
+            if (!data.IsSetUp) return;
         }
         Application.Run(new TrayContext(data));
     }
@@ -117,7 +118,7 @@ sealed class TrayContext : ApplicationContext
         }
     }
 
-    static Icon DrawIcon()
+    internal static Icon DrawIcon()
     {
         using var image = new Bitmap(32, 32);
         using (var g = Graphics.FromImage(image))

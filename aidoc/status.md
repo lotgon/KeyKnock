@@ -6,6 +6,7 @@ Last updated: 2026-12-21. Update this file in the same commit as the work.
 
 | Feature | How it was verified |
 |---|---|
+| Setup window on the first start of `KeyKnock.exe` (password twice, recovery key page, then the tray) | manual run on a temporary data folder with a made-up password |
 | `kk setup`: store (one `secrets` mount), users, `default` account, policies, recovery key, root token revoked | test against a real OpenBao 2.7.4; manual run on made-up data |
 | Records by company and service with fields; two accounts of one service | test; manual run (`acme/jira-viewer`, `acme/jira-admin`, `acme/gitlab`) |
 | Every read is recorded and published as an event, with program, folder and reason | test; manual run from two project folders |

@@ -53,7 +53,8 @@ Then, with the same `KEYKNOCK_DATA`: `kk set acme/jira-viewer#password` (pipe a 
   point of the product is that the owner decides. Tests may inject answers through
   `KeyKnockHost.Ask`.
 - **Never type or ask for the owner password or the recovery key** of a real installation. The
-  owner runs `kk setup` for the real store himself.
+  owner runs the first setup of the real store himself (the setup window of `KeyKnock.exe`, or
+  `kk setup`).
 - **Real secrets**: the owner keeps them in his own stores outside this repository. Do not read,
   move or import them until the owner says so, and then one project at a time.
 - **No secret values** in the history, logs, console output, test names, commit messages, issues.

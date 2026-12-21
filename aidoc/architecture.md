@@ -75,7 +75,12 @@ Administrators, SYSTEM.
 The owner password is stored nowhere. `kk` asks for it (hidden input) when records, ask rules or
 clients change; `KEYKNOCK_OWNER_PASSWORD` exists for scripts and tests only.
 
-## OpenBao setup (`Setup.cs`, done by `kk setup`)
+## OpenBao setup (`Setup.cs`, done by the setup window or `kk setup`)
+
+The first start of `KeyKnock.exe` without a store opens `SetupForm`: the owner password twice (10+
+characters), the path of `bao.exe` (or a button to choose it), then `Setup.Run`. The recovery key is
+shown once on a second page; "Start KeyKnock" is enabled only after "I have written down the recovery
+key" is ticked, and closing the window before that asks again. Then the tray starts as usual.
 
 - Single node raft storage, listener on 127.0.0.1, UI on, `seal "static"` with the key from the
   environment (so it unseals by itself after a restart).
@@ -109,6 +114,7 @@ clients change; `KEYKNOCK_OWNER_PASSWORD` exists for scripts and tests only.
 | `src/KeyKnock.Core/CallerProgram.cs` | process name by local TCP port |
 | `src/KeyKnock/Program.cs` | tray icon and menu: History, OpenBao page, Cancel the 1-hour permissions, Start with Windows, Exit |
 | `src/KeyKnock/Windows.cs` | texts, `CornerForm`, `AskForm`, `HistoryForm` |
+| `src/KeyKnock/SetupForm.cs` | the first setup window: owner password, recovery key page |
 | `src/kk/Program.cs` | the `kk` commands |
 | `tests/KeyKnock.Tests/Tests.cs` | unit tests and one test against a real OpenBao |
 

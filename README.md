@@ -65,12 +65,10 @@ Needs Windows 10 or 11 and the [.NET 10 SDK](https://dotnet.microsoft.com/downlo
    git clone https://github.com/lotgon/KeyKnock; cd KeyKnock
    dotnet publish src/kk -c Release -o publish; dotnet publish src/KeyKnock -c Release -o publish
    ```
-3. Put `bao.exe` into `publish\`, then run the first setup. It asks you for an owner password and
-   shows a recovery key once: write it down and keep it away from the computer.
-   ```powershell
-   publish\kk.exe setup
-   ```
-4. Start `publish\KeyKnock.exe`. A key icon appears near the clock; "Start with Windows" is in its menu.
+3. Put `bao.exe` into `publish\` and start `publish\KeyKnock.exe`. The first time it opens the setup
+   window: choose the owner password, then write down the recovery key it shows once and keep it away
+   from the computer. (`kk setup` does the same in a terminal.)
+4. A key icon appears near the clock; "Start with Windows" is in its menu.
 
 ## Use
 
