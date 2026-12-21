@@ -22,7 +22,9 @@ static partial class Cli
                  Every variable: the record it comes from, set up here or missing, asks or not, its comment. No values.
 
         Records (the owner password is asked):
-          kk set <company/service[#field]>      Stores a value: typed hidden, or read from a pipe. Field "value" when no #field.
+          kk set <company/service[#field]> [--from-env NAME]
+                 Stores a value: typed hidden, read from a pipe, or taken from the environment variable NAME
+                 (to move a secret from another tool that puts it there). Field "value" when no #field.
           kk list                               All records and their field names, no values.
           kk import <.env file> --to <company> [--out keyknock.env]
                  Moves the secrets of a .env file into records <company>/<variable> and writes keyknock.env with the
@@ -49,7 +51,7 @@ static partial class Cli
                 "run" => await RunProgram(args[1..]),
                 "vars" => await Vars(new Options(args[1..], "--as", "--file")),
                 "import" => await Import(new Options(args[1..], "--to", "--out")),
-                "set" => await Set(new Options(args[1..])),
+                "set" => await Set(new Options(args[1..], "--from-env")),
                 "list" => await List(),
                 "ask" => await AskRule(new Options(args[1..])),
                 "client" => await Client(new Options(args[1..], "--read")),
@@ -277,10 +279,12 @@ static partial class Cli
 
     static async Task<int> Set(Options o)
     {
-        if (o.Positional.Count != 1) throw new UsageException("usage: kk set <company/service[#field]>");
+        if (o.Positional.Count != 1) throw new UsageException("usage: kk set <company/service[#field]> [--from-env NAME]");
         var (_, settings) = Open();
         var secret = SecretRef.Parse(o.Positional[0]);
-        var value = Console.IsInputRedirected ? (await Console.In.ReadToEndAsync()).TrimEnd('\r', '\n') : Ask.Hidden($"Value of {secret.Name}#{secret.Field}: ");
+        var value = o["--from-env"] is { } variable
+            ? Environment.GetEnvironmentVariable(variable) ?? throw new UsageException($"no environment variable {variable}")
+            : Console.IsInputRedirected ? (await Console.In.ReadToEndAsync()).TrimEnd('\r', '\n') : Ask.Hidden($"Value of {secret.Name}#{secret.Field}: ");
         if (value.Length == 0) throw new UsageException("empty value, nothing stored");
         using var owner = await Owner(settings);
         owner.Why = "kk set";

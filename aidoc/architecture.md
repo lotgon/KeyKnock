@@ -109,7 +109,7 @@ clients change; `KEYKNOCK_OWNER_PASSWORD` exists for scripts and tests only.
 
 In a project folder: `run [--why <text>] [--only <NAMES>] [--as <client>] [--file <file>] [--no-mask] -- <program>`,
 `vars [--as <client>] [--file <file>]`.
-Owner: `set <company/service[#field]>` (hidden input or a pipe), `list`, `import <.env> --to <company> [--out <file>]`,
+Owner: `set <company/service[#field]> [--from-env NAME]` (hidden input, a pipe, or an environment variable), `list`, `import <.env> --to <company> [--out <file>]`,
 `ask [add|remove <pattern>]`, `client set <name> --read <records>`, `client list`, `client remove <name>`,
 `setup [--bao <path>] [--port <n>]`, `status`.
 

@@ -66,7 +66,9 @@ Written C:\work\project-a\keyknock.env (no values inside: commit it, it is the p
 - The import names each record after its variable (`acme/jira-password`). Tidy up where you like: store
   the value under a better name (`kk set acme/jira-viewer#password`), change the line in
   `keyknock.env`, and delete the old record on the OpenBao page.
-- Values encrypted by another tool (`encrypted:...`) are skipped: decrypt them with that tool first.
+- Values encrypted by another tool (`encrypted:...`) are skipped. Move each one with that tool's own
+  "run with the secrets in the environment" command, so the value is never shown:
+  `dotenvx run -f secrets.env -- kk set acme/jira-viewer#password --from-env JIRA_PASSWORD`.
 
 ### 2. Import the next project: shared values are found for you
 

@@ -19,6 +19,7 @@ Last updated: 2026-12-21. Update this file in the same commit as the work.
 | A restricted client (`--as`, `KEYKNOCK_CLIENT`) gets only its list; a refusal starts nothing (exit code 5) | test |
 | The owner is not asked | test |
 | `kk import --to acme`: same lines and comments, secrets replaced by record names, a stored value reused | unit test for the rewrite; manual run on a made-up `.env` |
+| `kk set --from-env NAME`: moves a value from another tool without showing it | manual run on the demo store |
 | No value in the history file | test and manual run |
 | OpenBao keeps working after refused questions | test (write and read after refusals) |
 | Corner window | seen by the owner on 2026-12-21 (demo on made-up data); at the owner's wish it is now semi-transparent (opacity 0.75) |
