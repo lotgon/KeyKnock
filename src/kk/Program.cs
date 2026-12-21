@@ -39,6 +39,9 @@ static partial class Cli
 
           kk setup [--bao <path to bao.exe>] [--port 8200]    First setup. KeyKnock itself must not be running.
           kk status
+          kk logout                             Ends the owner session now.
+
+        The owner password is asked once an hour: after it, changes need no password until the owner session ends.
 
         There is no command that prints a secret.
         """;
@@ -58,6 +61,7 @@ static partial class Cli
                 "client" => await Client(new Options(args[1..], "--read")),
                 "setup" => await FirstSetup(new Options(args[1..], "--bao", "--port")),
                 "status" => await Status(),
+                "logout" => await Logout(),
                 _ => Fail(Help, 2),
             };
         }
@@ -85,12 +89,35 @@ static partial class Cli
 
     static BaoClient NewBao(Settings settings) => new(settings.Address) { Program = "kk", Folder = Environment.CurrentDirectory };
 
+    /// <summary>Logs in as the owner: the running owner session, or the owner password, which starts a new one-hour session.</summary>
     static async Task<BaoClient> Owner(Settings settings)
     {
+        var data = new DataFolder();
         var bao = NewBao(settings);
-        try { await bao.Login(Setup.OwnerUser, Ask.Password("Owner password: ")); }
+        if (await OwnerSession.Resume(data, bao)) return bao;
+        var password = Ask.Password("Owner password: ");
+        try
+        {
+            await bao.Login(Setup.OwnerUser, password);
+            // a store made before owner sessions: its owner logins live a month; make them live an hour
+            if (await OwnerSession.Expiry(bao) is { } until && until > DateTimeOffset.Now + OwnerSession.Length + TimeSpan.FromMinutes(1))
+            {
+                await OwnerSession.LimitLogins(bao);
+                await bao.Send(HttpMethod.Post, "auth/token/revoke-self");
+                await bao.Login(Setup.OwnerUser, password);
+            }
+        }
         catch (BaoException e) when (e.Status == 400) { bao.Dispose(); throw new RefusedException("wrong owner password"); }
+        await OwnerSession.Keep(data, bao);
+        Console.Error.WriteLine($"Owner session until {OwnerSession.Until(data):HH:mm}: no password needed till then; 'kk logout' ends it.");
         return bao;
+    }
+
+    static async Task<int> Logout()
+    {
+        var (data, settings) = Open();
+        Console.WriteLine(await OwnerSession.End(data, settings.Address) ? "The owner session is ended." : "There is no owner session.");
+        return 0;
     }
 
     /// <summary>Logs in as --as, KEYKNOCK_CLIENT or the default account.</summary>
@@ -407,6 +434,7 @@ static partial class Cli
             }
             catch (Exception e) when (e is BaoException or UsageException) { Console.WriteLine("Asks:    could not read the rules: " + e.Message); }
         Console.WriteLine($"Clients: {string.Join(", ", Setup.Clients(data).Keys)}");
+        Console.WriteLine(OwnerSession.Until(data) is { } until ? $"Owner:   session until {until:HH:mm} (kk logout ends it)" : "Owner:   no session; changes ask for the owner password");
         return health == 200 ? 0 : 1;
     }
 

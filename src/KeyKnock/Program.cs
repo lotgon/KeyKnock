@@ -74,6 +74,19 @@ sealed class TrayContext : ApplicationContext
         menu.Items.Add("History", null, (_, _) => ShowHistory());
         menu.Items.Add("Secrets and rights (OpenBao page)", null, (_, _) => Process.Start(new ProcessStartInfo(_settings.Address + "/ui/") { UseShellExecute = true }));
         menu.Items.Add("Cancel the 1-hour permissions", null, (_, _) => _host.ForgetGrants());
+        var session = new ToolStripMenuItem("End the owner session");
+        session.Click += async (_, _) =>
+        {
+            try { if (await OwnerSession.End(data, _settings.Address)) Log.Info("Owner session ended from the menu"); }
+            catch (Exception x) { Log.Error("Could not end the owner session", x); _tray?.ShowBalloonTip(10_000, "KeyKnock", "Could not end the owner session: " + x.Message, ToolTipIcon.Warning); }
+        };
+        menu.Items.Add(session);
+        menu.Opening += (_, _) =>
+        {
+            var until = OwnerSession.Until(data);
+            session.Enabled = until != null;
+            session.Text = until is { } u ? $"End the owner session (until {u:HH:mm})" : "No owner session";
+        };
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(autostart);
         menu.Items.Add("Exit", null, (_, _) => Exit());

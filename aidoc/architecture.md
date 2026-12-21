@@ -69,12 +69,20 @@ Administrators, SYSTEM.
 | `keyknock.log` | KeyKnock's own log (`Log.cs`): start (version, path, data folder and whether it came from `KEYKNOCK_DATA`), OpenBao start and exits, hook port, ask rules loaded or not, setup window steps, every unhandled exception with its stack. Never a value. Over 2 MB it is moved to `keyknock.log.old` at start. **Read it first when the owner reports a problem.** |
 | `settings.json` | port (8200), hook port (port + 2), path of `bao.exe`, answer time in seconds (60). Start-up settings only: rules about access are in OpenBao |
 | `clients.json` | client name → list of records it may read (`default` → `*`) |
-| `keys\seal.bin`, `keys\tray.bin`, `keys\client-<name>.bin` | seal key, password of the tray user, password of each client; encrypted with DPAPI for the Windows user |
+| `keys\seal.bin`, `keys\tray.bin`, `keys\client-<name>.bin`, `keys\owner-session.bin` | seal key, password of the tray user, password of each client, the owner session token while one runs; encrypted with DPAPI for the Windows user |
 | `history.jsonl` | one JSON line per event: Time, Kind, Who, Secret (the record), Program, Why, Folder, Until. Never a value |
 | `openbao.hcl`, the raft data folder, `openbao-server.log` | OpenBao's own files. The config has no keys in it |
 
 The owner password is stored nowhere. `kk` asks for it (hidden input) when records, ask rules or
-clients change; `KEYKNOCK_OWNER_PASSWORD` exists for scripts and tests only.
+clients change and no owner session runs; `KEYKNOCK_OWNER_PASSWORD` exists for scripts and tests only.
+
+Owner session (`OwnerSession.cs`): an owner login token lives one hour (`token_ttl` and
+`token_max_ttl` of the userpass user `owner`, set at setup; for a store made before, `kk` sets them
+at the next password login, revokes the month-long token and logs in again). `kk` keeps the token
+with its end time in `keys\owner-session.bin` (DPAPI) and uses it for every owner command until it
+ends. Before using it, `kk` asks OpenBao (`auth/token/lookup-self`), so a revoked or expired token in
+the file does not count. `kk logout` and the tray menu "End the owner session" revoke it
+(`auth/token/revoke-self`) and delete the file. Writes in a session are still `Write` by `owner`.
 
 ## OpenBao setup (`Setup.cs`, done by the setup window or `kk setup`)
 

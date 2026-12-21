@@ -8,6 +8,7 @@ Last updated: 2026-12-21. Update this file in the same commit as the work.
 |---|---|
 | Tray icon on Windows 11: the setup window tells the owner to switch it on and opens Settings > Taskbar; KeyKnock also sets `IsPromoted` = 1 in `HKCU\Control Panel\NotifyIconSettings\<id>` when Windows has no value yet | manual run. A running Explorer ignores that value: even promoted, a new icon stayed hidden (KeyKnock and a test icon from PowerShell); icons switched on in Settings show at once. It may help after Explorer restarts, not checked |
 | `keyknock.log`; a second start says "already running"; a store from `KEYKNOCK_DATA` is announced in a balloon; failing rule reads retried from 2 s up to a minute and reported once | tests for the history part; manual run of the second start |
+| Owner session: the password once an hour, `kk logout`, tray menu item, a month-long login of an older store cut to an hour | test against real OpenBao (session, logout, revoked token, older store); the tray menu item not looked at |
 | Setup window on the first start of `KeyKnock.exe` (password twice, recovery key page, then the tray) | manual run on a temporary data folder with a made-up password |
 | `kk setup`: store (one `secrets` mount), users, `default` account, policies, recovery key, root token revoked | test against a real OpenBao 2.7.4; manual run on made-up data |
 | Records by company and service with fields; two accounts of one service | test; manual run (`acme/jira-viewer`, `acme/jira-admin`, `acme/gitlab`) |

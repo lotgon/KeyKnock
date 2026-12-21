@@ -56,7 +56,8 @@ public static partial class Setup
             path "*" { capabilities = ["create", "read", "update", "patch", "delete", "list", "sudo"] }
             """, ct);
         await bao.Post($"auth/userpass/users/{AccessEvent.TrayUser}", new { password = trayPassword, token_policies = new[] { "keyknock-tray" } }, ct);
-        await bao.Post($"auth/userpass/users/{OwnerUser}", new { password = ownerPassword, token_policies = new[] { "keyknock-owner" } }, ct);
+        // an owner login lives one hour: the owner session (OwnerSession)
+        await bao.Post($"auth/userpass/users/{OwnerUser}", new { password = ownerPassword, token_policies = new[] { "keyknock-owner" }, token_ttl = "1h", token_max_ttl = "1h" }, ct);
         // Everything that runs through kk uses this account, so a project needs no setup in the store.
         await WriteClient(bao, data, DefaultClient, ["*"]);
 

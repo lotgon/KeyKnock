@@ -178,12 +178,30 @@ public class WithRealOpenBao
 
             // which records ask is a record in OpenBao that only the owner may write; every change is recorded and shown
             Assert.Empty(host.AskRules);
+            // the owner password once: it starts an owner session of one hour, OpenBao ends the token itself
+            // (as in a store made before owner sessions, where an owner login lived a month)
+            await owner.Post($"auth/userpass/users/{Setup.OwnerUser}", new { token_ttl = 0, token_max_ttl = 0 });
             Environment.SetEnvironmentVariable("KEYKNOCK_OWNER_PASSWORD", OwnerPassword);
             Assert.Equal(0, (await Kk("ask", "add", "acme/jira-admin")).Code);
+            Environment.SetEnvironmentVariable("KEYKNOCK_OWNER_PASSWORD", null);
+            var until = OwnerSession.Until(data);
+            Assert.NotNull(until);
+            Assert.InRange(until!.Value, DateTimeOffset.Now.AddMinutes(55), DateTimeOffset.Now.AddMinutes(61));
             Assert.Equal(0, (await Kk("ask", "add", "*/prod-*")).Code);
             Assert.Equal(0, (await Kk("ask", "add", "acme/to-be-removed")).Code);
+            // kk logout revokes it: the next change wants the password again (here no console to type it)
+            Assert.Equal(0, (await Kk("logout")).Code);
+            Assert.Null(OwnerSession.Until(data));
+            Assert.Equal(2, (await Kk("ask", "remove", "acme/to-be-removed")).Code);
+            Environment.SetEnvironmentVariable("KEYKNOCK_OWNER_PASSWORD", OwnerPassword);
             Assert.Equal(0, (await Kk("ask", "remove", "acme/to-be-removed")).Code);
             Environment.SetEnvironmentVariable("KEYKNOCK_OWNER_PASSWORD", null);
+            // a revoked token in the file does not count: OpenBao is asked, not the file
+            var kept = new BaoClient(settings.Address);
+            Assert.True(await OwnerSession.Resume(data, kept));
+            await kept.Send(HttpMethod.Post, "auth/token/revoke-self");
+            Assert.False(await OwnerSession.Resume(data, new BaoClient(settings.Address)));
+            Assert.Null(OwnerSession.Until(data));
             Assert.Equal(["acme/jira-admin", "*/prod-*"], await host.ReloadAsk());
             var changes = host.History.Last(30);
             Assert.Contains(changes, e => (e.Kind, e.Who, e.Secret, e.Why) == (AccessKind.Write, Setup.OwnerUser, "keyknock/ask", "kk ask add */prod-*"));

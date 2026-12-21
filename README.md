@@ -103,8 +103,10 @@ kk run --why "weekly report" -- python report.py   # the program gets the variab
   tell the projects apart by program and folder. For an AI agent you can make a restricted client
   with a short list: `kk client set agent --read acme/gitlab,acme/jira-viewer`, used with `--as agent`
   or `KEYKNOCK_CLIENT=agent` in the agent's environment.
-- The owner password is asked whenever records, rules or clients change. There is deliberately no
-  command that prints a secret; the owner can see values on the OpenBao page (tray menu).
+- The owner password is asked when records, rules or clients change, at most once an hour: it starts
+  an owner session of one hour (`kk logout` or the tray menu ends it sooner). Programs that only read
+  never need it. There is deliberately no command that prints a secret; the owner can see values on
+  the OpenBao page (tray menu).
 
 **Moving a project from `.env`, and working as a team:** [docs/from-env-files.md](docs/from-env-files.md).
 **Text for an AI agent's instructions** (`CLAUDE.md`, `AGENTS.md`): [docs/for-ai-agents.md](docs/for-ai-agents.md).
