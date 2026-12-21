@@ -68,7 +68,8 @@ Needs Windows 10 or 11 and the [.NET 10 SDK](https://dotnet.microsoft.com/downlo
 3. Put `bao.exe` into `publish\` and start `publish\KeyKnock.exe`. The first time it opens the setup
    window: choose the owner password, then write down the recovery key it shows once and keep it away
    from the computer. (`kk setup` does the same in a terminal.)
-4. A key icon appears near the clock; "Start with Windows" is in its menu.
+4. A key icon appears near the clock (on Windows 11 KeyKnock asks to show it there, not under the ^
+   arrow); "Start with Windows" is in its menu.
 
 ## Use
 

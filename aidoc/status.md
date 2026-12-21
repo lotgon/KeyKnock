@@ -6,6 +6,7 @@ Last updated: 2026-12-21. Update this file in the same commit as the work.
 
 | Feature | How it was verified |
 |---|---|
+| The tray icon is shown next to the clock on Windows 11 (`IsPromoted` = 1 in `HKCU\Control Panel\NotifyIconSettings\<id>`, only when Windows has no value yet) | the registry value checked by hand; the code not yet run, the owner's KeyKnock held the single-instance lock |
 | `keyknock.log`; a second start says "already running"; a store from `KEYKNOCK_DATA` is announced in a balloon; failing rule reads retried from 2 s up to a minute and reported once | tests for the history part; manual run of the second start |
 | Setup window on the first start of `KeyKnock.exe` (password twice, recovery key page, then the tray) | manual run on a temporary data folder with a made-up password |
 | `kk setup`: store (one `secrets` mount), users, `default` account, policies, recovery key, root token revoked | test against a real OpenBao 2.7.4; manual run on made-up data |
