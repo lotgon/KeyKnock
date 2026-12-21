@@ -11,35 +11,40 @@ Do not reopen these without a new fact. When a decision changes, edit the line a
 | Approval and recording through the `http` audit device | The only hook OpenBao has; it covers every client; a failed record means no secret |
 | OpenBao runs as a child process of the tray app | One thing to start. If KeyKnock is not running, there is no store to read from |
 | Static seal, key on the same PC (DPAPI) | The owner wants it to start by itself; protection from a local attacker is secondary |
-| Groups by sensitivity (`production` asks, `infrastructure`, `home`), not by project | The owner did not want to see top-secret passwords while looking for an ordinary one. Projects are clients, not groups |
-| One client per project, with a list of paths | Keeps the scope a `.env` file gave, without the copies |
+| Records by company and service: `<company>/<service>[-<role>]` with fields (`url`, `user`, `password`, or `value`) | The owner thinks of a secret as "the Jira of that company", used from many projects; two accounts of one service are two records. Replaced groups by sensitivity (2026-12-21) |
+| One kv mount `secrets`, the company is the first part of the name | A new company needs no setup and no wait for a new mount; one path for every policy |
+| "Asks the owner" is a rule on record names (`Ask` in `settings.json`, patterns with `*`) | The owner marks what would hurt, wherever it lives. The 1-hour buttons are "this record" and "everything of this company" |
+| Ask rules live in `settings.json`; `kk ask` wants the owner password; every change of the file is recorded and shown | The file is the user's own and can be edited without `kk`. Protection from a local attacker is secondary (goals), so the answer is visibility: whoever removes a rule, the owner sees it in the corner window and the history |
+| One account `default` for everything `kk` runs, may read every record; restricted clients only where the owner wants a short list | Most secrets are not project specific; setting up fifteen projects for one Jira is nonsense. Visibility (program, folder, reason) matters more than restriction. Replaced one client per project (2026-12-21) |
+| `kk` sends its working folder (`X-KeyKnock-Folder`) | With one account the folder tells the projects apart in the corner window and the history |
+| `keyknock.env` is the project's committed list of variables, comments kept, no client name | Shared by the team; each person's store holds their own credentials under the same names. The mapping "variable → record field" is in the file, because the project decides which account it uses |
+| `kk run` checks every variable through `subkeys` before reading any value | A missing record must start nothing and ask nobody; the error names the `kk set` command for each, which is how a new team member learns what to enter |
+| One read per record per `kk run` | One corner line and at most one question for the three fields of one account |
 | `kk import` reuses a value that is already stored | The owner's `.env` files overlap |
 | `kk run` puts secrets into the environment and masks them in the output | Programs keep working as with `.env`; an AI agent that reads the output does not see the value |
 | No command prints a secret | Nothing "leaks by convenience". The owner can see values in the OpenBao UI |
-| 1-hour permissions are per client and in memory only | The owner asked for the two "for an hour" buttons; a restart must not leave permissions behind |
+| 1-hour permissions are per account and in memory only | The owner asked for the two "for an hour" buttons; a restart must not leave permissions behind |
 | Default answer time 60 s | A hold of 70 s was tested; longer was not |
 | Name KeyKnock, public repository, MIT licence | The owner's choice |
 | Tasks are GitHub issues; knowledge for the AI is in `aidoc/` | The owner starts a new chat with only an issue number |
 
-## Changed on 2026-12-21 (not implemented yet, see issue 12)
+## Changed on 2026-12-21 (done in issue 12)
 
-The owner rejected two parts of the first design after seeing it explained. The code still works
-the old way until issue 12 is done.
+The owner rejected two parts of the first design after seeing it explained; both are replaced (see
+the table above):
 
-| Was | Becomes | Reason |
-|---|---|---|
-| Groups by sensitivity: `production`, `infrastructure`, `home` | Names by company and service: `<company>/<service>[-<role>]`; "ask the owner" is a property of a record or a name pattern | The owner thinks of a secret as "the Jira of that company", used from many projects |
-| One client account per project, created by `kk import` | One default account; who read is shown by program and working folder; restricted clients only where the owner wants a short list (an AI agent) | Most secrets are not project specific; setting up fifteen projects for one Jira is nonsense. Visibility matters more than restriction |
-| `keyknock.env` names a client | `keyknock.env` is a committed list of the variables a project may use, shared by the team; each person's KeyKnock resolves the names to their own credentials | The owner's requirement |
-
-The mapping "variable → record" stays in the project file (`NAME=kk:company/service#field`), not
-in the store: the file is shared by the team, the stores are personal, and the project decides
-which account of a service it uses.
+| Was | Became |
+|---|---|
+| Groups by sensitivity: `production`, `infrastructure`, `home` | Records by company and service; ask rules on record names |
+| One client account per project, created by `kk import` | One `default` account; who read is shown by program and folder; restricted clients by choice |
+| `keyknock.env` names a client | `keyknock.env` is the committed list of the variables, shared by the team |
 
 ## Rejected
 
 | Alternative | Why not |
 |---|---|
+| Ask rules stored in OpenBao instead of `settings.json` | The hook would have to call OpenBao while OpenBao waits for the hook; the file plus a visible change record is simpler and fits "visibility, not a fortress" |
+| `kk import --to` naming one record with all secrets of a `.env` as its fields | A `.env` mixes several services; one record per variable, renamed by the owner afterwards, is clearer |
 | OpenBao Control Groups for approval | OpenBao froze completely in the demo and the cause was never found; no UI for approvals; no way to list pending requests. See `openbao-notes.md` |
 | Infisical | Its audit log needs a paid licence |
 | 1Password and other closed products | Open source only |

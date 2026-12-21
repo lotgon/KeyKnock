@@ -1,34 +1,41 @@
 # Moving projects from `.env` files to KeyKnock
 
-You have many projects, each with its own `.env`. That gives every project its own scope, which is
-good. But the same password sits in five files, nobody knows which copy is current, a changed
-password has to be fixed in every one of them, and any program can read any file.
+You have many projects, each with its own `.env`. The same Jira password sits in five files, nobody
+knows which copy is current, a changed password has to be fixed in every one of them, and any program
+can read any file.
 
-KeyKnock keeps the good part and removes the copies:
+KeyKnock stores each secret once, by the service it opens, and lets every project name what it uses:
 
 | | `.env` in every project | KeyKnock |
 |---|---|---|
-| Scope of a project | whatever is in its file | its own list: a client that may read only those secrets |
-| A password used by 5 projects | 5 copies | stored once, 5 projects point to it |
+| A password used by 5 projects | 5 copies | one record, 5 projects point to it |
 | Changing that password | edit 5 files | `kk set` once |
-| Who read it and when | unknown | corner window and history, per project |
-| What is in the project folder | the values | `keyknock.env`: names and places, safe to commit |
+| What a project may use | whatever is in its file | the variables listed in its `keyknock.env` |
+| Who read it and when | unknown | corner window and history: program, folder, reason |
+| What is in the project folder | the values | `keyknock.env`: names, no values, committed |
+| A new team member | asks somebody for a copy of `.env` | `kk vars` shows what to enter |
 
 ## The idea in one picture
 
 ```
-project-a/keyknock.env   JIRA_PASSWORD=kk:infrastructure/jira-password ─┐
-                         GITLAB_TOKEN=kk:infrastructure/gitlab-token ───┼─▶ stored once
-project-b/keyknock.env   GITLAB_TOKEN=kk:infrastructure/gitlab-token ───┘
-                         DB_PASSWORD=kk:infrastructure/db-password
-
-client project-a may read: jira-password, gitlab-token
-client project-b may read: gitlab-token, db-password      ← the scopes overlap, the values do not repeat
+project-a/keyknock.env   JIRA_TOKEN=kk:acme/jira-viewer#password ──┐
+                         GITLAB_TOKEN=kk:acme/gitlab ───────────────┼──▶ records, stored once:
+project-b/keyknock.env   JIRA_TOKEN=kk:acme/jira-viewer#password ──┘      acme/jira-viewer  url, user, password
+                         JIRA_ADMIN=kk:acme/jira-admin#password ──────▶   acme/jira-admin   password   (asks)
+                                                                          acme/gitlab       value
 ```
 
-A **group** (`production`, `infrastructure`, `home`) says how careful KeyKnock is: a group can ask you
-on every read. A **client** is a project's name with its list of readable secrets. The overlap between
-projects is simply the same secret appearing in two lists.
+- A **record** belongs to a service of a company or area: `<company>/<service>`, with a role when one
+  service has several accounts (`acme/jira-viewer`, `acme/jira-admin`). Its **fields** are usually
+  `url`, `user`, `password`; a secret with one value uses the field `value`, and the name needs no
+  `#field` then.
+- A **variable** of a project points to one field: `JIRA_TOKEN=kk:acme/jira-viewer#password`. The
+  project decides which account of a service it uses.
+- **Asking** is a rule on records, not on projects: `kk ask add acme/jira-admin`, or a pattern such as
+  `kk ask add */prod-*`. Such a record is given only after your click.
+- **One account** (`default`) reads for everything that runs through `kk`. Projects are told apart in
+  the corner window and the history by program and folder. Restricted clients exist for the cases
+  where you want a short list, such as an AI agent (see below).
 
 ## Step by step
 
@@ -37,72 +44,86 @@ Do one project, check it, then the next. Nothing is deleted for you.
 ### 1. Import the first project
 
 ```powershell
-kk import C:\work\project-a\.env --group infrastructure --as project-a
+cd C:\work\project-a
+kk import .env --to acme
 ```
 
 It asks for the owner password and prints what it did, without values:
 
 ```
   JIRA_URL: not a secret, kept as it is
-  JIRA_USER: not a secret, kept as it is
-  JIRA_PASSWORD: stored as infrastructure/jira-password
-  GITLAB_TOKEN: stored as infrastructure/gitlab-token
+  JIRA_PASSWORD: stored as acme/jira-password
+  GITLAB_TOKEN: stored as acme/gitlab-token
 
-Written C:\work\project-a\keyknock.env (no values inside, safe to commit).
+Written C:\work\project-a\keyknock.env (no values inside: commit it, it is the project's list of variables).
 ```
 
+- `keyknock.env` gets the same lines, in the same order, with the same comments. Only the secret
+  values are replaced by record names.
 - A line is treated as a secret when its name has a word like `PASSWORD`, `TOKEN`, `SECRET`, `KEY`,
-  `PWD`, `PAT`. Everything else (URLs, user names, ports) stays in `keyknock.env` as plain text.
-  Check the result: if a secret has an unusual name, store it with `kk set` and write
-  `NAME=kk:group/name` into `keyknock.env` yourself.
-- The client `project-a` is created and may read exactly the secrets of this file.
+  `PWD`, `PAT`. Everything else (URLs, user names, ports) stays as plain text. Check the result: if a
+  secret has an unusual name, store it with `kk set` and write `NAME=kk:company/service#field` yourself.
+- The import names each record after its variable (`acme/jira-password`). Tidy up where you like: store
+  the value under a better name (`kk set acme/jira-viewer#password`), change the line in
+  `keyknock.env`, and delete the old record on the OpenBao page.
 - Values encrypted by another tool (`encrypted:...`) are skipped: decrypt them with that tool first.
 
 ### 2. Import the next project: shared values are found for you
 
 ```powershell
-kk import C:\work\project-b\.env --group infrastructure --as project-b
+cd C:\work\project-b
+kk import .env --to acme
 ```
 
 ```
   GITLAB_URL: not a secret, kept as it is
-  GITLAB_TOKEN: already stored as infrastructure/gitlab-token, shared
-  DB_PASSWORD: stored as infrastructure/db-password
+  GITLAB_TOKEN: already stored as acme/gitlab-token#value, shared
+  DB_PASSWORD: stored as acme/db-password
 ```
 
 `kk import` compares each value with what is already stored. The same value is never stored twice:
-the new project gets a pointer to the existing secret, whatever the variable is called there.
+the project gets a pointer to the existing record, whatever the variable is called there.
 
 Two projects with the **same name but different values** (each has its own `DB_PASSWORD`): the
-import stops, changes nothing and asks you to run it again with a folder for this project:
+import stops, changes nothing and asks you to run it again with a longer name, for example
+`--to acme/project-c`, which stores `acme/project-c/db-password`.
+
+### 3. Check and run
 
 ```powershell
-kk import C:\work\project-c\.env --group infrastructure --as project-c --prefix project-c
-```
-
-which stores `infrastructure/project-c/db-password`.
-
-### 3. Run the project through KeyKnock
-
-```powershell
-cd C:\work\project-a
+kk vars
 kk run -- python report.py
 kk run --why "weekly report" --only JIRA_PASSWORD -- python report.py
 ```
 
-- The program gets the plain lines and the secrets as environment variables, exactly as it did
-  with `.env` loaded.
-- `--only` gives it just the named secrets; `--why` is shown in the question window and the history.
+- `kk vars` lists every variable: the record it comes from, set up on this computer or missing,
+  asks or not, and its comment. Never a value.
+- `kk run` checks all variables first. When one is missing it starts nothing and prints the
+  `kk set` command for each missing one.
+- The program gets the plain lines and the secrets as environment variables, exactly as it did with
+  `.env` loaded. Each record is read once per run, however many variables come from it.
+- `--only` gives it just the named variables; `--why` is shown in the question window and the history.
 - Secret values in the program's output become `***`. Use `--no-mask` for a program that needs a
   real terminal.
-- A corner window shows each read. For a group that asks, a question window appears and the program
-  waits for your answer.
 
 ### 4. Remove the old file
 
 When the project works through `kk run`, delete its `.env` yourself and **change the passwords that
 were in it**: they have been lying in a plain file, possibly in backups and old copies. After that,
-`kk set infrastructure/jira-password` once updates every project that uses it.
+one `kk set` updates every project that uses the record.
+
+## Working as a team
+
+`keyknock.env` is committed and the same for everybody. Each person's own KeyKnock holds that person's
+own credentials under the same record names.
+
+1. **Agree on the record names** once, for example `<company>/<service>-<role>`: `acme/jira-viewer`,
+   `acme/jira-admin`, `acme/gitlab`. A record name says which account of which service, never whose.
+2. **Commit `keyknock.env`** with a comment above each variable: what it is for and which account to
+   ask for. It is the one place where the project's variables are listed: the README, the docs and
+   the AI instructions of the project point to it instead of listing variables of their own.
+3. A new team member clones the project and runs `kk vars` (or just `kk run`): it lists what is
+   missing on their computer and the `kk set` command for each.
 
 ## Programs that read `.env` themselves
 
@@ -110,25 +131,26 @@ Many programs load `.env` at start (docker compose, dotenv libraries). Environme
 are already set win over the file in nearly all of them, so starting the program with `kk run`
 works without code changes once the `.env` is gone. For a service that starts on its own (at boot,
 from a scheduler), put `kk run -- <its command>` into its start command. A service that must start
-while you are away cannot use a group that asks.
+while you are away cannot use a record that asks.
 
-## An AI agent as a client
+## An AI agent
 
-Give the agent its own client with a short list, and put sensitive secrets into a group that asks:
+Give the agent the instructions in [for-ai-agents.md](for-ai-agents.md). By default it reads through
+the `default` account like everything else, and every read shows the program, the folder and the
+reason it gave. For a shorter list, make it a client of its own:
 
 ```powershell
-kk client set agent --read infrastructure/logs-password,production/demo-server
+kk client set agent --read acme/gitlab,acme/jira-viewer
+$env:KEYKNOCK_CLIENT = "agent"      # in the environment the agent runs in; or kk run --as agent
 ```
 
-Then every read by the agent is shown with the program it started and the reason it gave, and a
-`production` read waits for your click: Deny, Allow once, this secret for 1 hour, or the whole group
-for 1 hour. The 1-hour permissions are per client, live in memory only and can be cancelled from the
-tray menu.
+A record that asks waits for your click: Deny, Allow once, this record for 1 hour, or everything of
+that company (`acme/*`) for 1 hour. The 1-hour permissions are per account, live in memory only and
+can be cancelled from the tray menu.
 
 ## Good habits
 
-- One secret, one name. Name it by the system it opens (`infrastructure/jira-password`), not by the
-  project that happened to import it first.
-- Split by sensitivity, not by project: what would hurt goes to a group that asks.
-- Keep `keyknock.env` in git. It is the documentation of what the project needs.
-- `kk list` and `kk client list` show the whole picture without a single value.
+- One secret, one record. Name it by the service and account it opens, not by the project that
+  happened to import it first.
+- Mark what would hurt: `kk ask add` for admin and production accounts.
+- `kk list` and `kk vars` show the whole picture without a single value.

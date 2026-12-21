@@ -41,10 +41,9 @@ public static partial class Setup
         await bao.WaitFor([200], TimeSpan.FromSeconds(60), ct);
 
         await bao.Post("sys/auth/userpass", new { type = "userpass" }, ct);
-        foreach (var group in settings.Groups)
-            await bao.Post($"sys/mounts/{group.Name}", new { type = "kv", options = new { version = "2" } }, ct);
-        // These two headers are shown in the history as they are, the rest stays out of the audit records.
-        foreach (var header in new[] { BaoClient.WhyHeader, BaoClient.ProgramHeader })
+        await bao.Post($"sys/mounts/{SecretRef.Mount}", new { type = "kv", options = new { version = "2" } }, ct);
+        // These headers are shown in the history as they are, the rest stays out of the audit records.
+        foreach (var header in new[] { BaoClient.WhyHeader, BaoClient.ProgramHeader, BaoClient.FolderHeader })
             await bao.Post($"sys/config/auditing/request-headers/{header}", new { hmac = false }, ct);
 
         await Policy(bao, "keyknock-tray", """
@@ -55,7 +54,8 @@ public static partial class Setup
             """, ct);
         await bao.Post($"auth/userpass/users/{AccessEvent.TrayUser}", new { password = trayPassword, token_policies = new[] { "keyknock-tray" } }, ct);
         await bao.Post($"auth/userpass/users/{OwnerUser}", new { password = ownerPassword, token_policies = new[] { "keyknock-owner" } }, ct);
-
+        // Everything that runs through kk uses this account, so a project needs no setup in the store.
+        await WriteClient(bao, data, DefaultClient, ["*"]);
 
         await bao.Post("auth/token/revoke-self", null, ct);
         bao.Token = null;
@@ -68,26 +68,33 @@ public static partial class Setup
 
     // ---- clients -------------------------------------------------------------------------------
 
+    /// <summary>The account kk uses unless --as or KEYKNOCK_CLIENT names another one. It may read every record.</summary>
+    public const string DefaultClient = "default";
+
     static string ClientsFile(DataFolder data) => Path.Combine(data.Root, "clients.json");
 
     /// <summary>Client name → what it may read. A copy for display; OpenBao enforces its own policy.</summary>
     public static SortedDictionary<string, string[]> Clients(DataFolder data) => File.Exists(ClientsFile(data))
         ? JsonSerializer.Deserialize<SortedDictionary<string, string[]>>(File.ReadAllText(ClientsFile(data))) ?? [] : [];
 
-    /// <summary>Creates the client or replaces what it may read. Each entry is "group/path" or "group/folder/*".</summary>
-    public static async Task SetClient(BaoClient owner, DataFolder data, Settings settings, string name, IEnumerable<string> read)
+    /// <summary>Creates a restricted client or replaces what it may read. Each entry is a record name, or a prefix ending with * ("acme/*", "acme/jira-*").</summary>
+    public static Task SetClient(BaoClient owner, DataFolder data, string name, IEnumerable<string> read)
     {
-        if (!ClientName().IsMatch(name) || name is OwnerUser or AccessEvent.TrayUser) throw new ArgumentException($"bad client name '{name}': use lower case letters, digits and '-'");
+        CheckClientName(name);
+        return WriteClient(owner, data, name, read);
+    }
+
+    static async Task WriteClient(BaoClient owner, DataFolder data, string name, IEnumerable<string> read)
+    {
         var paths = read.Select(p => p.Trim()).Where(p => p.Length > 0).Distinct().Order().ToArray();
+        if (paths.Length == 0) throw new ArgumentException("a client needs at least one record it may read");
         var policy = new System.Text.StringBuilder();
         foreach (var path in paths)
         {
-            if (!ReadPath().IsMatch(path)) throw new ArgumentException($"bad path '{path}': use group/name or group/folder/*");
-            var slash = path.IndexOf('/');
-            _ = settings.Groups.FirstOrDefault(g => g.Name == path[..slash]) ?? throw new ArgumentException($"no group '{path[..slash]}', there are: {string.Join(", ", settings.Groups.Select(g => g.Name))}");
-            policy.AppendLine($"path \"{path[..slash]}/data/{path[(slash + 1)..]}\" {{");
-            policy.AppendLine("  capabilities = [\"read\"]");
-            policy.AppendLine("}");
+            if (!ReadPath().IsMatch(path)) throw new ArgumentException($"bad record '{path}': use company/service, or a prefix ending with * such as acme/*");
+            // subkeys: the names of the fields without their values, so kk can say what is missing before anything is read
+            foreach (var kind in new[] { "data", "subkeys" })
+                policy.AppendLine($"path \"{SecretRef.Mount}/{kind}/{path}\" {{ capabilities = [\"read\"] }}");
         }
         var password = DataFolder.NewPassword();
         await Policy(owner, "client-" + name, policy.ToString());
@@ -100,7 +107,7 @@ public static partial class Setup
 
     public static async Task RemoveClient(BaoClient owner, DataFolder data, string name)
     {
-        if (!ClientName().IsMatch(name) || name is OwnerUser or AccessEvent.TrayUser) throw new ArgumentException($"bad client name '{name}'");
+        CheckClientName(name);
         await owner.Must(HttpMethod.Delete, $"auth/userpass/users/{name}");
         await owner.Must(HttpMethod.Delete, $"sys/policies/acl/client-{name}");
         data.DeleteSecret("client-" + name);
@@ -109,19 +116,34 @@ public static partial class Setup
         File.WriteAllText(ClientsFile(data), JsonSerializer.Serialize(all, new JsonSerializerOptions { WriteIndented = true }));
     }
 
+    static void CheckClientName(string name)
+    {
+        if (!ClientName().IsMatch(name) || name is OwnerUser or AccessEvent.TrayUser or DefaultClient)
+            throw new ArgumentException($"bad client name '{name}': use lower case letters, digits and '-'; owner, keyknock and default are taken");
+    }
+
     // ---- secrets -------------------------------------------------------------------------------
 
-    /// <summary>Names of all secrets of a group, as "group/path".</summary>
-    public static async Task<List<string>> ListSecrets(BaoClient owner, string group, string folder = "")
+    /// <summary>Names of all records, such as "acme/jira-viewer".</summary>
+    public static async Task<List<string>> ListSecrets(BaoClient owner, string folder = "")
     {
-        var (status, body) = await owner.Send(new HttpMethod("LIST"), $"{group}/metadata/{folder}");
+        var (status, body) = await owner.Send(new HttpMethod("LIST"), $"{SecretRef.Mount}/metadata/{folder}");
         if (status == 404) return [];
-        if (status >= 300) throw new BaoException(status, $"LIST {group}/{folder}: {status}");
+        if (status >= 300) throw new BaoException(status, $"LIST {folder}: {status}");
         var result = new List<string>();
         foreach (var key in (body?["data"]?["keys"] as JsonArray ?? []).Select(k => (string)k!))
-            if (key.EndsWith('/')) result.AddRange(await ListSecrets(owner, group, folder + key));
-            else result.Add($"{group}/{folder}{key}");
+            if (key.EndsWith('/')) result.AddRange(await ListSecrets(owner, folder + key));
+            else result.Add(folder + key);
         return result;
+    }
+
+    /// <summary>The field names of a record, without values: (200, names), (404, null) when there is no such record, (403, null) when the caller may not read it.</summary>
+    public static async Task<(int Status, List<string>? Fields)> Fields(BaoClient bao, string record)
+    {
+        var (status, body) = await bao.Send(HttpMethod.Get, $"{SecretRef.Mount}/subkeys/{record}");
+        if (status is 403 or 404) return (status, null);
+        if (status >= 300) throw new BaoException(status, $"fields of {record}: {status}");
+        return (status, (body?["data"]?["subkeys"] as JsonObject)?.Select(p => p.Key).ToList() ?? []);
     }
 
     /// <summary>All fields of one secret, or null when there is no such secret.</summary>
@@ -142,25 +164,29 @@ public static partial class Setup
     }
 
     [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,40}$")] private static partial Regex ClientName();
-    [GeneratedRegex(@"^[a-z0-9_-]+(/[A-Za-z0-9_.-]+)*/([A-Za-z0-9_.-]+|\*)$")] private static partial Regex ReadPath();
+    [GeneratedRegex(@"^(\*|[a-z0-9][a-z0-9_.-]*(/[a-z0-9][a-z0-9_.-]*)*(/\*|\*)?)$")] private static partial Regex ReadPath();
 }
 
-/// <summary>Where a secret lives: "kk:group/path" or "kk:group/path#field".</summary>
-public sealed partial record SecretRef(string Group, string Path, string Field)
+/// <summary>
+/// A field of a record: "kk:acme/jira-viewer#password", or "kk:acme/gitlab" for the field "value".
+/// A record is named by company (or area) and service, with a role when one service has several accounts.
+/// </summary>
+public sealed partial record SecretRef(string Name, string Field)
 {
-    public const string Scheme = "kk:", DefaultField = "value";
+    public const string Scheme = "kk:", DefaultField = "value", Mount = "secrets";
 
-    public string Name => $"{Group}/{Path}";
-    public string DataPath => $"{Group}/data/{Path}";
+    public string DataPath => $"{Mount}/data/{Name}";
+    /// <summary>The first part of the name: the company or area.</summary>
+    public string First => Name[..Name.IndexOf('/')];
 
     public override string ToString() => Scheme + Name + (Field == DefaultField ? "" : "#" + Field);
 
     public static SecretRef Parse(string text)
     {
         var m = Format().Match(text.StartsWith(Scheme) ? text[Scheme.Length..] : text);
-        return m.Success ? new SecretRef(m.Groups[1].Value, m.Groups[2].Value, m.Groups[3].Success ? m.Groups[3].Value : DefaultField)
-            : throw new FormatException($"bad secret name '{text}': use group/name or group/name#field");
+        return m.Success ? new SecretRef(m.Groups[1].Value, m.Groups[2].Success ? m.Groups[2].Value : DefaultField)
+            : throw new FormatException($"bad record name '{text}': use company/service or company/service#field, in lower case, such as acme/jira-viewer#password");
     }
 
-    [GeneratedRegex(@"^([a-z0-9_-]+)/([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)(?:#([A-Za-z0-9_.-]+))?$")] private static partial Regex Format();
+    [GeneratedRegex(@"^([a-z0-9][a-z0-9_.-]*(?:/[a-z0-9][a-z0-9_.-]*)+)(?:#([A-Za-z0-9_.-]+))?$")] private static partial Regex Format();
 }

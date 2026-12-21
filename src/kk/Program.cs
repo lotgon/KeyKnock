@@ -6,21 +6,34 @@ return await Cli.Run(args);
 
 sealed class UsageException(string message) : Exception(message);
 sealed class RefusedException(string message) : Exception(message);
+sealed class MissingException(string message) : Exception(message);
 
-static class Cli
+static partial class Cli
 {
+    const string ClientVariable = "KEYKNOCK_CLIENT";
+
     const string Help = """
         kk: the command line of KeyKnock
 
-          kk run [--as <client>] [--why "<text>"] [--only NAME,NAME] [--file keyknock.env] [--no-mask] -- <program> [args]
-                 Starts the program with the secrets named in keyknock.env. Secret values in its output become ***.
-          kk import <.env file> --group <group> --as <client> [--prefix <folder>] [--out keyknock.env]
-                 Moves the passwords of a .env file into KeyKnock and writes keyknock.env. A value that is
-                 already stored is not stored again: the new project points to the same secret.
-          kk set <group/name[#field]>      Stores a value: typed hidden, or read from a pipe.
-          kk list                          Names of all secrets, no values.
-          kk client set <name> --read <group/name,group/folder/*>    Creates a client or replaces what it may read.
+        In a project folder (keyknock.env lists the variables the project may use):
+          kk run [--why "<text>"] [--only NAME,NAME] [--as <client>] [--file keyknock.env] [--no-mask] -- <program> [args]
+                 Starts the program with the variables of keyknock.env. Secret values in its output become ***.
+          kk vars [--as <client>] [--file keyknock.env]
+                 Every variable: the record it comes from, set up here or missing, asks or not, its comment. No values.
+
+        Records (the owner password is asked):
+          kk set <company/service[#field]>      Stores a value: typed hidden, or read from a pipe. Field "value" when no #field.
+          kk list                               All records and their field names, no values.
+          kk import <.env file> --to <company> [--out keyknock.env]
+                 Moves the secrets of a .env file into records <company>/<variable> and writes keyknock.env with the
+                 same lines and comments. A value that is already stored is reused, whatever record holds it.
+          kk ask [add|remove <pattern>]         Records the owner must allow on every read: acme/jira-admin, */prod-*
+
+        Accounts: kk uses the account "default", which may read every record. A restricted client:
+          kk client set <name> --read <company/service,company/*>    Creates it or replaces what it may read.
           kk client list | kk client remove <name>
+          Use it with --as <name>, or set KEYKNOCK_CLIENT=<name> in the environment of an AI agent.
+
           kk setup [--bao <path to bao.exe>] [--port 8200]    First setup. KeyKnock itself must not be running.
           kk status
 
@@ -34,9 +47,11 @@ static class Cli
             return args.FirstOrDefault() switch
             {
                 "run" => await RunProgram(args[1..]),
-                "import" => await Import(new Options(args[1..], "--group", "--as", "--prefix", "--out")),
+                "vars" => await Vars(new Options(args[1..], "--as", "--file")),
+                "import" => await Import(new Options(args[1..], "--to", "--out")),
                 "set" => await Set(new Options(args[1..])),
                 "list" => await List(),
+                "ask" => await AskRule(new Options(args[1..])),
                 "client" => await Client(new Options(args[1..], "--read")),
                 "setup" => await FirstSetup(new Options(args[1..], "--bao", "--port")),
                 "status" => await Status(),
@@ -45,6 +60,7 @@ static class Cli
         }
         catch (UsageException e) { return Fail(e.Message, 2); }
         catch (Exception e) when (e is ArgumentException or FormatException or InvalidOperationException or IOException) { return Fail(e.Message, 2); }
+        catch (MissingException e) { return Fail(e.Message, 4); }
         catch (RefusedException e) { return Fail(e.Message, 5); }
         catch (BaoException e) when (e.Status == 500) { return Fail("OpenBao refused the request: it could not report it to KeyKnock. Is KeyKnock running?", 3); }
         catch (BaoException e) { return Fail(e.Message, 3); }
@@ -64,12 +80,31 @@ static class Cli
         return (data, data.LoadSettings());
     }
 
+    static BaoClient NewBao(Settings settings) => new(settings.Address) { Program = "kk", Folder = Environment.CurrentDirectory };
+
     static async Task<BaoClient> Owner(Settings settings)
     {
-        var bao = new BaoClient(settings.Address) { Program = "kk" };
+        var bao = NewBao(settings);
         try { await bao.Login(Setup.OwnerUser, Ask.Password("Owner password: ")); }
-        catch (BaoException e) when (e.Status == 400) { throw new RefusedException("wrong owner password"); }
+        catch (BaoException e) when (e.Status == 400) { bao.Dispose(); throw new RefusedException("wrong owner password"); }
         return bao;
+    }
+
+    /// <summary>Logs in as --as, KEYKNOCK_CLIENT or the default account.</summary>
+    static async Task<(BaoClient Bao, string Name)> Account(DataFolder data, Settings settings, string? given)
+    {
+        var name = given ?? (Environment.GetEnvironmentVariable(ClientVariable) is { Length: > 0 } v ? v : Setup.DefaultClient);
+        if (!data.HasSecret("client-" + name)) throw new UsageException($"no client '{name}' on this computer: create it with 'kk client set {name} --read ...'");
+        var bao = NewBao(settings);
+        await bao.Login(name, data.LoadSecret("client-" + name));
+        return (bao, name);
+    }
+
+    static (string File, List<EnvLine> Lines) ProjectFile(string? given)
+    {
+        var file = given ?? EnvFile.DefaultName;
+        if (!File.Exists(file)) throw new UsageException($"no {file} in this folder: create it with 'kk import', or name it with --file");
+        return (file, EnvFile.Read(file));
     }
 
     // ---- run -----------------------------------------------------------------------------------
@@ -81,40 +116,55 @@ static class Cli
         var options = new Options(args[..split], "--as", "--why", "--only", "--file");
         var command = args[(split + 1)..];
         var (data, settings) = Open();
-
-        var file = options["--file"] ?? EnvFile.DefaultName;
-        if (!File.Exists(file)) throw new UsageException($"no {file} in this folder: create it with 'kk import', or name it with --file");
-        var entries = EnvFile.Read(file);
-        var client = options["--as"] ?? entries.LastOrDefault(e => e.Key == EnvFile.ClientKey).Value
-            ?? throw new UsageException($"no client: add {EnvFile.ClientKey}=<name> to {file} or pass --as <name>");
-        if (!data.HasSecret("client-" + client)) throw new UsageException($"no client '{client}' on this computer: create it with 'kk client set {client} --read ...'");
+        var (file, lines) = ProjectFile(options["--file"]);
         var only = options["--only"]?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         foreach (var name in only ?? [])
-            if (!entries.Any(e => e.Key == name)) throw new UsageException($"no {name} in {file}");
+            if (!lines.Any(e => e.Key == name)) throw new UsageException($"no {name} in {file}");
+        var wanted = lines.Where(l => l.Secret == null || only == null || only.Contains(l.Key)).ToList();
 
-        using var bao = new BaoClient(settings.Address) { Why = options["--why"], Program = Path.GetFileName(command[0]) };
-        await bao.Login(client, data.LoadSecret("client-" + client));
+        var (bao, client) = await Account(data, settings, options["--as"]);
+        using var _ = bao;
+        // Everything is checked before anything is read: a missing record starts nothing and asks nobody.
+        var checks = await Project.Check(bao, settings.Ask, wanted);
+        if (checks.Where(c => c.State == VarState.NotAllowed).Select(c => c.Line.Secret!.Name).Distinct().ToList() is { Count: > 0 } refused)
+            throw new RefusedException($"client '{client}' may not read: {string.Join(", ", refused)}. Nothing was started.");
+        if (checks.Where(c => c.State is VarState.MissingRecord or VarState.MissingField).ToList() is { Count: > 0 } missing)
+            throw new MissingException(MissingText(missing));
+
+        bao.Why = options["--why"];
+        bao.Program = Path.GetFileName(command[0]);
         var environment = new Dictionary<string, string>();
         var secrets = new List<string>();
-        foreach (var (key, value) in entries.Where(e => e.Key != EnvFile.ClientKey))
+        var records = new Dictionary<string, Dictionary<string, string>>();
+        foreach (var line in wanted)
         {
-            if (!value.StartsWith(SecretRef.Scheme)) { environment[key] = value; continue; }
-            if (only != null && !only.Contains(key)) continue;
-            environment[key] = await Fetch(bao, settings, client, SecretRef.Parse(value));
-            secrets.Add(environment[key]);
+            if (line.Secret is not { } secret) { environment[line.Key] = line.Value; continue; }
+            // one read per record, however many variables come from it: one corner line, at most one question
+            if (!records.TryGetValue(secret.Name, out var fields)) records[secret.Name] = fields = await Fetch(bao, settings, client, secret);
+            environment[line.Key] = fields.GetValueOrDefault(secret.Field) ?? throw new MissingException(MissingText([new(line, VarState.MissingField, false)]));
+            secrets.Add(environment[line.Key]);
         }
         return await Child.Run(command, environment, options.Has("--no-mask") ? null : new OutputMask(secrets));
     }
 
-    static async Task<string> Fetch(BaoClient bao, Settings settings, string client, SecretRef secret)
+    static string MissingText(List<VarCheck> missing)
+    {
+        var width = missing.Max(c => c.Line.Key.Length);
+        var text = new System.Text.StringBuilder("these variables have no value on this computer, nothing was started:\n");
+        foreach (var c in missing)
+            text.Append($"  {c.Line.Key.PadRight(width)}  {(c.State == VarState.MissingRecord ? "no record" : "no field ")}  add it with:  {Project.SetCommand(c.Line.Secret!)}\n");
+        return text.Append("Ask the project's team which account to use, if you do not know.").ToString();
+    }
+
+    static async Task<Dictionary<string, string>> Fetch(BaoClient bao, Settings settings, string client, SecretRef secret)
     {
         var request = bao.Send(HttpMethod.Get, secret.DataPath);
         // OpenBao holds the answer while KeyKnock asks the owner.
-        if (settings.Groups.Any(g => g.Ask && g.Name == secret.Group) && await Task.WhenAny(request, Task.Delay(1000)) != request)
+        if (settings.Asks(secret.Name) && await Task.WhenAny(request, Task.Delay(1000)) != request)
             Console.Error.WriteLine($"kk: {secret.Name} needs the owner's permission, waiting for the answer...");
         var (status, body) = await request;
         if (status == 403) throw new RefusedException($"client '{client}' may not read {secret.Name}");
-        if (status == 404) throw new UsageException($"no secret {secret.Name}");
+        if (status == 404) throw new MissingException($"no record {secret.Name}: add it with  {Project.SetCommand(secret)}");
         if (status == 500)
         {
             // OpenBao only says "internal error"; KeyKnock knows why it did not let the read through.
@@ -130,70 +180,96 @@ static class Cli
             });
         }
         if (status >= 300) throw new BaoException(status, $"reading {secret.Name}: {status}");
-        return (string?)body?["data"]?["data"]?[secret.Field] ?? throw new UsageException($"{secret.Name} has no field '{secret.Field}'");
+        return (body?["data"]?["data"] as JsonObject)?.ToDictionary(p => p.Key, p => p.Value?.ToString() ?? "") ?? [];
+    }
+
+    // ---- vars ----------------------------------------------------------------------------------
+
+    static async Task<int> Vars(Options o)
+    {
+        var (data, settings) = Open();
+        var (file, lines) = ProjectFile(o["--file"]);
+        var (bao, client) = await Account(data, settings, o["--as"]);
+        using var _ = bao;
+        var checks = await Project.Check(bao, settings.Ask, lines);
+        Console.WriteLine($"{Path.GetFullPath(file)}, account '{client}':\n");
+        var rows = checks.Select(c => new[]
+        {
+            c.Line.Key,
+            c.Line.Secret is { } s ? s.ToString()[SecretRef.Scheme.Length..] : "plain value in the file",
+            c.State switch
+            {
+                VarState.Plain => "",
+                VarState.Present => c.Asks ? "set up, asks the owner" : "set up",
+                VarState.MissingRecord => "MISSING record",
+                VarState.MissingField => "MISSING field",
+                _ => "NOT ALLOWED for this account",
+            },
+            c.Line.Comment,
+        }).ToList();
+        var widths = Enumerable.Range(0, 3).Select(i => rows.Count == 0 ? 0 : rows.Max(r => r[i].Length)).ToArray();
+        foreach (var r in rows) Console.WriteLine($"  {r[0].PadRight(widths[0])}  {r[1].PadRight(widths[1])}  {r[2].PadRight(widths[2])}  {r[3]}".TrimEnd());
+        var missing = checks.Where(c => c.State is VarState.MissingRecord or VarState.MissingField).ToList();
+        if (missing.Count > 0)
+        {
+            Console.WriteLine("\nAdd what is missing:");
+            foreach (var command in missing.Select(c => Project.SetCommand(c.Line.Secret!)).Distinct()) Console.WriteLine("  " + command);
+        }
+        Console.WriteLine("\nStart programs with: kk run -- <program>");
+        return missing.Count > 0 ? 4 : 0;
     }
 
     // ---- import --------------------------------------------------------------------------------
 
     static async Task<int> Import(Options o)
     {
-        if (o.Positional.Count != 1 || o["--group"] == null || o["--as"] == null) throw new UsageException("usage: kk import <.env file> --group <group> --as <client> [--prefix <folder>] [--out keyknock.env]");
-        var (data, settings) = Open();
+        if (o.Positional.Count != 1 || o["--to"] is not { Length: > 0 } to) throw new UsageException("usage: kk import <.env file> --to <company> [--out keyknock.env]");
+        to = to.Trim('/');
+        var (_, settings) = Open();
         var source = Path.GetFullPath(o.Positional[0]);
         var target = Path.GetFullPath(o["--out"] ?? Path.Combine(Path.GetDirectoryName(source)!, EnvFile.DefaultName));
         if (File.Exists(target)) throw new UsageException($"{target} already exists");
-        var group = settings.Groups.FirstOrDefault(g => g.Name == o["--group"]) ?? throw new UsageException($"no group '{o["--group"]}', there are: {string.Join(", ", settings.Groups.Select(g => g.Name))}");
-        var folder = o["--prefix"] is { Length: > 0 } p ? p.Trim('/') + "/" : "";
+        _ = SecretRef.Parse(to + "/x"); // checks the name
 
         using var owner = await Owner(settings);
         owner.Why = "kk import: looking for values that are already stored";
         // value → where it already lives, so that one password is kept once however many projects use it
         var stored = new Dictionary<string, SecretRef>();
         var taken = new HashSet<string>();
-        foreach (var g in settings.Groups)
-            foreach (var name in await Setup.ListSecrets(owner, g.Name))
-            {
-                taken.Add(name);
-                foreach (var (field, value) in await Setup.ReadSecret(owner, SecretRef.Parse(name)) ?? [])
-                    stored.TryAdd(value, SecretRef.Parse($"{name}#{field}"));
-            }
+        foreach (var name in await Setup.ListSecrets(owner))
+        {
+            taken.Add(name);
+            foreach (var (field, value) in await Setup.ReadSecret(owner, SecretRef.Parse(name)) ?? [])
+                stored.TryAdd(value, new SecretRef(name, field));
+        }
 
-        var lines = new List<KeyValuePair<string, string>>();
         var create = new List<(SecretRef Where, string Value)>();
         var report = new List<string>();
         var conflicts = new List<string>();
-        foreach (var (key, value) in EnvFile.Read(source))
+        var text = EnvFile.Rewrite(File.ReadAllText(source), e =>
         {
-            if (key == EnvFile.ClientKey) continue;
-            if (value.StartsWith("encrypted:")) { report.Add($"  {key}: skipped, the value is encrypted by another tool"); continue; }
-            if (value.Length == 0 || !EnvFile.LooksSecret(key)) { lines.Add(new(key, value)); report.Add($"  {key}: not a secret, kept as it is"); continue; }
-            if (stored.TryGetValue(value, out var same))
-            {
-                lines.Add(new(key, same.ToString()));
-                report.Add($"  {key}: already stored as {same.Name}, shared");
-                continue;
-            }
-            var where = SecretRef.Parse($"{group.Name}/{folder}{key.ToLowerInvariant().Replace('_', '-')}");
-            if (taken.Contains(where.Name)) { conflicts.Add($"  {key}: {where.Name} already holds another value"); continue; }
+            if (e.Value.StartsWith("encrypted:")) { report.Add($"  {e.Key}: skipped, the value is encrypted by another tool"); return null; }
+            if (e.Value.Length == 0 || !EnvFile.LooksSecret(e.Key)) { report.Add($"  {e.Key}: not a secret, kept as it is"); return null; }
+            if (stored.TryGetValue(e.Value, out var same)) { report.Add($"  {e.Key}: already stored as {same.Name}#{same.Field}, shared"); return same.ToString(); }
+            var where = SecretRef.Parse($"{to}/{e.Key.ToLowerInvariant().Replace('_', '-')}");
+            if (taken.Contains(where.Name)) { conflicts.Add($"  {e.Key}: {where.Name} already holds another value"); return null; }
             taken.Add(where.Name);
-            stored[value] = where;
-            create.Add((where, value));
-            lines.Add(new(key, where.ToString()));
-            report.Add($"  {key}: stored as {where.Name}");
-        }
+            stored[e.Value] = where;
+            create.Add((where, e.Value));
+            report.Add($"  {e.Key}: stored as {where.Name}");
+            return where.ToString();
+        });
         if (conflicts.Count > 0)
-            throw new UsageException("nothing was changed, these names are taken:\n" + string.Join('\n', conflicts) + "\nRun again with --prefix <project name>.");
+            throw new UsageException("nothing was changed, these names are taken:\n" + string.Join('\n', conflicts) + $"\nRun again with --to {to}/<project or account>.");
 
         owner.Why = "kk import " + Path.GetFileName(source);
-        foreach (var (where, value) in create) await owner.Post(where.DataPath, new { data = new Dictionary<string, string> { [where.Field] = value } });
-        var client = o["--as"]!;
-        var read = Setup.Clients(data).GetValueOrDefault(client, []).Concat(lines.Where(l => l.Value.StartsWith(SecretRef.Scheme)).Select(l => SecretRef.Parse(l.Value).Name));
-        await Setup.SetClient(owner, data, settings, client, read);
-        File.WriteAllText(target, EnvFile.Write(client, lines));
+        foreach (var (where, value) in create) await Setup.WriteSecret(owner, where, value);
+        File.WriteAllText(target, EnvFile.Header + "\n" + text); // the blank line keeps the header apart from the first comment
 
         Console.WriteLine(string.Join('\n', report));
-        Console.WriteLine($"\nWritten {target} (no values inside, safe to commit).");
-        Console.WriteLine($"Check the project with 'kk run -- <program>', then delete {source} yourself.");
+        Console.WriteLine($"\nWritten {target} (no values inside: commit it, it is the project's list of variables).");
+        Console.WriteLine("Rename records to company/service#field where you like (kk set, then edit the file).");
+        Console.WriteLine($"Check the project with 'kk vars' and 'kk run -- <program>', then delete {source} yourself.");
         return 0;
     }
 
@@ -201,16 +277,15 @@ static class Cli
 
     static async Task<int> Set(Options o)
     {
-        if (o.Positional.Count != 1) throw new UsageException("usage: kk set <group/name[#field]>");
+        if (o.Positional.Count != 1) throw new UsageException("usage: kk set <company/service[#field]>");
         var (_, settings) = Open();
         var secret = SecretRef.Parse(o.Positional[0]);
-        if (settings.Groups.All(g => g.Name != secret.Group)) throw new UsageException($"no group '{secret.Group}'");
-        var value = Console.IsInputRedirected ? (await Console.In.ReadToEndAsync()).TrimEnd('\r', '\n') : Ask.Hidden($"Value of {secret.Name}: ");
+        var value = Console.IsInputRedirected ? (await Console.In.ReadToEndAsync()).TrimEnd('\r', '\n') : Ask.Hidden($"Value of {secret.Name}#{secret.Field}: ");
         if (value.Length == 0) throw new UsageException("empty value, nothing stored");
         using var owner = await Owner(settings);
         owner.Why = "kk set";
         await Setup.WriteSecret(owner, secret, value);
-        Console.WriteLine($"stored {secret.Name}");
+        Console.WriteLine($"stored {secret.Name}#{secret.Field}");
         return 0;
     }
 
@@ -218,12 +293,39 @@ static class Cli
     {
         var (_, settings) = Open();
         using var owner = await Owner(settings);
-        foreach (var group in settings.Groups)
+        var names = await Setup.ListSecrets(owner);
+        if (names.Count == 0) Console.WriteLine("No records yet: add one with  kk set <company/service#field>");
+        foreach (var name in names)
         {
-            Console.WriteLine($"{group.Name}{(group.Ask ? "   (the owner is asked on every read)" : "")}");
-            foreach (var name in await Setup.ListSecrets(owner, group.Name)) Console.WriteLine("  " + name);
+            var (_, fields) = await Setup.Fields(owner, name);
+            Console.WriteLine($"  {name}   {string.Join(", ", fields ?? [])}{(settings.Asks(name) ? "   (asks the owner)" : "")}");
         }
+        Console.WriteLine(settings.Ask.Count == 0 ? "\nNo record asks the owner. Add a rule with: kk ask add <pattern>" : $"\nAsk the owner for: {string.Join(", ", settings.Ask)}");
         return 0;
+    }
+
+    static async Task<int> AskRule(Options o)
+    {
+        var (data, settings) = Open();
+        switch (o.Positional.FirstOrDefault())
+        {
+            case null:
+                Console.WriteLine(settings.Ask.Count == 0 ? "No record asks the owner." : string.Join('\n', settings.Ask));
+                return 0;
+            case "add" or "remove" when o.Positional.Count == 2:
+                var pattern = o.Positional[1].Trim();
+                if (!AskPattern().IsMatch(pattern)) throw new UsageException($"bad pattern '{pattern}': use a record name, * stands for any text: acme/jira-admin, acme/prod-*, */prod-*");
+                // The rule is a file; the owner password makes sure the owner is the one at the keyboard.
+                using (await Owner(settings)) { }
+                settings = data.LoadSettings();
+                if (o.Positional[0] == "add") { if (!settings.Ask.Contains(pattern)) settings.Ask.Add(pattern); }
+                else if (!settings.Ask.Remove(pattern)) throw new UsageException($"no rule '{pattern}'; the rules are: {string.Join(", ", settings.Ask)}");
+                data.SaveSettings(settings);
+                Console.WriteLine($"{(o.Positional[0] == "add" ? "added" : "removed")} {pattern}. KeyKnock picks it up within 2 seconds and shows the change.");
+                return 0;
+            default:
+                throw new UsageException("usage: kk ask | kk ask add <pattern> | kk ask remove <pattern>");
+        }
     }
 
     static async Task<int> Client(Options o)
@@ -235,15 +337,15 @@ static class Cli
                 foreach (var (name, read) in Setup.Clients(data)) Console.WriteLine($"{name}\n  {string.Join("\n  ", read)}");
                 return 0;
             case "set" when o.Positional.Count == 2 && o["--read"] != null:
-                using (var owner = await Owner(settings)) await Setup.SetClient(owner, data, settings, o.Positional[1], o["--read"]!.Split(','));
-                Console.WriteLine($"client {o.Positional[1]} is ready");
+                using (var owner = await Owner(settings)) await Setup.SetClient(owner, data, o.Positional[1], o["--read"]!.Split(','));
+                Console.WriteLine($"client {o.Positional[1]} is ready. Use it with --as {o.Positional[1]} or {ClientVariable}={o.Positional[1]}");
                 return 0;
             case "remove" when o.Positional.Count == 2:
                 using (var owner = await Owner(settings)) await Setup.RemoveClient(owner, data, o.Positional[1]);
                 Console.WriteLine($"client {o.Positional[1]} removed");
                 return 0;
             default:
-                throw new UsageException("usage: kk client set <name> --read <group/name,group/folder/*> | kk client list | kk client remove <name>");
+                throw new UsageException("usage: kk client set <name> --read <company/service,company/*> | kk client list | kk client remove <name>");
         }
     }
 
@@ -254,21 +356,21 @@ static class Cli
         settings.BaoPath = Setup.FindBao(o["--bao"] ?? settings.BaoPath);
         if (o["--port"] is { } port) (settings.Port, settings.HookPort) = (int.Parse(port), int.Parse(port) + 2);
         Console.WriteLine($"Data folder: {data.Root}\nOpenBao:     {settings.BaoPath}\n");
-        Console.WriteLine("Choose the owner password. It is asked when you add or change secrets and clients.");
+        Console.WriteLine("Choose the owner password. It is asked when you add or change records, rules and clients.");
         var password = Ask.Password("New owner password: ");
         if (password.Length < 10) throw new UsageException("the owner password must have at least 10 characters");
         if (Environment.GetEnvironmentVariable(Ask.PasswordVariable) == null && Ask.Hidden("Once more: ") != password) throw new UsageException("the two passwords differ");
         var recovery = await Setup.Run(data, settings, password);
         Console.WriteLine($"""
 
-            Done. Groups: {string.Join(", ", settings.Groups.Select(g => g.Name + (g.Ask ? " (asks)" : "")))}
+            Done.
 
             RECOVERY KEY, shown only now:
 
                 {recovery}
 
             Write it down and keep it away from this computer. With it a new owner password can be made
-            if you forget yours. Then start KeyKnock.
+            if you forget yours. Then start KeyKnock and add records:  kk set acme/jira-viewer#password
             """);
         return 0;
     }
@@ -282,10 +384,12 @@ static class Cli
         using var bao = new BaoClient(settings.Address);
         var health = await bao.Health();
         Console.WriteLine(health switch { 200 => "OpenBao: running", 0 => "OpenBao: not running (start KeyKnock)", var h => $"OpenBao: not ready ({h})" });
-        Console.WriteLine($"Groups:  {string.Join(", ", settings.Groups.Select(g => g.Name + (g.Ask ? " (asks)" : "")))}");
+        Console.WriteLine($"Asks:    {(settings.Ask.Count == 0 ? "nothing" : string.Join(", ", settings.Ask))}");
         Console.WriteLine($"Clients: {string.Join(", ", Setup.Clients(data).Keys)}");
         return health == 200 ? 0 : 1;
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^[a-z0-9_.*-]+(/[a-z0-9_.*-]+)*$")] private static partial System.Text.RegularExpressions.Regex AskPattern();
 }
 
 /// <summary>Options before the positional arguments or between them: flags with a value, and switches.</summary>

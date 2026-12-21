@@ -3,11 +3,9 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace KeyKnock;
-
-/// <summary>A folder of secrets. Ask = the owner must allow every read.</summary>
-public sealed record Group(string Name, bool Ask);
 
 public sealed class Settings
 {
@@ -15,9 +13,15 @@ public sealed class Settings
     public int HookPort { get; set; } = 8202;
     public string BaoPath { get; set; } = "";
     public int AnswerSeconds { get; set; } = 60;
-    public List<Group> Groups { get; set; } = [new("production", true), new("infrastructure", false), new("home", false)];
+    /// <summary>Records the owner must allow on every read: names, or patterns where * stands for any text ("acme/prod-*", "*/jira-admin").</summary>
+    public List<string> Ask { get; set; } = [];
 
     public string Address => $"http://127.0.0.1:{Port}";
+
+    public bool Asks(string record) => Ask.Any(p => Matches(p, record));
+
+    public static bool Matches(string pattern, string record) =>
+        Regex.IsMatch(record, "^" + string.Join(".*", pattern.Split('*').Select(Regex.Escape)) + "$");
 }
 
 /// <summary>Everything KeyKnock keeps on disk. The folder is readable by the owner, Administrators and SYSTEM only.</summary>
@@ -30,7 +34,7 @@ public sealed class DataFolder
     public string BaoConfig => Path.Combine(Root, "openbao.hcl");
     public string HistoryFile => Path.Combine(Root, "history.jsonl");
     public string LogFile => Path.Combine(Root, "openbao-server.log");
-    string SettingsFile => Path.Combine(Root, "settings.json");
+    public string SettingsFile => Path.Combine(Root, "settings.json");
 
     public DataFolder(string? root = null)
     {

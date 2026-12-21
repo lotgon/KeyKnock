@@ -51,6 +51,20 @@ unless a line says otherwise. Check again when the OpenBao version changes.
 - KeyKnock therefore decides in the audit hook. This is also simpler: one step for the client
   instead of wrap, wait, unwrap.
 
+## kv v2: field names without values
+
+- `GET <mount>/subkeys/<path>` returns the field names of the latest version with `null` values,
+  404 when there is no record. A policy needs `read` on `<mount>/subkeys/<path>` for it. The audit
+  record has path `<mount>/subkeys/...`; KeyKnock does not show a successful one.
+
+## Deleting a mount can hang
+
+- `DELETE sys/mounts/<name>` of a kv v2 mount sometimes never answers (the client gave up after
+  5 minutes; nothing about it in the server log). Seen in a loop of create + delete on the 13th
+  cycle with nothing else going on, and at the end of the integration test. Waiting until the new
+  mount takes writes did not help. Whether the audit hook plays a part was not checked.
+- KeyKnock never deletes a mount (all records are in `secrets`), and the test does not do it any more.
+
 ## Other facts
 
 - OpenBao has no events subsystem (`sys/events` does not exist), so audit devices are the only

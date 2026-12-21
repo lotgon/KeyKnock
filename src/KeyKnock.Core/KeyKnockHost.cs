@@ -11,7 +11,8 @@ using Microsoft.Extensions.Logging;
 namespace KeyKnock;
 
 /// <summary>The owner's answer in the question window.</summary>
-public enum Answer { NoAnswer, Deny, Once, SecretForAnHour, GroupForAnHour }
+/// <remarks>CompanyForAnHour: every record under the same first part of the name, such as acme/*.</remarks>
+public enum Answer { NoAnswer, Deny, Once, SecretForAnHour, CompanyForAnHour }
 
 /// <summary>
 /// Runs OpenBao and answers its audit device. OpenBao reports every request before it runs and every
@@ -27,10 +28,15 @@ public sealed class KeyKnockHost(DataFolder data, Settings settings) : IAsyncDis
     readonly string _hookSecret = DataFolder.NewPassword();
     // request id → the decision about it; OpenBao may report one request more than once
     readonly ConcurrentDictionary<string, Lazy<Task<AccessKind>>> _asked = new();
-    // "client|group/name" or "client|group/*" → until when the owner allowed it. Kept in memory only.
+    // "client|acme/jira-admin" or "client|acme/*" → until when the owner allowed it. Kept in memory only.
     readonly ConcurrentDictionary<string, DateTimeOffset> _grants = new();
-    // "client/group/name" → the last refusal, for the client's error message
+    // "client/acme/jira-admin" → the last refusal, for the client's error message
     readonly ConcurrentDictionary<string, (AccessKind Kind, DateTimeOffset Time)> _refusals = new();
+    // the patterns that ask, as in settings.json when it was last read
+    readonly Lock _askLock = new();
+    readonly CancellationTokenSource _stop = new();
+    List<string> _ask = settings.Ask;
+    DateTime _askTime;
     WebApplication? _web;
     BaoServer? _server;
 
@@ -59,6 +65,46 @@ public sealed class KeyKnockHost(DataFolder data, Settings settings) : IAsyncDis
         _server.Crashed += code => Problem?.Invoke($"OpenBao stopped (exit code {code}), starting it again");
         _server.Start();
         await Bao.WaitFor([200, 501], TimeSpan.FromSeconds(60), ct);
+        AskList();
+        _ = WatchSettings(_stop.Token);
+    }
+
+    async Task WatchSettings(CancellationToken ct)
+    {
+        try { while (true) { await Task.Delay(2000, ct); AskList(); } }
+        catch (OperationCanceledException) { }
+    }
+
+    /// <summary>
+    /// The patterns that ask. settings.json is read again when it changed, and every pattern added or
+    /// removed is recorded and shown: whoever edits the file, the owner sees that the rule changed.
+    /// </summary>
+    public IReadOnlyList<string> AskList()
+    {
+        var changes = new List<AccessEvent>();
+        IReadOnlyList<string> result;
+        lock (_askLock)
+        {
+            try
+            {
+                var time = File.GetLastWriteTimeUtc(data.SettingsFile);
+                if (time != _askTime)
+                {
+                    var now = data.LoadSettings().Ask;
+                    if (_askTime != default)
+                    {
+                        foreach (var p in _ask.Except(now)) changes.Add(new(DateTimeOffset.Now, AccessKind.Admin, "settings.json", "ask: removed " + p));
+                        foreach (var p in now.Except(_ask)) changes.Add(new(DateTimeOffset.Now, AccessKind.Admin, "settings.json", "ask: added " + p));
+                    }
+                    (_ask, _askTime) = (now, time);
+                }
+            }
+            catch (Exception x) when (x is IOException or JsonException or UnauthorizedAccessException) { } // being written: keep the last list, try again later
+            result = _ask;
+        }
+        foreach (var e in changes)
+            try { Record(e); } catch (IOException x) { Problem?.Invoke("Could not record a change of the ask list: " + x.Message); }
+        return result;
     }
 
     /// <summary>Permissions "for an hour" that are still valid.</summary>
@@ -99,17 +145,16 @@ public sealed class KeyKnockHost(DataFolder data, Settings settings) : IAsyncDis
         return Results.Ok();
     }
 
-    // The owner typed the owner password to log in; everybody else is asked about the groups that ask.
-    bool NeedsOwner(AccessEvent e) => e.Who != Setup.OwnerUser
-        && settings.Groups.FirstOrDefault(g => e.Secret.StartsWith(g.Name + "/")) is { Ask: true };
+    // The owner typed the owner password to log in; everybody else is asked about the records that ask.
+    bool NeedsOwner(AccessEvent e) => e.Who != Setup.OwnerUser && AskList().Any(p => Settings.Matches(p, e.Secret));
 
-    static string GroupKey(AccessEvent e) => $"{e.Who}|{e.Secret[..(e.Secret.IndexOf('/') + 1)]}*";
+    static string CompanyKey(AccessEvent e) => $"{e.Who}|{e.Secret[..(e.Secret.IndexOf('/') + 1)]}*";
 
     /// <summary>Records the question and the answer. An exception means no answer could be recorded, so: no.</summary>
     async Task<AccessKind> Decide(AccessEvent request)
     {
         if (request.Program.Length == 0) request = request with { Program = CallerProgram.Name(request.RemotePort) };
-        var granted = new[] { $"{request.Who}|{request.Secret}", GroupKey(request) }.Max(k => _grants.GetValueOrDefault(k));
+        var granted = new[] { $"{request.Who}|{request.Secret}", CompanyKey(request) }.Max(k => _grants.GetValueOrDefault(k));
         if (granted > DateTimeOffset.Now) return Record(request with { Kind = AccessKind.AllowedByGrant, Until = granted });
 
         Record(request);
@@ -119,8 +164,8 @@ public sealed class KeyKnockHost(DataFolder data, Settings settings) : IAsyncDis
         catch (Exception x) { Problem?.Invoke("The question window failed: " + x.Message); }
 
         var now = DateTimeOffset.Now;
-        DateTimeOffset? until = answer is Answer.SecretForAnHour or Answer.GroupForAnHour ? now + GrantTime : null;
-        if (until != null) _grants[answer == Answer.GroupForAnHour ? GroupKey(request) : $"{request.Who}|{request.Secret}"] = until.Value;
+        DateTimeOffset? until = answer is Answer.SecretForAnHour or Answer.CompanyForAnHour ? now + GrantTime : null;
+        if (until != null) _grants[answer == Answer.CompanyForAnHour ? CompanyKey(request) : $"{request.Who}|{request.Secret}"] = until.Value;
         var kind = answer switch { Answer.NoAnswer => AccessKind.NoAnswer, Answer.Deny => AccessKind.Denied, _ => AccessKind.Allowed };
         if (kind != AccessKind.Allowed) _refusals[$"{request.Who}/{request.Secret}"] = (kind, now);
         return Record(request with { Time = now, Kind = kind, Until = until });
@@ -152,6 +197,7 @@ public sealed class KeyKnockHost(DataFolder data, Settings settings) : IAsyncDis
 
     public async ValueTask DisposeAsync()
     {
+        await _stop.CancelAsync();
         if (_server != null) await _server.DisposeAsync();
         if (_web != null) await _web.DisposeAsync();
         Bao.Dispose();

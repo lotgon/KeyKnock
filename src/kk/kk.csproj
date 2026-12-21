@@ -5,5 +5,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\KeyKnock.Core\KeyKnock.Core.csproj" />
+    <InternalsVisibleTo Include="KeyKnock.Tests" />
   </ItemGroup>
 </Project>

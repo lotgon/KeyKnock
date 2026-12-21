@@ -3,44 +3,93 @@ using System.Text.RegularExpressions;
 
 namespace KeyKnock;
 
-/// <summary>Reads KEY=VALUE files: a project's old .env, or keyknock.env with names and places instead of values.</summary>
+/// <summary>A variable of a KEY=VALUE file with the comment that explains it.</summary>
+public sealed record EnvLine(string Key, string Value, string Comment = "")
+{
+    /// <summary>The record field it points to, or null for a plain value.</summary>
+    public SecretRef? Secret => Value.StartsWith(SecretRef.Scheme) ? SecretRef.Parse(Value) : null;
+}
+
+/// <summary>
+/// Reads KEY=VALUE files: a project's old .env, or keyknock.env, the committed list of the variables a
+/// project may use, with record names instead of secret values.
+/// </summary>
 public static partial class EnvFile
 {
-    public const string DefaultName = "keyknock.env", ClientKey = "KEYKNOCK_CLIENT";
+    public const string DefaultName = "keyknock.env";
 
-    public static List<KeyValuePair<string, string>> Read(string file) => Parse(File.ReadAllText(file));
+    public const string Header = """
+        # keyknock.env: the variables this project may use. No values: each person's KeyKnock gives their own.
+        # Run programs with: kk run -- <program>. See every variable and whether it is set up here: kk vars
 
-    public static List<KeyValuePair<string, string>> Parse(string text)
+        """;
+
+    public static List<EnvLine> Read(string file) => Parse(File.ReadAllText(file));
+
+    /// <summary>The variables in file order. A comment is the block of # lines right above a variable, and the text after " #" on its line.</summary>
+    public static List<EnvLine> Parse(string text)
     {
-        var result = new List<KeyValuePair<string, string>>();
+        var result = new List<EnvLine>();
+        var comment = new List<string>();
         foreach (var raw in text.Split('\n'))
         {
             var line = raw.Trim().TrimStart('\ufeff');
-            if (line.Length == 0 || line[0] == '#') continue;
-            if (line.StartsWith("export ")) line = line[7..].TrimStart();
-            var at = line.IndexOf('=');
-            if (at <= 0) continue;
-            var key = line[..at].Trim();
-            if (!Key().IsMatch(key)) continue;
-            var value = line[(at + 1)..].Trim();
-            if (value.Length >= 2 && value[0] is '"' or '\'' && value[^1] == value[0]) value = value[1..^1];
-            else if (value.IndexOf(" #", StringComparison.Ordinal) is var c and >= 0) value = value[..c].TrimEnd();
-            result.Add(new(key, value));
+            if (line.Length == 0) { comment.Clear(); continue; }
+            if (line[0] == '#') { comment.Add(line.TrimStart('#').Trim()); continue; }
+            if (ParseLine(line) is { } e)
+            {
+                var all = string.Join(" ", comment.Append(e.Comment).Where(c => c.Length > 0));
+                result.Add(e with { Comment = all });
+            }
+            comment.Clear();
         }
         return result;
     }
 
+    /// <summary>One KEY=VALUE line, or null when the line is something else.</summary>
+    public static EnvLine? ParseLine(string line)
+    {
+        line = line.Trim().TrimStart('\ufeff');
+        if (line.StartsWith("export ")) line = line[7..].TrimStart();
+        var at = line.IndexOf('=');
+        if (at <= 0) return null;
+        var key = line[..at].Trim();
+        if (!Key().IsMatch(key)) return null;
+        var value = line[(at + 1)..].Trim();
+        var comment = "";
+        if (value.Length >= 2 && value[0] is '"' or '\'' && value.IndexOf(value[0], 1) is var close and > 0)
+        {
+            var rest = value[(close + 1)..].Trim();
+            if (rest.StartsWith('#')) comment = rest.TrimStart('#').Trim();
+            value = value[1..close];
+        }
+        else if (value.IndexOf(" #", StringComparison.Ordinal) is var c and >= 0)
+        {
+            comment = value[(c + 2)..].Trim();
+            value = value[..c].TrimEnd();
+        }
+        return new EnvLine(key, value, comment);
+    }
+
+    /// <summary>
+    /// Copies a file line by line and lets <paramref name="replace"/> give a new value for a variable
+    /// (null keeps the line as it is). Comments, empty lines and order stay.
+    /// </summary>
+    public static string Rewrite(string text, Func<EnvLine, string?> replace)
+    {
+        var output = new StringBuilder();
+        foreach (var raw in text.Replace("\r\n", "\n").Split('\n'))
+        {
+            var e = raw.TrimStart().StartsWith('#') ? null : ParseLine(raw);
+            var value = e == null ? null : replace(e);
+            if (value == null) output.Append(raw).Append('\n');
+            else output.Append(e!.Key).Append('=').Append(value).Append(e.Comment.Length > 0 ? "  # " + e.Comment : "").Append('\n');
+        }
+        return output.ToString().TrimEnd('\n') + "\n";
+    }
+
     /// <summary>True when the name says the value is a password, a token or a key.</summary>
     public static bool LooksSecret(string key) => SecretWord().IsMatch(key);
-
-    public static string Write(string client, IEnumerable<KeyValuePair<string, string>> entries)
-    {
-        var text = new StringBuilder("# KeyKnock: names and places, no secret values. Run the project with: kk run -- <program>\n");
-        text.Append(ClientKey).Append('=').Append(client).Append('\n');
-        foreach (var (key, value) in entries)
-            text.Append(key).Append('=').Append(value.Contains(' ') || value.Contains('#') ? '"' + value + '"' : value).Append('\n');
-        return text.ToString();
-    }
 
     [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_.]*$")] private static partial Regex Key();
     [GeneratedRegex(@"(^|_)(PASSWORD|PASSWD|PASS|PWD|TOKEN|SECRET|KEY|PAT|CREDENTIALS?)(_|$)", RegexOptions.IgnoreCase)] private static partial Regex SecretWord();

@@ -29,15 +29,19 @@ publish\kk.exe setup
 publish\KeyKnock.exe          # start it in the background; it keeps running
 ```
 
-Then, with the same `KEYKNOCK_DATA`: `kk import` of a made-up `.env`, `kk set production/demo-server`
-(pipe a made-up value), `kk client set ...`, `kk run -- <program>`.
+Then, with the same `KEYKNOCK_DATA`: `kk set acme/jira-viewer#password` (pipe a made-up value),
+`kk ask add acme/jira-admin`, a made-up `keyknock.env` in a temporary project folder, `kk vars`,
+`kk run -- <program>`; `kk import <made-up .env> --to acme`. No client is needed.
+
+- `cmd /c` from Git Bash: write `cmd //c`, otherwise Git Bash turns `/c` into a path and an
+  interactive `cmd` starts and waits.
 
 - The default ports are 8200, 8201, 8202. Only one KeyKnock can use them: before a new demo check
   that no `KeyKnock.exe` or `bao.exe` is left (`tasklist`), and ask the owner to close a running
   one from the tray menu, or stop a demo process you started yourself.
 - Stop only processes you started, after checking what they are. Never stop the owner's real
   KeyKnock.
-- After the first start a new kv group needs a moment: retry a failed first write.
+- After the first start the `secrets` mount needs a moment: retry a failed first write.
 - A question window that nobody answers closes after the answer time; the read is then refused
   and the history gets `NoAnswer`. That is correct behaviour, not a failure.
 - You cannot see the screen. A window "exists" (found by enumerating the windows of the process)

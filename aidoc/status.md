@@ -6,34 +6,42 @@ Last updated: 2026-12-21. Update this file in the same commit as the work.
 
 | Feature | How it was verified |
 |---|---|
-| `kk setup`: store, groups, users, policies, recovery key, root token revoked | test against a real OpenBao 2.7.4; manual run on made-up data (data folder rights checked, no key in the config) |
-| Every read is recorded and published as an event | test; manual run (history lines carry who, secret, program, reason) |
-| A client without rights is refused, recorded as `Refused`, and the owner is not asked | test; manual run |
-| Question for a group that asks: no answer, Deny, Allow once | test (answers injected); manual run for "no answer" |
-| "This secret for 1 hour", "All of the group for 1 hour", cancel | test (answers injected) |
+| `kk setup`: store (one `secrets` mount), users, `default` account, policies, recovery key, root token revoked | test against a real OpenBao 2.7.4; manual run on made-up data |
+| Records by company and service with fields; two accounts of one service | test; manual run (`acme/jira-viewer`, `acme/jira-admin`, `acme/gitlab`) |
+| Every read is recorded and published as an event, with program, folder and reason | test; manual run from two project folders |
+| `default` account: two project folders use the same record, no client created | test; manual run |
+| `kk run`: checks every variable first; a missing record or field starts nothing, reads nothing and prints the `kk set` commands (exit code 4) | test; manual run |
+| `kk run`: one read per record, values reach the program, exit code passed through, values masked, `--only` | test; manual run |
+| `kk vars`: record, set up or missing, asks or not, comment; no value | test (output checked for values); manual run |
+| Ask rules (`kk ask add`, patterns with `*`): no answer, Deny, Allow once | test (answers injected); the corner/question windows of this version were not looked at |
+| "This record for 1 hour", "All of acme/* for 1 hour", cancel | test (answers injected) |
+| A change of the ask rules is recorded and shown (`Admin` by `settings.json`) | test; manual run |
+| A restricted client (`--as`, `KEYKNOCK_CLIENT`) gets only its list; a refusal starts nothing (exit code 5) | test |
 | The owner is not asked | test |
-| `kk import` of two made-up projects with a shared token: stored once, second project gets a pointer | manual run |
-| `kk run`: exit code passed through, values masked in stdout and stderr, `--only`, refusal with exit code 5 | manual run; unit tests for `OutputMask` |
+| `kk import --to acme`: same lines and comments, secrets replaced by record names, a stored value reused | unit test for the rewrite; manual run on a made-up `.env` |
 | No value in the history file | test and manual run |
-| OpenBao keeps working after refused questions | test; 5 minutes of health checks and reads after an unanswered question |
+| OpenBao keeps working after refused questions | test (write and read after refusals) |
 | Corner window | seen by the owner on 2026-12-21 (demo on made-up data); at the owner's wish it is now semi-transparent (opacity 0.75) |
 | Backup and restore of a raft snapshot | by hand only, with OpenBao directly (not KeyKnock code) |
 
-`dotnet test` with `KEYKNOCK_BAO` set: 29 tests pass.
+`dotnet test` with `KEYKNOCK_BAO` set: 39 tests pass (2026-12-21, after issue 12).
 
 ## Never verified
 
 - **Nobody has clicked a button in the question window.** The window was on screen (found by
   enumerating windows: visible, topmost, foreground, centre) three times and ran out each time.
 - The question window, the history window, the tray menu items, "Start with Windows" (issue 2
-  was paused by the owner after the corner window; it resumes after issue 12).
+  was paused by the owner after the corner window; issue 12 is done, so it can resume). The folder
+  in the corner, question and history windows was added in issue 12 and nobody has seen it yet.
 - A question that waits longer than 70 seconds.
 - A long run (days), sleep and wake of the PC, several questions at once from different clients.
 - OpenBao versions other than 2.7.4.
 
 ## Known defects
 
-- `kk set` of a new secret writes a `NotFound` line by `owner` before the `Write` line.
+- `kk set` of a new record writes a `NotFound` line by `owner` before the `Write` line (issue 3).
+- OpenBao sometimes never answers the deletion of a mount (see `openbao-notes.md`). KeyKnock does not
+  delete mounts.
 - `kk` may crash with an unhandled exception when OpenBao does not answer.
 - Output masking hides the exact value only.
 
@@ -50,14 +58,9 @@ The README says so in its status note; keep that note true.
 
 ## Issues
 
-Suggested order: 1, then **12** (it changes names, clients and the project file, so do it before
-the owner's live check and before anything is documented further), then 2 and 3, then
-4 → 5 → 6, then 11 when the owner says go. 7, 8, 9, 10 are independent of the backup work;
-10 needs 9.
-
-**The design in `architecture.md` and the guide in `docs/` describe the code as it is now**
-(groups by sensitivity, one client per project). The owner changed that: see the section
-"Changed on 2026-12-21" in `decisions.md` and issue 12.
+Suggested order: 1, then 2 (resume the live check: question window, history, tray menu; the
+corner window is done) and 3, then 4 → 5 → 6, then 11 when the owner says go. 7, 8, 9, 10 are
+independent of the backup work; 10 needs 9. Issue 12 is implemented and waits for the owner to close it.
 
 | # | Issue | Needs |
 |---|---|---|
@@ -72,4 +75,4 @@ the owner's live check and before anything is documented further), then 2 and 3,
 | [9](https://github.com/lotgon/KeyKnock/issues/9) | First release: screenshots, zip, build from a tag | 2, 4, 5 |
 | [10](https://github.com/lotgon/KeyKnock/issues/10) | Announcement drafts for the owner to publish | 9 |
 | [11](https://github.com/lotgon/KeyKnock/issues/11) | First real use: setup by the owner, moving projects from `.env` | 2, 4, 5, 12 and the owner's "go" |
-| [12](https://github.com/lotgon/KeyKnock/issues/12) | Secrets by company and service, shared project file, one default account | |
+| [12](https://github.com/lotgon/KeyKnock/issues/12) | Secrets by company and service, shared project file, one default account | done 2026-12-21; the owner agreed the naming; to close |

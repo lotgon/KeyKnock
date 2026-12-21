@@ -8,7 +8,7 @@ namespace KeyKnock;
 public enum AccessKind { Read, NotFound, Ask, Allowed, AllowedByGrant, Denied, NoAnswer, Refused, Write, Delete, LoginFailed, Admin }
 
 /// <summary>One line of the history. It never holds a secret value.</summary>
-public sealed partial record AccessEvent(DateTimeOffset Time, AccessKind Kind, string Who, string Secret, string Program = "", string Why = "")
+public sealed partial record AccessEvent(DateTimeOffset Time, AccessKind Kind, string Who, string Secret, string Program = "", string Why = "", string Folder = "")
 {
     /// <summary>OpenBao's id of the request: the same in its "before" and "after" records.</summary>
     [JsonIgnore] public string? RequestId { get; init; }
@@ -38,7 +38,7 @@ public sealed partial record AccessEvent(DateTimeOffset Time, AccessKind Kind, s
         }
         else if (SecretPath().Match(path) is { Success: true } m && !path.StartsWith("sys/") && !path.StartsWith("auth/") && !path.StartsWith("identity/"))
         {
-            secret = m.Groups[1].Value + "/" + m.Groups[3].Value;
+            secret = Record(m);
             var values = m.Groups[2].Value == "data";
             if (operation is "list" or "help" || (!values && operation == "read")) { if (!failed) return null; kind = AccessKind.Refused; }
             else if (failed) kind = AccessKind.Refused;
@@ -53,7 +53,7 @@ public sealed partial record AccessEvent(DateTimeOffset Time, AccessKind Kind, s
         }
         else return null;
 
-        return new AccessEvent(DateTimeOffset.Now, kind, who.Length > 0 ? who : "?", secret, Header(request, BaoClient.ProgramHeader), Header(request, BaoClient.WhyHeader))
+        return new AccessEvent(DateTimeOffset.Now, kind, who.Length > 0 ? who : "?", secret, Header(request, BaoClient.ProgramHeader), Header(request, BaoClient.WhyHeader), Header(request, BaoClient.FolderHeader))
         {
             RequestId = (string?)request["id"],
             RemotePort = (int?)request["remote_port"] ?? 0,
@@ -69,12 +69,15 @@ public sealed partial record AccessEvent(DateTimeOffset Time, AccessKind Kind, s
         var path = (string?)request["path"] ?? "";
         if (SecretPath().Match(path) is not { Success: true } m || m.Groups[2].Value != "data" || path.StartsWith("sys/") || path.StartsWith("auth/") || path.StartsWith("identity/")) return null;
         var who = UserPrefix().Replace((string?)audit["auth"]?["display_name"] ?? "", "");
-        return new AccessEvent(DateTimeOffset.Now, AccessKind.Ask, who.Length > 0 ? who : "?", m.Groups[1].Value + "/" + m.Groups[3].Value, Header(request, BaoClient.ProgramHeader), Header(request, BaoClient.WhyHeader))
+        return new AccessEvent(DateTimeOffset.Now, AccessKind.Ask, who.Length > 0 ? who : "?", Record(m), Header(request, BaoClient.ProgramHeader), Header(request, BaoClient.WhyHeader), Header(request, BaoClient.FolderHeader))
         {
             RequestId = (string?)request["id"],
             RemotePort = (int?)request["remote_port"] ?? 0,
         };
     }
+
+    // Records live in one mount, so its name is left out: "secrets/data/acme/jira" is "acme/jira".
+    static string Record(Match m) => m.Groups[1].Value == SecretRef.Mount ? m.Groups[3].Value : m.Groups[1].Value + "/" + m.Groups[3].Value;
 
     static string Header(JsonNode request, string name)
     {

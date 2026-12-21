@@ -5,12 +5,14 @@
 KeyKnock is a small Windows tray app on top of [OpenBao](https://openbao.org), the open source secret store.
 OpenBao keeps the secrets and checks the rights. KeyKnock makes every access visible on your own computer:
 
-- **A small window in the corner** for every read: which project, which secret, which program, when.
+- **A small window in the corner** for every read: which secret, which program, from which folder, when.
 - **A question window** for the secrets you mark as important: Deny, Allow once, Allow this secret for
-  1 hour, Allow the whole group for 1 hour.
+  1 hour, Allow everything of that company for 1 hour.
 - **A history** of every request, with a filter. No values in it, ever.
-- **One place instead of `.env` files.** A project keeps a `keyknock.env` with names and places, no
-  values. A password used by five projects is stored once, and each project may read only its own list.
+- **One place instead of `.env` files.** A secret belongs to a service of a company (`acme/jira-viewer`),
+  not to a project: the Jira that fifteen projects use is stored once. A project commits a
+  `keyknock.env` that lists the variables it may use, with names and no values, the same for the whole
+  team: each person's KeyKnock gives that person's own credentials.
 - **`kk run -- <program>`** starts a program with its secrets in the environment and replaces their
   values in its output with `***`.
 
@@ -34,7 +36,7 @@ before running it and every answer before sending it, and it refuses the request
 not accepted. KeyKnock is the only audit device of its OpenBao, so:
 
 - a read that KeyKnock could not write to its history gives no secret;
-- for a group that asks, KeyKnock holds the report while the question window is open, and answers
+- for a secret that asks, KeyKnock holds the report while the question window is open, and answers
   "no" unless you press Allow. This works for every client of that OpenBao, not only for `kk`;
 - while KeyKnock is closed, OpenBao is not running at all.
 
@@ -73,26 +75,39 @@ Needs Windows 10 or 11 and the [.NET 10 SDK](https://dotnet.microsoft.com/downlo
 ## Use
 
 ```powershell
-kk set infrastructure/jira-password                # asks for the value, hidden
-kk client set my-project --read infrastructure/jira-password,infrastructure/logs/*
-kk run --why "weekly report" -- python report.py   # in a folder with keyknock.env
-kk list                                            # names, no values
+kk set acme/jira-viewer#password     # asks for the value, hidden; also #url, #user
+kk set acme/gitlab                   # a secret with one value (field "value")
+kk ask add acme/jira-admin           # this one asks you on every read; patterns work: */prod-*
+kk list                              # records and field names, no values
 ```
 
-`keyknock.env` in the project folder (safe to commit, there are no values in it):
+In a project folder, `keyknock.env` lists every variable the project may use. Commit it: there are no
+values in it, and the documentation and AI instructions of the project can point to it.
 
 ```ini
-KEYKNOCK_CLIENT=my-project
-JIRA_URL=https://jira.example.com
-JIRA_PASSWORD=kk:infrastructure/jira-password
+# Jira of Acme, read-only account: reports
+JIRA_URL=kk:acme/jira-viewer#url
+JIRA_TOKEN=kk:acme/jira-viewer#password
+# Plain settings stay as they are
+REPORT_DAYS=7
 ```
 
-**Moving a project from `.env`:** [docs/from-env-files.md](docs/from-env-files.md).
+```powershell
+kk vars                                            # every variable: where from, set up here or missing
+kk run --why "weekly report" -- python report.py   # the program gets the variables in its environment
+```
 
-Groups come from `%USERPROFILE%\.keyknock\settings.json`. By default there are three: `production`
-(the owner is asked on every read), `infrastructure` and `home` (given at once, shown and recorded).
-The owner password is asked whenever secrets or clients are changed. There is deliberately no
-command that prints a secret; the owner can see values on the OpenBao page (tray menu).
+- A variable that has no record on this computer starts nothing: `kk run` lists what is missing with
+  the `kk set` command for each. This is how a new team member learns what to enter.
+- Everything that runs through `kk` uses one account, `default`; the corner window and the history
+  tell the projects apart by program and folder. For an AI agent you can make a restricted client
+  with a short list: `kk client set agent --read acme/gitlab,acme/jira-viewer`, used with `--as agent`
+  or `KEYKNOCK_CLIENT=agent` in the agent's environment.
+- The owner password is asked whenever records, rules or clients change. There is deliberately no
+  command that prints a secret; the owner can see values on the OpenBao page (tray menu).
+
+**Moving a project from `.env`, and working as a team:** [docs/from-env-files.md](docs/from-env-files.md).
+**Text for an AI agent's instructions** (`CLAUDE.md`, `AGENTS.md`): [docs/for-ai-agents.md](docs/for-ai-agents.md).
 
 ## Tests
 

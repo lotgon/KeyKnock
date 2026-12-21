@@ -1,0 +1,39 @@
+# Text for an AI agent's instructions
+
+Paste the block below into a project's `CLAUDE.md` or `AGENTS.md`, or into your global instructions
+for all projects. It tells a coding agent how to use the project's secrets through KeyKnock without
+ever seeing them.
+
+```markdown
+## Secrets: KeyKnock
+
+- The variables this project may use are listed in `keyknock.env` in the project folder: names,
+  where each comes from, and a comment on what it is for. There are no values in it. Do not
+  describe variables anywhere else; point to that file.
+- Run `kk vars` first to see the variables, whether each one is set up on this computer, and whether
+  the owner is asked before it is read.
+- Start every program that needs them as `kk run -- <program> [args]`. `kk run --why "<reason>" -- ...`
+  shows your reason to the owner. `--only NAME,NAME` gives the program just those.
+- A variable is put into the environment of the started program, not into your shell. `$NAME` on the
+  `kk run` line itself is expanded by your shell before kk runs, so it is empty. Use a script, or
+  quote it so that the program's own shell expands it: `kk run -- sh -c 'curl -u "$JIRA_USER:$JIRA_TOKEN" "$JIRA_URL/..."'`.
+- Never try to read, print, copy or save a secret value, and do not look for KeyKnock's or OpenBao's
+  files. The program's output shows `***` in place of the values; leave it that way.
+- When kk says a variable is missing, that the owner denied it or did not answer, or that the account
+  may not read it: stop and tell the user what kk said. Do not work around it.
+```
+
+## Notes for the owner
+
+- Every read by the agent shows a corner window with the program and the folder, and goes into the
+  history with the reason the agent gave.
+- To give an agent a shorter list than the default account has, make a restricted client and set it in
+  the agent's environment:
+
+  ```powershell
+  kk client set agent --read acme/gitlab,acme/jira-viewer
+  $env:KEYKNOCK_CLIENT = "agent"      # in the terminal or the launcher that starts the agent
+  ```
+
+- Mark what must not be read without you: `kk ask add acme/jira-admin` or `kk ask add */prod-*`.
+  The agent then waits until you click in the question window.

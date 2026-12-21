@@ -10,31 +10,34 @@ public class AccessEventTests
     static AccessEvent? Parse(string path, string operation, string response = "{}", string error = "", string user = "userpass-proj") =>
         AccessEvent.FromAudit(JsonNode.Parse($$"""
             {"type":"response","error":"{{error}}","auth":{"display_name":"{{user}}"},
-             "request":{"path":"{{path}}","operation":"{{operation}}","remote_port":0,"headers":{"x-keyknock-why":["check%20the%20list"],"x-keyknock-program":["tool.exe"]} },
+             "request":{"path":"{{path}}","operation":"{{operation}}","remote_port":0,"headers":{"x-keyknock-why":["check%20the%20list"],"x-keyknock-program":["tool.exe"],"x-keyknock-folder":["C%3A%5Cwork%5Cproject-a"]} },
              "response":{{response}} }
             """));
 
     [Fact]
-    public void A_read_names_the_client_the_secret_and_the_reason()
+    public void A_read_names_the_account_the_record_the_program_the_folder_and_the_reason()
     {
-        var e = Parse("work/data/jira/api", "read", """{"data":{"data":{"value":"hmac-sha256:aa"},"metadata":{}}}""")!;
-        Assert.Equal((AccessKind.Read, "proj", "work/jira/api", "tool.exe", "check the list"), (e.Kind, e.Who, e.Secret, e.Program, e.Why));
+        var e = Parse("secrets/data/acme/jira-viewer", "read", """{"data":{"data":{"value":"hmac-sha256:aa"},"metadata":{}}}""")!;
+        Assert.Equal((AccessKind.Read, "proj", "acme/jira-viewer", "tool.exe", @"C:\work\project-a", "check the list"), (e.Kind, e.Who, e.Secret, e.Program, e.Folder, e.Why));
     }
 
+    [Fact]
+    public void Field_names_without_values_are_not_shown() => Assert.Null(Parse("secrets/subkeys/acme/jira-viewer", "read"));
+
     [Theory]
-    [InlineData("work/data/a", "read", """{"wrap_info":{"accessor":"abc"}}""", "", AccessKind.Read)]
-    [InlineData("work/data/a", "read", "{}", "1 error occurred: permission denied", AccessKind.Refused)]
-    [InlineData("work/data/a", "read", "{}", "", AccessKind.NotFound)]
-    [InlineData("work/data/a", "create", "{}", "", AccessKind.Write)]
-    [InlineData("work/metadata/a", "delete", "{}", "", AccessKind.Delete)]
-    [InlineData("work/metadata/", "list", "{}", "permission denied", AccessKind.Refused)]
+    [InlineData("secrets/data/a/b", "read", """{"wrap_info":{"accessor":"abc"}}""", "", AccessKind.Read)]
+    [InlineData("secrets/data/a/b", "read", "{}", "1 error occurred: permission denied", AccessKind.Refused)]
+    [InlineData("secrets/data/a/b", "read", "{}", "", AccessKind.NotFound)]
+    [InlineData("secrets/data/a/b", "create", "{}", "", AccessKind.Write)]
+    [InlineData("secrets/metadata/a/b", "delete", "{}", "", AccessKind.Delete)]
+    [InlineData("secrets/metadata/", "list", "{}", "permission denied", AccessKind.Refused)]
     [InlineData("sys/policies/acl/x", "update", "{}", "", AccessKind.Admin)]
     [InlineData("auth/userpass/login/owner", "update", "{}", "invalid username or password", AccessKind.LoginFailed)]
     public void Kinds(string path, string operation, string response, string error, AccessKind kind) =>
         Assert.Equal(kind, Parse(path, operation, response, error)!.Kind);
 
     [Theory]
-    [InlineData("work/metadata/", "list")]
+    [InlineData("secrets/metadata/", "list")]
     [InlineData("auth/userpass/login/proj", "update")]
     [InlineData("sys/wrapping/unwrap", "update")]
     [InlineData("sys/health", "read")]
@@ -68,7 +71,24 @@ public class EnvFileTests
     public void Parses_what_env_files_usually_hold()
     {
         var entries = EnvFile.Parse("# comment\nexport A=1\nB=\"two words\"\nC='x#y'\nD=plain # note\n\nbad line\nE=\n");
-        Assert.Equal([new("A", "1"), new("B", "two words"), new("C", "x#y"), new("D", "plain"), new("E", "")], entries);
+        Assert.Equal([new("A", "1", "comment"), new("B", "two words"), new("C", "x#y"), new("D", "plain", "note"), new("E", "")], entries);
+    }
+
+    [Fact]
+    public void Keeps_the_comment_right_above_a_variable()
+    {
+        var entries = EnvFile.Parse("# file header\n\n# Jira of Acme,\n# read-only account\nJIRA_TOKEN=kk:acme/jira-viewer#password  # for reports\nPLAIN=7\n");
+        Assert.Equal("Jira of Acme, read-only account for reports", entries[0].Comment);
+        Assert.Equal(new SecretRef("acme/jira-viewer", "password"), entries[0].Secret);
+        Assert.Equal(("", null), (entries[1].Comment, entries[1].Secret));
+    }
+
+    [Fact]
+    public void Rewrite_changes_only_the_values_it_is_asked_to()
+    {
+        var text = "# Jira\r\nJIRA_URL=https://jira.example.com\r\nJIRA_PASSWORD=fake-pass # old one\r\n\r\n# end\r\n";
+        var result = EnvFile.Rewrite(text, e => e.Key == "JIRA_PASSWORD" ? "kk:acme/jira-viewer#password" : null);
+        Assert.Equal("# Jira\nJIRA_URL=https://jira.example.com\nJIRA_PASSWORD=kk:acme/jira-viewer#password  # old one\n\n# end\n", result);
     }
 
     [Theory]
@@ -82,12 +102,25 @@ public class EnvFileTests
     public void Guesses_secrets_by_name(string key, bool secret) => Assert.Equal(secret, EnvFile.LooksSecret(key));
 
     [Fact]
-    public void A_secret_name_round_trips()
+    public void A_record_name_round_trips()
     {
-        Assert.Equal("kk:work/jira/api", SecretRef.Parse("kk:work/jira/api").ToString());
-        Assert.Equal(("work", "jira/api", "user"), (SecretRef.Parse("work/jira/api#user").Group, SecretRef.Parse("work/jira/api#user").Path, SecretRef.Parse("work/jira/api#user").Field));
-        Assert.Throws<FormatException>(() => SecretRef.Parse("kk:nogroup"));
+        Assert.Equal("kk:acme/gitlab", SecretRef.Parse("kk:acme/gitlab").ToString());
+        Assert.Equal("kk:acme/jira-viewer#password", SecretRef.Parse("acme/jira-viewer#password").ToString());
+        var r = SecretRef.Parse("acme/jira-viewer#password");
+        Assert.Equal(("acme/jira-viewer", "password", "acme", "secrets/data/acme/jira-viewer"), (r.Name, r.Field, r.First, r.DataPath));
+        Assert.Throws<FormatException>(() => SecretRef.Parse("kk:nocompany"));
+        Assert.Throws<FormatException>(() => SecretRef.Parse("kk:Acme/Jira"));
     }
+
+    [Theory]
+    [InlineData("acme/jira-admin", "acme/jira-admin", true)]
+    [InlineData("acme/jira-admin", "acme/jira-viewer", false)]
+    [InlineData("acme/prod-*", "acme/prod-db", true)]
+    [InlineData("acme/prod-*", "acme/test-db", false)]
+    [InlineData("*/prod-*", "other/prod-db", true)]
+    [InlineData("acme/*", "acme/a.b", true)]
+    [InlineData("acme/a.b", "acme/axb", false)]
+    public void Ask_patterns(string pattern, string record, bool match) => Assert.Equal(match, Settings.Matches(pattern, record));
 }
 
 /// <summary>Runs against a real OpenBao when bao.exe can be found (KEYKNOCK_BAO, PATH, or next to the tests).</summary>
@@ -101,15 +134,20 @@ sealed class BaoFactAttribute : FactAttribute
 
 public class WithRealOpenBao
 {
+    const string OwnerPassword = "owner-password-for-the-test";
+
     [BaoFact]
-    public async Task Reads_are_recorded_and_asked_about()
+    public async Task Records_projects_accounts_and_questions()
     {
         var port = 20000 + Random.Shared.Next(2000) * 10;
         var settings = new Settings { Port = port, HookPort = port + 2, AnswerSeconds = 5 };
         var data = new DataFolder(Path.Combine(Path.GetTempPath(), "keyknock-test-" + Guid.NewGuid().ToString("N")));
+        var projects = data.Root + "-projects";
+        var oldData = Environment.GetEnvironmentVariable("KEYKNOCK_DATA");
+        Environment.SetEnvironmentVariable("KEYKNOCK_DATA", data.Root);
         try
         {
-            Assert.NotEmpty(await Setup.Run(data, settings, "owner-password-for-the-test"));
+            Assert.NotEmpty(await Setup.Run(data, settings, OwnerPassword));
             await using var host = new KeyKnockHost(data, settings);
             var answers = new ConcurrentQueue<Answer>();
             var problems = new ConcurrentQueue<string>();
@@ -120,87 +158,161 @@ public class WithRealOpenBao
             await host.Bao.WaitFor([200], TimeSpan.FromSeconds(30));
 
             using var owner = new BaoClient(settings.Address);
-            await owner.Login(Setup.OwnerUser, "owner-password-for-the-test");
-            await WriteWhenReady(owner, SecretRef.Parse("infrastructure/jira"), "fake-jira");
-            await WriteWhenReady(owner, SecretRef.Parse("production/tt"), "fake-tt");
-            await WriteWhenReady(owner, SecretRef.Parse("production/other"), "fake-other");
-            await Setup.SetClient(owner, data, settings, "proj", ["infrastructure/jira", "production/*"]);
-            await Setup.SetClient(owner, data, settings, "stranger", ["infrastructure/jira"]);
-            Assert.Equal(["infrastructure/jira", "production/*"], Setup.Clients(data)["proj"]);
+            await owner.Login(Setup.OwnerUser, OwnerPassword);
+            // two accounts of one service, and a token with one value
+            await WriteWhenReady(owner, "acme/jira-viewer#url", "https://jira.example.com");
+            await WriteWhenReady(owner, "acme/jira-viewer#password", "fake-viewer-pass");
+            await WriteWhenReady(owner, "acme/jira-admin#password", "fake-admin-pass");
+            await WriteWhenReady(owner, "acme/prod-db#password", "fake-prod-pass");
+            await WriteWhenReady(owner, "acme/gitlab", "fake-gitlab-token");
 
-            using var client = new BaoClient(settings.Address) { Why = "café check", Program = "test" };
-            await client.Login("proj", data.LoadSecret("client-proj"));
-            using var stranger = new BaoClient(settings.Address);
-            await stranger.Login("stranger", data.LoadSecret("client-stranger"));
+            // which records ask is a rule in settings.json; a change of it is recorded and shown
+            var rules = data.LoadSettings();
+            rules.Ask.AddRange(["acme/jira-admin", "*/prod-*"]);
+            data.SaveSettings(rules);
+            Assert.Equal(["acme/jira-admin", "*/prod-*"], host.AskList());
+            Assert.Equal(["ask: added */prod-*", "ask: added acme/jira-admin"], host.History.Last(2).Select(e => e.Secret));
 
-            // an ordinary group: given at once, and recorded
-            Assert.Equal("fake-jira", await Read(client, "infrastructure/data/jira"));
+            // two project files that use the same record, with a plain value and comments
+            Directory.CreateDirectory(projects);
+            var a = Path.Combine(projects, "a.env");
+            var b = Path.Combine(projects, "b.env");
+            var c = Path.Combine(projects, "c.env");
+            File.WriteAllText(a, "# Jira, read-only: reports\nJIRA_URL=kk:acme/jira-viewer#url\nJIRA_TOKEN=kk:acme/jira-viewer#password\nDAYS=7\n");
+            File.WriteAllText(b, "TOKEN=kk:acme/jira-viewer#password\nGITLAB_TOKEN=kk:acme/gitlab\n# cleanup script only\nADMIN=kk:acme/jira-admin#password\n");
+            File.WriteAllText(c, "CONFLUENCE=kk:acme/confluence#password\nJIRA_USER=kk:acme/jira-viewer#user\n");
+
+            // checking a project reads no value: nothing in the history, nobody asked
+            using var account = new BaoClient(settings.Address);
+            await account.Login(Setup.DefaultClient, data.LoadSecret("client-" + Setup.DefaultClient));
+            var lines = Lines(host);
+            Assert.Equal([VarState.Present, VarState.Present, VarState.Plain], (await Project.Check(account, host.AskList(), EnvFile.Read(a))).Select(x => x.State));
+            var checkB = await Project.Check(account, host.AskList(), EnvFile.Read(b));
+            Assert.Equal([(VarState.Present, false), (VarState.Present, false), (VarState.Present, true)], checkB.Select(x => (x.State, x.Asks)));
+            Assert.Equal([VarState.MissingRecord, VarState.MissingField], (await Project.Check(account, host.AskList(), EnvFile.Read(c))).Select(x => x.State));
+            Assert.Equal((lines, 0), (Lines(host), asked));
+
+            // kk run in both projects with the default account, no client set up: the values reach the program
+            Assert.Equal(0, (await Kk("run", "--file", a, "--why", "test a", "--", "cmd", "/c", "if", "%JIRA_TOKEN%%DAYS%==fake-viewer-pass7", "(exit", "0)", "else", "(exit", "1)")).Code);
+            // one read for the two variables of one record
+            Assert.Equal(lines + 1, Lines(host));
             var read = host.History.Last(1)[0];
-            Assert.Equal((AccessKind.Read, "proj", "infrastructure/jira", "test", "café check"), (read.Kind, read.Who, read.Secret, read.Program, read.Why));
-
-            // not in the client's list: refused by OpenBao, and the owner is not bothered
-            Assert.Equal("403", await Read(client, "home/data/x"));
-            Assert.Equal("403", await Read(stranger, "production/data/tt"));
-            Assert.Equal((AccessKind.Refused, "stranger", 0), (host.History.Last(1)[0].Kind, host.History.Last(1)[0].Who, asked));
-
-            // the owner logged in with the owner password and is not asked either
-            Assert.Equal("fake-tt", await Read(owner, "production/data/tt"));
+            Assert.Equal((AccessKind.Read, Setup.DefaultClient, "acme/jira-viewer", "cmd", Environment.CurrentDirectory, "test a"), (read.Kind, read.Who, read.Secret, read.Program, read.Folder, read.Why));
+            Assert.Equal(0, (await Kk("run", "--file", b, "--only", "TOKEN,GITLAB_TOKEN", "--", "cmd", "/c", "if", "%TOKEN%%GITLAB_TOKEN%==fake-viewer-passfake-gitlab-token", "(exit", "0)", "else", "(exit", "1)")).Code);
             Assert.Equal(0, asked);
 
-            // a group that asks: nothing without the owner's yes
-            Assert.Equal("500", await Read(client, "production/data/tt"));
+            // a missing record and a missing field: kk run reads nothing, starts nothing, names the commands
+            lines = Lines(host);
+            var missing = await Kk("run", "--file", c, "--", "cmd", "/c", "exit", "0");
+            Assert.Equal(4, missing.Code);
+            Assert.Contains("kk set acme/confluence#password", missing.Output);
+            Assert.Contains("kk set acme/jira-viewer#user", missing.Output);
+            Assert.Equal(lines, Lines(host));
+
+            // kk vars: names, records, states and comments, never a value
+            var vars = await Kk("vars", "--file", b);
+            Assert.Equal(0, vars.Code);
+            Assert.Contains("acme/jira-admin#password", vars.Output);
+            Assert.Contains("set up, asks the owner", vars.Output);
+            Assert.Contains("cleanup script only", vars.Output);
+            Assert.DoesNotContain("fake-", vars.Output);
+            Assert.Equal(4, (await Kk("vars", "--file", c)).Code);
+
+            // the admin account asks: nothing without the owner's yes
+            string[] admin = ["run", "--file", b, "--only", "ADMIN", "--", "cmd", "/c", "if", "%ADMIN%==fake-admin-pass", "(exit", "0)", "else", "(exit", "1)"];
+            Assert.Equal(5, (await Kk(admin)).Code);
             Assert.Equal([AccessKind.NoAnswer, AccessKind.Ask], host.History.Last(2).Select(e => e.Kind));
             answers.Enqueue(Answer.Deny);
-            Assert.Equal("500", await Read(client, "production/data/tt"));
-            Assert.Equal([AccessKind.Denied, AccessKind.Ask], host.History.Last(2).Select(e => e.Kind));
+            Assert.Contains("the owner denied acme/jira-admin", (await Kk(admin)).Output);
             answers.Enqueue(Answer.Once);
-            Assert.Equal("fake-tt", await Read(client, "production/data/tt"));
+            Assert.Equal(0, (await Kk(admin)).Code);
             Assert.Equal([AccessKind.Read, AccessKind.Allowed, AccessKind.Ask], host.History.Last(3).Select(e => e.Kind));
+            Assert.Equal(Environment.CurrentDirectory, host.History.Last(3)[2].Folder);
             Assert.Equal(3, asked);
 
-            // "this secret for an hour": the next read of it is not asked about, another secret still is
+            // "this record for an hour": not asked again; another record that asks still is
             answers.Enqueue(Answer.SecretForAnHour);
-            Assert.Equal("fake-tt", await Read(client, "production/data/tt"));
-            Assert.Equal("fake-tt", await Read(client, "production/data/tt"));
+            Assert.Equal("fake-admin-pass", await Read(account, "acme/jira-admin#password"));
+            Assert.Equal("fake-admin-pass", await Read(account, "acme/jira-admin#password"));
             Assert.Equal(4, asked);
             Assert.Equal([AccessKind.Read, AccessKind.AllowedByGrant], host.History.Last(2).Select(e => e.Kind));
-            Assert.Equal("500", await Read(client, "production/data/other"));
+            Assert.Equal("500", await Read(account, "acme/prod-db#password"));
+            Assert.Equal(5, asked);
 
-            // "the whole group for an hour", for this client only
-            answers.Enqueue(Answer.GroupForAnHour);
-            Assert.Equal("fake-other", await Read(client, "production/data/other"));
-            Assert.Equal("fake-tt", await Read(client, "production/data/tt"));
+            // "all of acme/* for an hour" covers every record of the company
+            host.ForgetGrants();
+            answers.Enqueue(Answer.CompanyForAnHour);
+            Assert.Equal("fake-prod-pass", await Read(account, "acme/prod-db#password"));
+            Assert.Equal("fake-admin-pass", await Read(account, "acme/jira-admin#password"));
             Assert.Equal(6, asked);
             host.ForgetGrants();
-            Assert.Equal("500", await Read(client, "production/data/other"));
+            Assert.Equal("500", await Read(account, "acme/jira-admin#password"));
 
-            // OpenBao keeps working after refusals, and its log is still being read
-            await owner.Post("sys/mounts/extra", new { type = "kv", options = new { version = "2" } });
-            await owner.Must(HttpMethod.Delete, "sys/mounts/extra");
+            // the owner logged in with the owner password and is never asked
+            Assert.Equal("fake-admin-pass", await Read(owner, "acme/jira-admin#password"));
+            Assert.Equal(7, asked);
+
+            // a restricted client (an AI agent) gets its own list only, and a refusal starts nothing
+            await Setup.SetClient(owner, data, "agent", ["acme/gitlab"]);
+            Assert.Equal(0, (await Kk("run", "--as", "agent", "--file", b, "--only", "GITLAB_TOKEN", "--", "cmd", "/c", "exit", "0")).Code);
+            var refused = await Kk("run", "--as", "agent", "--file", a, "--", "cmd", "/c", "exit", "0");
+            Assert.Equal(5, refused.Code);
+            Assert.Contains("may not read: acme/jira-viewer", refused.Output);
+            using var agent = await Login(settings, data, "agent");
+            Assert.Equal("403", await Read(agent, "acme/jira-viewer#password"));
+            Assert.Equal(7, asked);
+
+            // OpenBao keeps working after refusals, and no value is in the history
+            // (Deleting a mount is not used here: OpenBao sometimes never answers it, see openbao-notes.md.)
+            await Setup.WriteSecret(owner, SecretRef.Parse("other/after-refusals"), "fake-after");
+            Assert.Equal("fake-after", await Read(owner, "other/after-refusals"));
             Assert.Equal(200, await owner.Health());
             Assert.Empty(problems);
             Assert.DoesNotContain("fake-", File.ReadAllText(data.HistoryFile));
         }
         finally
         {
-            for (var i = 0; i < 20 && Directory.Exists(data.Root); i++)
-                try { Directory.Delete(data.Root, true); } catch (IOException) { await Task.Delay(200); } catch (UnauthorizedAccessException) { await Task.Delay(200); }
+            Environment.SetEnvironmentVariable("KEYKNOCK_DATA", oldData);
+            foreach (var folder in new[] { data.Root, projects })
+                for (var i = 0; i < 20 && Directory.Exists(folder); i++)
+                    try { Directory.Delete(folder, true); } catch (IOException) { await Task.Delay(200); } catch (UnauthorizedAccessException) { await Task.Delay(200); }
         }
     }
 
-    // A new key-value group needs a moment before it takes writes.
-    static async Task WriteWhenReady(BaoClient owner, SecretRef secret, string value)
+    static int Lines(KeyKnockHost host) => host.History.Last(100_000).Count;
+
+    static async Task<BaoClient> Login(Settings settings, DataFolder data, string client)
+    {
+        var bao = new BaoClient(settings.Address);
+        await bao.Login(client, data.LoadSecret("client-" + client));
+        return bao;
+    }
+
+    /// <summary>Runs a kk command in this process. Its own output is captured; a started program writes to the real console.</summary>
+    static async Task<(int Code, string Output)> Kk(params string[] args)
+    {
+        var output = new StringWriter();
+        var (stdout, stderr) = (Console.Out, Console.Error);
+        Console.SetOut(output);
+        Console.SetError(output);
+        try { return (await Cli.Run(args), output.ToString()); }
+        finally { Console.SetOut(stdout); Console.SetError(stderr); }
+    }
+
+    // A new key-value mount needs a moment before it takes writes.
+    static async Task WriteWhenReady(BaoClient owner, string secret, string value)
     {
         for (var i = 0; ; i++)
-            try { await Setup.WriteSecret(owner, secret, value); return; }
+            try { await Setup.WriteSecret(owner, SecretRef.Parse(secret), value); return; }
             catch (BaoException) when (i < 50) { await Task.Delay(200); }
     }
 
-    /// <summary>The value, or the HTTP status when nothing was given.</summary>
-    static async Task<string> Read(BaoClient client, string path)
+    /// <summary>The value of the field, or the HTTP status when nothing was given.</summary>
+    static async Task<string> Read(BaoClient client, string secret)
     {
-        var (status, body) = await client.Send(HttpMethod.Get, path);
+        var s = SecretRef.Parse(secret);
+        var (status, body) = await client.Send(HttpMethod.Get, s.DataPath);
         Assert.True(status != 200 || body?["wrap_info"] == null);
-        return status == 200 ? (string?)body?["data"]?["data"]?["value"] ?? "no value" : status.ToString();
+        return status == 200 ? (string?)body?["data"]?["data"]?[s.Field] ?? "no value" : status.ToString();
     }
 }

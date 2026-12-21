@@ -18,8 +18,8 @@ The owner's statements below are translated from Russian.
    it in an admin page, I need a popup!" Buttons the owner asked for by name:
    - deny, allow once;
    - "allow reading this password again for an hour";
-   - "allow reading the whole repository for an hour" (implemented as: the whole group, for this
-     client).
+   - "allow reading the whole repository for an hour" (implemented as: every record of the same
+     company, `acme/*`, for this account).
 6. **One central store** instead of many `.env` files. The owner's remark about the files: a scope
    per project is good, "but the scopes often overlap": the same password sits in several files.
    So: a value is stored once, several projects point to it, each with its own list.

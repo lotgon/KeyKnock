@@ -21,6 +21,9 @@ static class T
         _ => "changed the settings",
     };
 
+    /// <summary>The last part of the working folder: with one shared account it tells the projects apart.</summary>
+    public static string FolderName(AccessEvent e) => e.Folder.Length == 0 ? "" : Path.GetFileName(e.Folder.TrimEnd('\\', '/')) is { Length: > 0 } n ? n : e.Folder;
+
     public static Color Color(AccessKind kind) => kind switch
     {
         AccessKind.Read or AccessKind.Allowed or AccessKind.AllowedByGrant => System.Drawing.Color.FromArgb(140, 200, 140),
@@ -99,7 +102,8 @@ sealed class CornerForm : Form
         foreach (var (item, count) in _rows)
         {
             var title = item.Secret.Length > 0 ? item.Secret : item.Who;
-            var who = $"{item.Who} {T.Kind(item)}" + (count > 1 ? $", {count} times" : "") + (item.Program.Length > 0 ? $"  ·  {item.Program}" : "");
+            var who = $"{item.Who} {T.Kind(item)}" + (count > 1 ? $", {count} times" : "") + (item.Program.Length > 0 ? $"  ·  {item.Program}" : "")
+                + (T.FolderName(item) is { Length: > 0 } folder ? $"  ·  {folder}" : "");
             const TextFormatFlags flags = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
             TextRenderer.DrawText(e.Graphics, title, _bold, new Rectangle(X(14), X(y), X(440), X(24)), Color.White, flags);
             TextRenderer.DrawText(e.Graphics, who, _normal, new Rectangle(X(14), X(y + 24), X(370), X(22)), T.Color(item.Kind), flags);
@@ -122,29 +126,31 @@ sealed class AskForm : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         Text = $"KeyKnock: {e.Who} asks for a secret";
         Font = new Font("Segoe UI", 10);
-        ClientSize = new Size(640, 292);
+        ClientSize = new Size(640, 316);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         TopMost = true;
 
-        var group = e.Secret[..(e.Secret.IndexOf('/') + 1)];
+        var company = e.Secret[..(e.Secret.IndexOf('/') + 1)] + "*";
         Controls.Add(new Label { Text = e.Secret, Font = new Font("Segoe UI Semibold", 13), Location = new Point(20, 16), Size = new Size(600, 30), AutoEllipsis = true, UseMnemonic = false });
         Controls.Add(new Label
         {
             Text = $"Who: {e.Who}" + (e.Program.Length > 0 ? $"     Program: {e.Program}" : "")
+                + (e.Folder.Length > 0 ? $"\nFolder: {e.Folder}" : "")
                 + "\n" + (e.Why.Length > 0 ? $"Why (as the program says): {e.Why}" : "The program gave no reason."),
-            Location = new Point(20, 54), Size = new Size(600, 70), UseMnemonic = false,
+            Location = new Point(20, 54), Size = new Size(600, 94), UseMnemonic = false,
         });
 
-        var deny = Button("Deny", Answer.Deny, 20, 136, 290);
-        Button("Allow once", Answer.Once, 330, 136, 290);
-        Button("Allow this secret for 1 hour", Answer.SecretForAnHour, 20, 186, 290);
-        Button($"Allow all of {group} for 1 hour", Answer.GroupForAnHour, 330, 186, 290);
+        var deny = Button("Deny", Answer.Deny, 20, 160, 290);
+        Button("Allow once", Answer.Once, 330, 160, 290);
+        Button("Allow this record for 1 hour", Answer.SecretForAnHour, 20, 210, 290);
+        Button($"Allow all of {company} for 1 hour", Answer.CompanyForAnHour, 330, 210, 290);
         Controls.Add(new Label
         {
-            Text = $"\"For 1 hour\" applies to {e.Who} only and ends when KeyKnock is closed. No answer in {seconds} s means no.",
-            Location = new Point(20, 240), Size = new Size(600, 44), ForeColor = SystemColors.GrayText, Font = new Font("Segoe UI", 9), UseMnemonic = false,
+            Text = $"\"For 1 hour\" applies to the account {e.Who} only" + (e.Who == Setup.DefaultClient ? " (every program started with kk)" : "")
+                + $" and ends when KeyKnock is closed. No answer in {seconds} s means no.",
+            Location = new Point(20, 264), Size = new Size(600, 44), ForeColor = SystemColors.GrayText, Font = new Font("Segoe UI", 9), UseMnemonic = false,
         });
 
         // Deny has the focus, so a stray Enter or Space never allows.
@@ -171,7 +177,7 @@ sealed class HistoryForm : Form
 {
     readonly History _history;
     readonly ListView _list = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, GridLines = true };
-    readonly TextBox _filter = new() { Dock = DockStyle.Top, PlaceholderText = "Filter: client, secret, program..." };
+    readonly TextBox _filter = new() { Dock = DockStyle.Top, PlaceholderText = "Filter: account, record, program, folder..." };
     List<AccessEvent> _events = [];
 
     public HistoryForm(History history, Icon icon)
@@ -182,9 +188,9 @@ sealed class HistoryForm : Form
         Text = "KeyKnock: history";
         Icon = icon;
         Font = new Font("Segoe UI", 9.5f);
-        ClientSize = new Size(1040, 600);
+        ClientSize = new Size(1260, 600);
         StartPosition = FormStartPosition.CenterScreen;
-        foreach (var (name, width) in new[] { ("Time", 140), ("Who", 130), ("What", 220), ("Secret", 250), ("Program", 110), ("Why", 400) })
+        foreach (var (name, width) in new[] { ("Time", 140), ("Who", 110), ("What", 200), ("Record", 220), ("Program", 110), ("Folder", 220), ("Why", 300) })
             _list.Columns.Add(name, width);
         Controls.Add(_list);
         Controls.Add(_filter);
@@ -205,7 +211,7 @@ sealed class HistoryForm : Form
         _list.Items.Clear();
         foreach (var e in _events)
         {
-            string[] cells = [e.Time.ToString("yyyy-MM-dd HH:mm:ss"), e.Who, T.Kind(e), e.Secret, e.Program, e.Why];
+            string[] cells = [e.Time.ToString("yyyy-MM-dd HH:mm:ss"), e.Who, T.Kind(e), e.Secret, e.Program, e.Folder, e.Why];
             if (!words.All(w => cells.Any(c => c.Contains(w, StringComparison.CurrentCultureIgnoreCase)))) continue;
             _list.Items.Add(new ListViewItem(cells) { ForeColor = e.Kind is AccessKind.Denied or AccessKind.Refused or AccessKind.LoginFailed or AccessKind.NoAnswer ? Color.Firebrick : SystemColors.WindowText });
         }

@@ -25,7 +25,7 @@ and OpenBao refuses a request when no audit device accepted the record. So:
 
 | Stage | What KeyKnock does | Effect |
 |---|---|---|
-| `request`, a read of `<group>/data/...` in a group that asks, by somebody other than the owner | checks the 1-hour permissions; otherwise writes `Ask` to the history, shows the question window and **holds the HTTP answer**; then answers 200 (allowed) or 403 | the owner decides before the value leaves OpenBao; works for every client, not only `kk` |
+| `request`, a read of `secrets/data/<record>` where the record matches an ask rule, by somebody other than the owner | checks the 1-hour permissions; otherwise writes `Ask` to the history, shows the question window and **holds the HTTP answer**; then answers 200 (allowed) or 403 | the owner decides before the value leaves OpenBao; works for every client, not only `kk` |
 | `response` | turns the record into an `AccessEvent`, writes it to the history file (flushed to disk), shows the corner window, answers 200 | no record, no secret: an exception here is a 500, and OpenBao then refuses the request |
 
 Details that matter (`KeyKnockHost.cs`):
@@ -35,16 +35,24 @@ Details that matter (`KeyKnockHost.cs`):
 - Decisions are cached by `request.id`, because OpenBao may send the records of one request more
   than once. The error `response` record of a refused request is skipped (the refusal is already
   in the history).
-- 1-hour permissions live in memory only, keyed `client|group/name` or `client|group/*`. They are
-  per client, vanish when KeyKnock exits, and can be cancelled from the tray menu.
-- `GET /refusal/{client}/{group}/{name}` returns `Denied` or `NoAnswer` for 15 seconds after a
+- 1-hour permissions live in memory only, keyed `client|acme/jira-admin` or `client|acme/*` (every
+  record of that company). They are per account, vanish when KeyKnock exits, and can be cancelled
+  from the tray menu.
+- Ask rules are `Ask` in `settings.json`: record names or patterns with `*` (`acme/jira-admin`,
+  `*/prod-*`). The hook re-reads the file when its time stamp changes (checked on every read that
+  could ask, and every 2 seconds), and records every rule added or removed as an `Admin` line by
+  `settings.json`, so a change shows in the corner window whoever made it.
+- `GET /refusal/{client}/{record}` returns `Denied` or `NoAnswer` for 15 seconds after a
   refusal. `kk` uses it to print a clear message, because OpenBao itself only says
   "internal error" (HTTP 500).
 - The owner (user `owner`) is never asked. A request OpenBao refuses by itself (no rights, bad
   token) never opens a question.
 - The program name comes from the header `X-KeyKnock-Program` when the client sends it, otherwise
   from the process that owns the client's TCP port (`CallerProgram.cs`). The reason comes from
-  `X-KeyKnock-Why`. Both headers are enabled for auditing at setup.
+  `X-KeyKnock-Why`, the working folder from `X-KeyKnock-Folder` (`kk` sends its current folder: with
+  one shared account it tells the projects apart). The three headers are enabled for auditing at setup.
+- Records live in the one kv mount `secrets`; events and the history name them without it
+  (`acme/jira-viewer`).
 
 ## Data folder
 
@@ -53,38 +61,44 @@ Administrators, SYSTEM.
 
 | Path | What |
 |---|---|
-| `settings.json` | port (8200), hook port (port + 2), path of `bao.exe`, answer time in seconds (60), groups |
-| `clients.json` | client name → list of secret paths it may read |
+| `settings.json` | port (8200), hook port (port + 2), path of `bao.exe`, answer time in seconds (60), `Ask`: the ask rules |
+| `clients.json` | client name → list of records it may read (`default` → `*`) |
 | `keys\seal.bin`, `keys\tray.bin`, `keys\client-<name>.bin` | seal key, password of the tray user, password of each client; encrypted with DPAPI for the Windows user |
-| `history.jsonl` | one JSON line per event: Time, Kind, Who, Secret, Program, Why, Until. Never a value |
+| `history.jsonl` | one JSON line per event: Time, Kind, Who, Secret (the record), Program, Why, Folder, Until. Never a value |
 | `openbao.hcl`, the raft data folder, `openbao-server.log` | OpenBao's own files. The config has no keys in it |
 
-The owner password is stored nowhere. `kk` asks for it (hidden input) when secrets or clients
-change; `KEYKNOCK_OWNER_PASSWORD` exists for scripts and tests only.
+The owner password is stored nowhere. `kk` asks for it (hidden input) when records, ask rules or
+clients change; `KEYKNOCK_OWNER_PASSWORD` exists for scripts and tests only.
 
 ## OpenBao setup (`Setup.cs`, done by `kk setup`)
 
 - Single node raft storage, listener on 127.0.0.1, UI on, `seal "static"` with the key from the
   environment (so it unseals by itself after a restart).
 - `sys/init` with one recovery share: the recovery key is shown once and never stored.
-- Groups are kv v2 mounts. Default: `production` (asks), `infrastructure`, `home`.
+- One kv v2 mount, `secrets`. A record is `secrets/data/<company>/<service>[-<role>]`, lower case, with
+  fields (`url`, `user`, `password`, or `value` for a secret with one value). The first part of the
+  name needs no setup: it exists once a record is stored under it.
 - Users (auth method userpass): `owner` (policy `keyknock-owner`: everything), `keyknock` (the
-  tray, policy `keyknock-tray`: read the raft snapshot), one user and one policy `client-<name>`
-  per client with `read` on `<group>/data/<path>` for each listed path (`*` allowed at the end).
+  tray, policy `keyknock-tray`: read the raft snapshot), `default` (everything `kk` runs; may read
+  every record), and one user and one policy `client-<name>` per restricted client. A client policy
+  gives `read` on `secrets/data/<p>` and `secrets/subkeys/<p>` for each listed record or prefix
+  (`*` allowed at the end). `subkeys` gives the field names without values: `kk` checks with it that
+  every variable exists before it reads anything.
 - The root token is revoked at the end of setup.
 
 ## Code map
 
 | File | Responsibility |
 |---|---|
-| `src/KeyKnock.Core/Settings.cs` | `Settings`, `Group`, `DataFolder` (paths, ACL, DPAPI secrets) |
+| `src/KeyKnock.Core/Settings.cs` | `Settings` (with the ask rules and their pattern match), `DataFolder` (paths, ACL, DPAPI secrets) |
 | `src/KeyKnock.Core/BaoServer.cs` | writes `openbao.hcl`, runs and restarts `bao.exe` |
 | `src/KeyKnock.Core/BaoClient.cs` | small HTTP client for OpenBao; timeout 5 minutes because a read can wait for the owner |
 | `src/KeyKnock.Core/KeyKnockHost.cs` | the audit hook, questions, 1-hour permissions |
 | `src/KeyKnock.Core/AccessEvent.cs` | audit record → `AccessEvent`; `AccessKind`: Read, NotFound, Ask, Allowed, AllowedByGrant, Denied, NoAnswer, Refused, Write, Delete, LoginFailed, Admin |
 | `src/KeyKnock.Core/History.cs` | append and read `history.jsonl` |
-| `src/KeyKnock.Core/Setup.cs` | first setup, clients, secrets, `SecretRef` (`group/path#field`, default field `value`) |
-| `src/KeyKnock.Core/EnvFile.cs` | `.env` parsing, "looks like a secret" rule, `OutputMask` |
+| `src/KeyKnock.Core/Setup.cs` | first setup, clients (`default` and restricted ones), records, field names, `SecretRef` (`company/service#field`, default field `value`) |
+| `src/KeyKnock.Core/EnvFile.cs` | `.env` and `keyknock.env` parsing with comments, line-preserving rewrite for import, "looks like a secret" rule, `OutputMask` |
+| `src/KeyKnock.Core/Project.cs` | checks the variables of a project against the store without reading values (`VarState`) |
 | `src/KeyKnock.Core/CallerProgram.cs` | process name by local TCP port |
 | `src/KeyKnock/Program.cs` | tray icon and menu: History, OpenBao page, Cancel the 1-hour permissions, Start with Windows, Exit |
 | `src/KeyKnock/Windows.cs` | texts, `CornerForm`, `AskForm`, `HistoryForm` |
@@ -93,24 +107,36 @@ change; `KEYKNOCK_OWNER_PASSWORD` exists for scripts and tests only.
 
 ## `kk` commands
 
-`setup [--bao <path>] [--port <n>]`, `status`, `set <group/name[#field]>` (hidden input or a
-pipe), `list`, `client set <name> --read <paths>`, `client list`, `client remove <name>`,
-`import <.env> --group <g> --as <client> [--prefix <folder>] [--out <file>]`,
-`run [--as <client>] [--why <text>] [--only <NAMES>] [--file <file>] [--no-mask] -- <program>`.
+In a project folder: `run [--why <text>] [--only <NAMES>] [--as <client>] [--file <file>] [--no-mask] -- <program>`,
+`vars [--as <client>] [--file <file>]`.
+Owner: `set <company/service[#field]>` (hidden input or a pipe), `list`, `import <.env> --to <company> [--out <file>]`,
+`ask [add|remove <pattern>]`, `client set <name> --read <records>`, `client list`, `client remove <name>`,
+`setup [--bao <path>] [--port <n>]`, `status`.
 
-Exit codes: 2 wrong usage, 3 KeyKnock or OpenBao not available, 5 refused, denied or no answer;
-`kk run` otherwise returns the program's own exit code. There is deliberately no command that
-prints a secret.
+Exit codes: 2 wrong usage, 3 KeyKnock or OpenBao not available, 4 a variable has no record or field
+on this computer (nothing was started), 5 refused, denied or no answer; `kk run` otherwise returns
+the program's own exit code. There is deliberately no command that prints a secret.
 
-`keyknock.env` in a project folder: `KEYKNOCK_CLIENT=<name>`, plain lines as they are, secrets as
-`NAME=kk:group/path[#field]`. `kk import` stores a value once: a value that is already in the
-store is reused whatever project brought it. The guide for people is `docs/from-env-files.md`.
+The account: `--as`, else the environment variable `KEYKNOCK_CLIENT`, else `default`.
+
+`kk run` first checks every variable it will give (field names through `subkeys`, no value, no
+question); anything missing or not allowed stops it before a read. Then it reads each record once.
+
+`keyknock.env` in a project folder is committed and shared by the team: plain lines as they are,
+secrets as `NAME=kk:company/service[#field]`, comments kept (the block of `#` lines right above a
+variable and the text after ` #` are its comment, shown by `kk vars`). It names no client.
+`kk import` rewrites a `.env` line by line into it, stores each new secret value as
+`<to>/<variable-name>`, and reuses a value that is already stored in any record. The guide for people
+is `docs/from-env-files.md`; the text for AI agents is `docs/for-ai-agents.md`.
 
 ## Windows
 
-- **Corner window**: bottom right, topmost, never takes focus, up to 5 rows, hides after 10 s or
-  on click. Colours: green read/allowed, amber ask/change, red denied/refused.
-- **Question window**: centre, topmost, countdown; buttons Deny (default), Allow once, This secret
-  for 1 hour, All of the group for 1 hour. No click within the answer time = no answer = refused.
-- **History window**: newest first, with a text filter.
+- **Corner window**: bottom right, topmost, never takes focus, semi-transparent (opacity 0.75, the
+  owner's choice), up to 5 rows, hides after 10 s or on click. A row: the record, then account, what
+  happened, program and the last part of the folder. Colours: green read/allowed, amber ask/change,
+  red denied/refused.
+- **Question window**: centre, topmost, countdown; shows account, program, folder and reason; buttons
+  Deny (default), Allow once, Allow this record for 1 hour, Allow all of `acme/*` for 1 hour. No click
+  within the answer time = no answer = refused.
+- **History window**: newest first, with a text filter; columns include program and folder.
 - All texts are in English. There is no localization.
