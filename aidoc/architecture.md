@@ -66,6 +66,7 @@ Administrators, SYSTEM.
 
 | Path | What |
 |---|---|
+| `keyknock.log` | KeyKnock's own log (`Log.cs`): start (version, path, data folder and whether it came from `KEYKNOCK_DATA`), OpenBao start and exits, hook port, ask rules loaded or not, setup window steps, every unhandled exception with its stack. Never a value. Over 2 MB it is moved to `keyknock.log.old` at start. **Read it first when the owner reports a problem.** |
 | `settings.json` | port (8200), hook port (port + 2), path of `bao.exe`, answer time in seconds (60). Start-up settings only: rules about access are in OpenBao |
 | `clients.json` | client name → list of records it may read (`default` → `*`) |
 | `keys\seal.bin`, `keys\tray.bin`, `keys\client-<name>.bin` | seal key, password of the tray user, password of each client; encrypted with DPAPI for the Windows user |

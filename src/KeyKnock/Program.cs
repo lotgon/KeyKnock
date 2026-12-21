@@ -9,17 +9,44 @@ static class Program
     [STAThread]
     static void Main()
     {
-        using var single = new Mutex(true, @"Local\KeyKnock-" + Environment.UserName, out var first);
-        if (!first) return;
-        ApplicationConfiguration.Initialize();
         var data = new DataFolder();
-        if (!data.IsSetUp)
+        Log.Open(data);
+        var fromVariable = Environment.GetEnvironmentVariable("KEYKNOCK_DATA") is { Length: > 0 };
+        Log.Info($"KeyKnock {typeof(Program).Assembly.GetName().Version} starts: {Environment.ProcessPath}, data folder {data.Root}{(fromVariable ? " (from KEYKNOCK_DATA)" : "")}, set up: {data.IsSetUp}");
+
+        // Whatever fails anywhere ends in the log, and the owner sees a message instead of a silent exit.
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) => Failed("A window failed", e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Error("KeyKnock crashed", e.ExceptionObject as Exception);
+        TaskScheduler.UnobservedTaskException += (_, e) => { Log.Error("A background task failed", e.Exception); e.SetObserved(); };
+
+        using var single = new Mutex(true, @"Local\KeyKnock-" + Environment.UserName, out var first);
+        ApplicationConfiguration.Initialize();
+        if (!first)
         {
-            // The first start: the owner password, the store, the recovery key. Then the tray as usual.
-            using (var setup = new SetupForm(data, TrayContext.DrawIcon())) Application.Run(setup);
-            if (!data.IsSetUp) return;
+            Log.Info("Another KeyKnock already runs for this Windows user; this one exits");
+            MessageBox.Show("KeyKnock is already running: its key icon is near the clock (maybe under the ^ arrow).", "KeyKnock");
+            return;
         }
-        Application.Run(new TrayContext(data));
+        try
+        {
+            if (!data.IsSetUp)
+            {
+                // The first start: the owner password, the store, the recovery key. Then the tray as usual.
+                Log.Info("No store yet: showing the setup window");
+                using (var setup = new SetupForm(data, TrayContext.DrawIcon())) Application.Run(setup);
+                if (!data.IsSetUp) { Log.Info("The setup window was closed without a store"); return; }
+            }
+            Application.Run(new TrayContext(data, fromVariable));
+        }
+        catch (Exception x) { Failed("KeyKnock stopped", x); }
+        Log.Info("KeyKnock exits");
+    }
+
+    static void Failed(string what, Exception x)
+    {
+        Log.Error(what, x);
+        MessageBox.Show($"{what}: {x.Message}\n\nDetails are in {Log.File}", "KeyKnock", MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
 }
 
@@ -35,7 +62,7 @@ sealed class TrayContext : ApplicationContext
     readonly NotifyIcon _tray;
     HistoryForm? _historyWindow;
 
-    public TrayContext(DataFolder data)
+    public TrayContext(DataFolder data, bool dataFromVariable)
     {
         _settings = data.LoadSettings();
         _host = new KeyKnockHost(data, _settings);
@@ -66,15 +93,23 @@ sealed class TrayContext : ApplicationContext
             });
             return answer.Task;
         };
-        _ = Start();
+        _ = Start(data, dataFromVariable);
     }
 
-    async Task Start()
+    async Task Start(DataFolder data, bool dataFromVariable)
     {
-        try { await _host.Start(); }
+        try
+        {
+            await _host.Start();
+            Log.Info("KeyKnock is running");
+            // a store other than the usual one, chosen by a variable of the terminal it was started from
+            if (dataFromVariable)
+                _tray.ShowBalloonTip(10_000, "KeyKnock", $"Uses the data folder from KEYKNOCK_DATA:\n{data.Root}", ToolTipIcon.Info);
+        }
         catch (Exception e)
         {
-            MessageBox.Show("KeyKnock could not start OpenBao:\n" + e.Message, "KeyKnock", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            Log.Error("Could not start OpenBao", e);
+            MessageBox.Show($"KeyKnock could not start OpenBao:\n{e.Message}\n\nDetails are in {Log.File}", "KeyKnock", MessageBoxButtons.OK, MessageBoxIcon.Error);
             await Close();
         }
     }
@@ -97,7 +132,7 @@ sealed class TrayContext : ApplicationContext
     void Exit()
     {
         var text = "While KeyKnock is closed, nobody gets any secret. Exit?";
-        if (MessageBox.Show(text, "KeyKnock", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) _ = Close();
+        if (MessageBox.Show(text, "KeyKnock", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) { Log.Info("Exit chosen in the menu"); _ = Close(); }
     }
 
     async Task Close()
@@ -115,6 +150,7 @@ sealed class TrayContext : ApplicationContext
             using var key = Registry.CurrentUser.CreateSubKey(RunKey);
             if (value) key.SetValue("KeyKnock", $"\"{Environment.ProcessPath}\"");
             else key.DeleteValue("KeyKnock", false);
+            Log.Info($"Start with Windows: {(value ? "on" : "off")}");
         }
     }
 

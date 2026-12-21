@@ -137,7 +137,8 @@ public static partial class Setup
     public static async Task<List<string>> ReadAskRules(BaoClient bao, CancellationToken ct = default)
     {
         var (status, body) = await bao.Send(HttpMethod.Get, RulesPath, null, ct);
-        if (status == 404) return [];
+        // 404 with no error is "no rules yet"; 404 with an error is a store without the keyknock mount
+        if (status == 404 && body?["errors"] is not JsonArray { Count: > 0 }) return [];
         if (status >= 300) throw new BaoException(status, $"reading the ask rules: {status}");
         return (body?["data"]?["data"]?["patterns"] as JsonArray ?? []).Select(p => (string?)p ?? "").Where(p => p.Length > 0).ToList();
     }

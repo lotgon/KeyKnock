@@ -76,6 +76,7 @@ public sealed class BaoServer(DataFolder data, Settings settings, string hookSec
         p.OutputDataReceived += (_, e) => Log(e.Data);
         p.ErrorDataReceived += (_, e) => Log(e.Data);
         p.Start();
+        KeyKnock.Log.Info($"OpenBao started: {settings.BaoPath}, process {p.Id}, port {settings.Port}");
         _job.Add(p);
         p.BeginOutputReadLine();
         p.BeginErrorReadLine();
@@ -95,13 +96,15 @@ public sealed class BaoServer(DataFolder data, Settings settings, string hookSec
         {
             var started = DateTime.UtcNow;
             try { await _process!.WaitForExitAsync(_stop.Token); } catch (OperationCanceledException) { return; }
+            KeyKnock.Log.Warn($"OpenBao exited by itself with code {_process.ExitCode}; its output is in {data.LogFile}");
             Crashed?.Invoke(_process.ExitCode);
             if (DateTime.UtcNow - started > TimeSpan.FromMinutes(1)) pause = TimeSpan.FromSeconds(1);
             while (true)
             {
                 try { await Task.Delay(pause, _stop.Token); } catch (OperationCanceledException) { return; }
                 pause = TimeSpan.FromSeconds(Math.Min(60, pause.TotalSeconds * 2));
-                try { Launch(); break; } catch (Exception e) { Log("KeyKnock can not start OpenBao: " + e.Message); }
+                try { Launch(); break; }
+                catch (Exception e) { Log("KeyKnock can not start OpenBao: " + e.Message); KeyKnock.Log.Error("Could not start OpenBao again", e); }
             }
         }
     }

@@ -6,6 +6,7 @@ Last updated: 2026-12-21. Update this file in the same commit as the work.
 
 | Feature | How it was verified |
 |---|---|
+| `keyknock.log`; a second start says "already running"; a store from `KEYKNOCK_DATA` is announced in a balloon; failing rule reads retried from 2 s up to a minute and reported once | tests for the history part; manual run of the second start |
 | Setup window on the first start of `KeyKnock.exe` (password twice, recovery key page, then the tray) | manual run on a temporary data folder with a made-up password |
 | `kk setup`: store (one `secrets` mount), users, `default` account, policies, recovery key, root token revoked | test against a real OpenBao 2.7.4; manual run on made-up data |
 | Records by company and service with fields; two accounts of one service | test; manual run (`acme/jira-viewer`, `acme/jira-admin`, `acme/gitlab`) |

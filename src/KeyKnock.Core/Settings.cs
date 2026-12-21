@@ -30,6 +30,8 @@ public sealed class DataFolder
     public string BaoConfig => Path.Combine(Root, "openbao.hcl");
     public string HistoryFile => Path.Combine(Root, "history.jsonl");
     public string LogFile => Path.Combine(Root, "openbao-server.log");
+    /// <summary>KeyKnock's own log (see <see cref="Log"/>); OpenBao's output is in <see cref="LogFile"/>.</summary>
+    public string AppLogFile => Path.Combine(Root, "keyknock.log");
     public string SettingsFile => Path.Combine(Root, "settings.json");
 
     public DataFolder(string? root = null)

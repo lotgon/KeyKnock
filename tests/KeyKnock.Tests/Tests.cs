@@ -48,6 +48,14 @@ public class AccessEventTests
     [Fact]
     public void Own_requests_of_KeyKnock_are_not_shown() =>
         Assert.Null(Parse("sys/storage/raft/snapshot", "read", user: "userpass-keyknock"));
+
+    [Fact]
+    public void A_refused_read_of_the_rules_is_shown_unless_KeyKnock_made_it()
+    {
+        // KeyKnock retries; its failures go to keyknock.log, not into the history at every retry
+        Assert.Null(Parse("keyknock/data/ask", "read", error: "permission denied", user: "userpass-keyknock"));
+        Assert.Equal(AccessKind.Refused, Parse("keyknock/data/ask", "read", error: "permission denied")?.Kind);
+    }
 }
 
 public class OutputMaskTests

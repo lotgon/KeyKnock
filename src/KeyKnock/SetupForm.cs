@@ -31,6 +31,7 @@ sealed class SetupForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(PageWidth, 470);
         try { _settings.BaoPath = Setup.FindBao(_settings.BaoPath); } catch (FileNotFoundException) { _settings.BaoPath = ""; }
+        Log.Info($"Setup window: bao.exe {(_settings.BaoPath.Length > 0 ? _settings.BaoPath : "not found")}");
         ShowPasswordPage();
         FormClosing += (_, e) =>
         {
@@ -95,6 +96,7 @@ sealed class SetupForm : Form
         using var dialog = new OpenFileDialog { Title = "Choose bao.exe", Filter = "bao.exe|bao.exe" };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         _settings.BaoPath = dialog.FileName;
+        Log.Info("Setup window: bao.exe chosen: " + dialog.FileName);
         ShowPasswordPage();
     }
 
@@ -109,16 +111,19 @@ sealed class SetupForm : Form
         _create.Text = "Creating...";
         UseWaitCursor = true;
         string recovery;
+        Log.Info("Setup window: creating the store");
         try { recovery = await Setup.Run(_data, _settings, _password.Text); }
         catch (Exception x)
         {
-            _problem.Text = "The store was not created: " + x.Message;
+            Log.Error("Setup window: the store was not created", x);
+            _problem.Text = $"The store was not created: {x.Message}\nDetails are in {Log.File}";
             _create.Enabled = _password.Enabled = _again.Enabled = true;
             _create.Text = "Create the store";
             return;
         }
         finally { UseWaitCursor = false; }
         _password.Text = _again.Text = "";
+        Log.Info("Setup window: the store is created, showing the recovery key");
         ShowKeyPage(recovery);
     }
 

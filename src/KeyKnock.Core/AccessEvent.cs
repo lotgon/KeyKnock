@@ -42,7 +42,8 @@ public sealed partial record AccessEvent(DateTimeOffset Time, AccessKind Kind, s
         {
             secret = Record(m);
             // Reading the ask rules is not news: they are no secret, and kk reads them on every run.
-            if (m.Groups[1].Value == Setup.RulesMount && operation == "read" && !failed) return null;
+            // KeyKnock's own failed reads of them are in keyknock.log, not repeated in the history at every retry.
+            if (m.Groups[1].Value == Setup.RulesMount && operation == "read" && (!failed || who == TrayUser)) return null;
             var values = m.Groups[2].Value == "data";
             if (operation is "list" or "help" || (!values && operation == "read")) { if (!failed) return null; kind = AccessKind.Refused; }
             else if (failed) kind = AccessKind.Refused;

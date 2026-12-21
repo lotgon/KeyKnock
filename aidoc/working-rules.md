@@ -47,6 +47,13 @@ Then, with the same `KEYKNOCK_DATA`: `kk set acme/jira-viewer#password` (pipe a 
 - You cannot see the screen. A window "exists" (found by enumerating the windows of the process)
   is not the same as "the owner saw it". Say which of the two was checked.
 
+## When the owner reports a problem
+
+Read `keyknock.log` in the data folder first (`%USERPROFILE%\.keyknock`, or `KEYKNOCK_DATA` when set:
+a terminal where a demo was dot-sourced keeps pointing at the demo store). Then `openbao-server.log`.
+Every new code path that can fail writes to `Log` (`Log.Info`, `Log.Warn`, `Log.Error` with the
+exception), never a value.
+
 ## Safety rules
 
 - **Never press a button in the question window** and never answer it by any other means. The
