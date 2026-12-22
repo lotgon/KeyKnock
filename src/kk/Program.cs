@@ -39,7 +39,7 @@ static partial class Cli
           kk client list | kk client remove <name>
           Use it with --as <name>, or set KEYKNOCK_CLIENT=<name> in the environment of an AI agent.
 
-          kk backup                             A backup now. They run every night once they are switched on in KeyKnock's menu.
+          kk backup                             A backup now. They run every night once they are switched on in KeyKnock's settings.
           kk restore <file.kkbackup> [--bao <path to bao.exe>]
                  Makes the store of this computer from a backup. Asks for the recovery phrase and a new owner password. Never over an existing store.
 
@@ -417,7 +417,7 @@ static partial class Cli
         Console.WriteLine($"""
 
             Done. Now start KeyKnock and add records:  kk set acme/jira-viewer#password
-            Then switch on the backups: "Backups..." in the menu of the KeyKnock icon near the clock.
+            Then switch on the backups: "Settings..." in the menu of the KeyKnock icon near the clock.
             """);
         return 0;
     }

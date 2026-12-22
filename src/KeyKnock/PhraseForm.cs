@@ -48,7 +48,7 @@ sealed class PhraseForm : PagedForm
         await Work("Working...", () => _host.SetPhrase(password, _phrase), () =>
         {
             _password.Text = "";
-            MessageBox.Show(this, _host.Backup == null ? "Done. Now switch on the backups: \"Backups...\" in the menu of the KeyKnock icon." : "Done. A backup with the new phrase follows in a minute.", "KeyKnock");
+            MessageBox.Show(this, _host.Backup == null ? "Done. Next, switch on the backups." : "Done. A backup with the new phrase follows in a minute.", "KeyKnock");
             Close();
         });
     }

@@ -75,7 +75,7 @@ public sealed partial class KeyKnockHost
         await _backing.WaitAsync(_stop.Token);
         try
         {
-            var state = Backup ?? throw new InvalidOperationException("Backups are off: choose \"Backups...\" in the menu of KeyKnock's icon.");
+            var state = Backup ?? throw new InvalidOperationException("Backups are off: switch them on in KeyKnock's settings (menu of its icon).");
             var (before, now) = (state, DateTimeOffset.Now);
             try
             {
@@ -135,7 +135,7 @@ public sealed partial class KeyKnockHost
         catch (OperationCanceledException) { }
     }
 
-    byte[] BackupKey => _key.Key ?? throw new InvalidOperationException("A backup needs a recovery phrase: choose \"Recovery phrase...\" in the menu of KeyKnock's icon.");
+    byte[] BackupKey => _key.Key ?? throw new InvalidOperationException("A backup needs a recovery phrase: make one in KeyKnock's settings (menu of its icon).");
 
     async Task<(string File, byte[] Bytes, string Id)> WriteBackup(string folder)
     {
@@ -234,7 +234,7 @@ public sealed partial class KeyKnockHost
     {
         using var caller = new BaoClient(settings.Address) { Token = request.Headers[TokenHeader].ToString() };
         if (caller.Token.Length == 0 || (await caller.Send(HttpMethod.Get, "auth/token/lookup-self")).Status != 200) return Results.Text("log in to OpenBao first", statusCode: 401);
-        if (Backup == null) return Results.Text("backups are off: choose \"Backups...\" in the menu of KeyKnock's icon near the clock", statusCode: 409);
+        if (Backup == null) return Results.Text("backups are off: switch them on in KeyKnock's settings (menu of its icon near the clock)", statusCode: 409);
         try { await BackupNow(); return Results.Text(Backup.LastFile); }
         catch (Exception x) when (!_stop.IsCancellationRequested) { return Results.Text("the backup failed: " + x.Message, statusCode: 502); }
     }

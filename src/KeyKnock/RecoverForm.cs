@@ -6,7 +6,7 @@ sealed class RecoverForm : PagedForm
     /// <param name="recover">Gets the phrase and the new password.</param>
     public RecoverForm(Func<string, string, Task> recover, Icon icon) : base("KeyKnock: new owner password", icon, 390)
     {
-        var y = Page("Forgot the owner password?");
+        var y = Page("A new owner password");
         y = Line("Type the five words of your recovery phrase and choose a new password. Your secrets stay as they are.", y, 46);
         TextBox phrase = new(), password = Hidden(), again = Hidden();
         y = Row("Recovery phrase", phrase, y + 6);

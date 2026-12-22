@@ -68,9 +68,7 @@ sealed class TrayContext : ApplicationContext
     readonly Icon _icon = DrawIcon();
     readonly NotifyIcon _tray;
     HistoryForm? _historyWindow;
-    PhraseForm? _phraseWindow;
-    RecoverForm? _recoverWindow;
-    BackupForm? _backupWindow;
+    SettingsForm? _settingsWindow;
     readonly Icon _warning = DrawIcon(Color.FromArgb(205, 120, 20));
 
     public TrayContext(DataFolder data, StoreKey? key, bool dataFromVariable)
@@ -79,26 +77,12 @@ sealed class TrayContext : ApplicationContext
         _host = new KeyKnockHost(data, _settings, key);
         _ = _corner.Handle; // created now, so that background threads can post to the window
 
-        var autostart = new ToolStripMenuItem("Start with Windows") { Checked = Autostart, CheckOnClick = true };
-        autostart.Click += (_, _) => Autostart = autostart.Checked;
         var menu = new ContextMenuStrip();
         menu.Items.Add("History", null, (_, _) => ShowHistory());
         menu.Items.Add("Secrets and rights (OpenBao page)", null, (_, _) => Process.Start(new ProcessStartInfo(_settings.Address + "/ui/") { UseShellExecute = true }));
         menu.Items.Add("Cancel the 1-hour permissions", null, (_, _) => _host.ForgetGrants());
-        var backup = new ToolStripMenuItem("Backups...", null, (_, _) => ShowBackup());
-        menu.Items.Add(backup);
-        var phrase = new ToolStripMenuItem("Recovery phrase...", null, (_, _) => ShowPhrase());
-        menu.Items.Add(phrase);
-        var forgot = new ToolStripMenuItem("Forgot the owner password...", null, (_, _) => ShowRecover());
-        menu.Items.Add(forgot);
-        menu.Opening += (_, _) =>
-        {
-            phrase.Text = NeedsPhrase ? "Recovery phrase: make one now..." : "New recovery phrase...";
-            forgot.Visible = _host.HasPhrase;
-            backup.Text = _host.Backup is { } state ? state.Text(DateTimeOffset.Now) + "..." : "Backups are OFF...";
-        };
+        menu.Items.Add("Settings...", null, (_, _) => ShowSettings());
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(autostart);
         menu.Items.Add("Exit", null, (_, _) => Exit());
         _tray = new NotifyIcon { Icon = _icon, Text = "KeyKnock", ContextMenuStrip = menu, Visible = true };
         _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowHistory(); };
@@ -174,8 +158,8 @@ sealed class TrayContext : ApplicationContext
         {
             await _host.Start();
             Log.Info("KeyKnock is running");
-            if (NeedsPhrase) ShowPhrase();
-            else if (_host.Backup == null) _tray.ShowBalloonTip(10_000, "KeyKnock", "Backups are off. Choose \"Backups\" in the menu of this icon.", ToolTipIcon.Warning);
+            if (_host.NeedsUpdate || !_host.HasPhrase) ShowSettings().MakePhrase();
+            else if (_host.Backup == null) _tray.ShowBalloonTip(10_000, "KeyKnock", "Backups are off. Switch them on in \"Settings\" in the menu of this icon.", ToolTipIcon.Warning);
             // a store other than the usual one, chosen by a variable of the terminal it was started from
             if (dataFromVariable)
                 _tray.ShowBalloonTip(10_000, "KeyKnock", $"Uses the data folder from KEYKNOCK_DATA:\n{data.Root}", ToolTipIcon.Info);
@@ -195,28 +179,12 @@ sealed class TrayContext : ApplicationContext
         if (_historyWindow is { IsDisposed: false }) _historyWindow.Reload();
     }
 
-    bool NeedsPhrase => _host.NeedsUpdate || !_host.HasPhrase;
-
-    void ShowPhrase()
+    SettingsForm ShowSettings()
     {
-        if (_phraseWindow is not { IsDisposed: false }) _phraseWindow = new PhraseForm(_host, _icon);
-        _phraseWindow.Show();
-        _phraseWindow.Activate();
-    }
-
-    void ShowRecover()
-    {
-        if (_recoverWindow is not { IsDisposed: false }) _recoverWindow = new RecoverForm(_host.RecoverOwner, _icon);
-        _recoverWindow.Show();
-        _recoverWindow.Activate();
-    }
-
-    void ShowBackup()
-    {
-        if (!_host.HasPhrase) { ShowPhrase(); return; } // backups open with the phrase
-        if (_backupWindow is not { IsDisposed: false }) _backupWindow = new BackupForm(_host, _icon);
-        _backupWindow.Show();
-        _backupWindow.Activate();
+        if (_settingsWindow is not { IsDisposed: false }) _settingsWindow = new SettingsForm(_host, _icon);
+        _settingsWindow.Show();
+        _settingsWindow.Activate();
+        return _settingsWindow;
     }
 
     /// <summary>The icon turns orange while the backups need the owner.</summary>
@@ -248,7 +216,7 @@ sealed class TrayContext : ApplicationContext
         ExitThread();
     }
 
-    static bool Autostart
+    internal static bool Autostart
     {
         get { using var key = Registry.CurrentUser.OpenSubKey(RunKey); return key?.GetValue("KeyKnock") != null; }
         set
