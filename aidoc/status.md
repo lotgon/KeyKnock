@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-22. Update this file in the same commit as the work.
+Last updated: 2026-12-23. Update this file in the same commit as the work.
 
 ## Works
 
@@ -10,8 +10,9 @@ Last updated: 2026-12-22. Update this file in the same commit as the work.
 | `keyknock.log`; a second start says "already running"; a store from `KEYKNOCK_DATA` is announced in a balloon; failing rule reads retried from 2 s up to a minute and reported once | tests for the history part; manual run of the second start |
 | Changes with a click (`kk set`, `import`, `ask`, `client`): one window for an order, Deny and no answer change nothing, weakening lines marked and first | test against real OpenBao (answers injected); used by the owner on the real store, Allow only |
 | No way around it: writes by `default`, by KeyKnock's own account, by an account with a loose policy, unknown paths, other spellings of a path | test; two copies of the code with the protection broken made it fail |
-| Update of a store made by an older KeyKnock: works as before until it gets a phrase, then no file opens it by itself | test on a store put back into the older form; the window driven by a test program. The owner's real store has not been updated to the phrase yet |
-| The phrase and the owner password: the start needs the password; the phrase sets a new one, while KeyKnock runs and while it is locked; wrong words change nothing; the account of the phrase is refused outside a recovery | test against a real OpenBao 2.7.4. All windows (setup, start, forgotten password, phrase, backups, restore) driven by a test program on temporary stores and seen as pictures; not used by the owner. `KeyKnock.exe` itself was not started with a locked store. Killing KeyKnock between the two writes of a new password was not tried |
+| Update of a store made by an older KeyKnock: works as before until it gets a phrase, then no file opens it by itself | test on a store put back into the older form; the window driven by a test program. The owner made the phrase for the real store on 2026-12-23: `seal.bin` is gone, reads go on |
+| The phrase and the owner password: the start needs the password; the phrase sets a new one, while KeyKnock runs and while it is locked; wrong words change nothing; the account of the phrase is refused outside a recovery | test against a real OpenBao 2.7.4. All windows (setup, start, forgotten password, phrase, backups, restore) driven by a test program on temporary stores and seen as pictures; the owner made the phrase in its window. Killing KeyKnock between the two writes of a new password was not tried |
+| `KeyKnock.exe` started on a store with a phrase: OpenBao does not run before the password, a wrong password opens nothing, the right one starts OpenBao | the program itself on a temporary store, on a hidden desktop (2026-12-22) |
 | Setup window on the first start of `KeyKnock.exe` (password twice, phrase, typing it, then the tray) | driven by a test program on a temporary store, up to "Start KeyKnock" |
 | `kk setup`: store (one `secrets` mount), users, `default` account, policies, phrase, root token revoked | test against a real OpenBao 2.7.4; manual run on made-up data |
 | Records by company and service with fields; two accounts of one service | test; manual run (`acme/jira-viewer`, `acme/jira-admin`, `acme/gitlab`) |
