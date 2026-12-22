@@ -16,4 +16,5 @@ Hard rules (details in [aidoc/working-rules.md](aidoc/working-rules.md)):
 - No command, log or history line may ever print a secret value.
 - Talk to the owner in Russian, briefly; technical terms stay in English. Everything in the
   repository is English only: program texts, code, comments, docs, issues, commit messages.
-- Ask before `git push`. Update `aidoc/` in the same change when the design or the status changes.
+- Finish the work without asking: push the branch, open the pull request and merge it yourself once it is
+  tested and reviewed. The owner makes only the big decisions. Update `aidoc/` in the same change when the design or the status changes.

@@ -75,7 +75,10 @@ exception), never a value.
 - Branch `main`. Commit author is the repository owner's GitHub identity already set in the local
   git config of this clone; do not change it.
 - Commit messages in English, what and why; end with the `Co-Authored-By` line of the assistant.
-- Commit locally when a piece of work is done and verified. **Ask before `git push`.**
+- Commit locally when a piece of work is done and verified. Then push the branch, open the
+  pull request and merge it, **without asking** (owner, 2026-12-22): the tests with `KEYKNOCK_BAO` pass and the diff
+  was read once more. Nothing goes to `main` past a pull request, no force push. Ask the owner about big decisions only:
+  what the product does, security trade-offs, money, publishing, and anything that touches the real store or the running KeyKnock.
 - Issues, their comments and pull requests are public. Write them in English, without private
   details. Close an issue only when the owner agrees it is done.
 - Do not create releases, tags, topics or repository settings changes unless the issue asks.

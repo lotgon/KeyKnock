@@ -97,6 +97,8 @@ OpenBao token of their own login in `X-KeyKnock-Token`. KeyKnock:
 3. gives the recovery key, gets a root token, writes the user `owner` (new password, same rights), revokes the token;
 4. always restarts OpenBao with the endpoint off, also after a wrong key or a failure. Closing KeyKnock in the
    middle waits for step 3 or cancels before it; the config is written anew at every start, with the endpoint off.
+   If KeyKnock is killed in the tenth of a second between getting the root token and revoking it, the token stays in
+   the store. Its value was only in the memory of the killed process, and the hook refuses root.
 
 - The gate: while a recovery runs, and only then, the hook lets four paths through (`RecoveryPaths`), and only on a
   connection that belongs to KeyKnock's own process (found by the TCP port). The change number is not used here,
