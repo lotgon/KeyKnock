@@ -49,6 +49,7 @@ Last updated: 2026-12-22. Update this file in the same commit as the work.
 - `kk set` of a new record writes a `NotFound` line by `owner` before the `Write` line (issue 3).
 - OpenBao sometimes never answers the deletion of a mount (see `openbao-notes.md`). KeyKnock does not
   delete mounts.
+- The setup next to another OpenBao on port 8200 fails with an unclear message and leaves an unfinished folder (issue 9).
 - `kk` may crash with an unhandled exception when OpenBao does not answer.
 - Output masking hides the exact value only.
 
@@ -79,8 +80,8 @@ independent of the backup work; 10 needs 9.
 | [6](https://github.com/lotgon/KeyKnock/issues/6) | Copy of the history outside the PC, heartbeat, alerts | 4 for the backup alerts |
 | [7](https://github.com/lotgon/KeyKnock/issues/7) | Secrets overview window | |
 | [8](https://github.com/lotgon/KeyKnock/issues/8) | `kk run`: mask encoded forms, refuse dangerous variables | |
-| [9](https://github.com/lotgon/KeyKnock/issues/9) | First release: an AI agent installs KeyKnock (`install.ps1`) and moves the project to it | 2, 4, 5 |
+| [9](https://github.com/lotgon/KeyKnock/issues/9) | First release: an installer into Program Files that an AI agent can run, and the agent moves the project to it | 2, 4, 5 |
 | [10](https://github.com/lotgon/KeyKnock/issues/10) | Announcement drafts for the owner to publish | 9 |
 | [11](https://github.com/lotgon/KeyKnock/issues/11) | First real use: setup by the owner, moving projects from `.env` | 2, 4, 5, 12 and the owner's "go" |
 | [12](https://github.com/lotgon/KeyKnock/issues/12) | Secrets by company and service, shared project file, one default account | done 2026-12-21; closed |
-| [13](https://github.com/lotgon/KeyKnock/issues/13) | Confirm changes with a click in a window instead of the owner password | implemented on branch `confirm-changes`; used by the owner on 2026-12-22 (15 records in one window, one ask rule) |
+| [13](https://github.com/lotgon/KeyKnock/issues/13) | Confirm changes with a click in a window instead of the owner password | done 2026-12-22; used by the owner on 2026-12-22 (15 records in one window, one ask rule) |
