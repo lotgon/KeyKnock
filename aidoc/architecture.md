@@ -102,7 +102,7 @@ owner password  --Argon2id--> /          \-> backups
 - Argon2id takes 256 MB, 3 passes, about 0.7 seconds. The phrase and the password are stored nowhere.
 - **Start:** `UnlockForm` asks for the owner password; OpenBao does not run before that. `KeyKnockHost` gets the opened `StoreKey`,
   which stays in memory.
-- **Forgotten password:** `RecoverForm`, from the tray menu or from `UnlockForm` (then OpenBao runs for a moment, `RecoverLocked`).
+- **Forgotten password:** `RecoverForm`, from the settings or from `UnlockForm` (then OpenBao runs for a moment, `RecoverLocked`).
   The phrase also gives the password of OpenBao's user `phrase`, whose only right is to write the user `owner`. The hook refuses even
   that unless a recovery runs and the connection belongs to KeyKnock's own process. OpenBao gets the new password first, then
   `lock.bin`. If KeyKnock is killed in between, the page wants the new password and the start the old one: do it again.
@@ -117,7 +117,7 @@ owner password  --Argon2id--> /          \-> backups
 
 ## Backups (`BackupFile.cs`, `Backups.cs`)
 
-"Backups..." in the tray menu opens `BackupForm`: a folder.
+The page "Backups" of `SettingsForm`: a folder.
 `SwitchOnBackups` makes a first backup, restores it for a check, and only then saves the state (`backup.json`).
 
 - **File** `keyknock-<id>-<date>-<time>.kkbackup`: a mark, one line of JSON (the `KeyLock` of the phrase), then the content with
@@ -193,14 +193,15 @@ The window that follows points to the taskbar settings and to the backups. Then 
 | `src/KeyKnock.Core/EnvFile.cs` | `.env` and `keyknock.env` parsing with comments, line-preserving rewrite for import, "looks like a secret" rule, `OutputMask` |
 | `src/KeyKnock.Core/Project.cs` | checks the variables of a project against the store without reading values (`VarState`) |
 | `src/KeyKnock.Core/CallerProgram.cs` | process name by local TCP port |
-| `src/KeyKnock/Program.cs` | tray icon and menu: History, OpenBao page, Cancel the 1-hour permissions, Backups, Recovery phrase, Forgot the owner password, Start with Windows, Exit |
+| `src/KeyKnock/Program.cs` | tray icon and menu: History, OpenBao page, Cancel the 1-hour permissions, Settings, Exit |
+| `src/KeyKnock/SettingsForm.cs` | the settings: General (start with Windows, the icon), Backups (status, folder, back up now), Password and phrase. It opens on the page that needs the owner. The windows it opens are not modal, so a question about a secret stays answerable |
 | `src/KeyKnock/Windows.cs` | texts, `CornerForm`, `AskForm`, `HistoryForm` |
 | `src/KeyKnock/ChangeForm.cs` | the window that asks about changes |
 | `src/KeyKnock/PagedForm.cs` | base of the windows below: pages, rows, slow work, writing down the phrase |
 | `src/KeyKnock/SetupForm.cs` | the first setup window: owner password, phrase |
 | `src/KeyKnock/UnlockForm.cs`, `PhraseForm.cs` | the owner password at the start; a new phrase, also for an older store |
 | `src/KeyKnock/RecoverForm.cs` | the window for the phrase and a new owner password |
-| `src/KeyKnock/BackupForm.cs`, `RestoreForm.cs` | backups: status, folder; the store from a backup instead of the first setup |
+| `src/KeyKnock/RestoreForm.cs` | the store from a backup instead of the first setup |
 | `src/kk/Program.cs` | the `kk` commands |
 | `tests/KeyKnock.Tests/Tests.cs` | unit tests and four test classes against a real OpenBao |
 

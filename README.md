@@ -68,7 +68,7 @@ Needs Windows 10 or 11 and the [.NET 10 SDK](https://dotnet.microsoft.com/downlo
    window: choose the owner password, then write down the **recovery phrase**, five words, on paper.
    (`kk setup` does the same in a terminal.) KeyKnock asks for the password once after every start of
    the computer. The phrase brings everything back: a forgotten password, or the whole store from a backup.
-4. A key icon appears near the clock; "Start with Windows" is in its menu. Windows 11 may hide it: in
+4. A key icon appears near the clock; "Start KeyKnock with Windows" is in its menu under "Settings...". Windows 11 may hide it: in
    Settings > Personalization > Taskbar > Other system tray icons, switch KeyKnock on (the setup window
    has a button for that page).
 
@@ -114,7 +114,7 @@ kk run --why "weekly report" -- python report.py   # the program gets the variab
 
 ## Backups
 
-Choose **Backups...** in the menu of the key icon and a folder that survives this computer (a cloud drive, a network share).
+Open **Settings...** in the menu of the key icon, then **Backups**, and choose a folder that survives this computer (a cloud drive, a network share).
 Only the recovery phrase opens the backups, and KeyKnock does not keep it. From then on:
 
 - a backup is made every night, or after the next start when the PC was off;

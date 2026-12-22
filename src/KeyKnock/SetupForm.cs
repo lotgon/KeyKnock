@@ -97,11 +97,11 @@ sealed class SetupForm : PagedForm
         var icons = new Button { Text = "Open these Settings", Location = new Point(24, y + 6), Size = new Size(200, 32) };
         icons.Click += (_, _) => OpenTaskbarSettings();
         Controls.Add(icons);
-        Line("Next, choose \"Backups...\" in the menu of the icon: without a backup the phrase can not help when this computer is lost.", y + 56, 46);
+        Line("Next, choose \"Settings...\" in the menu of the icon and switch on the backups: without a backup the phrase can not help when this computer is lost.", y + 56, 46);
         AcceptButton = BottomButton("Start KeyKnock", 0, 200, Close);
     }
 
-    static void OpenTaskbarSettings()
+    internal static void OpenTaskbarSettings()
     {
         try { Process.Start(new ProcessStartInfo("ms-settings:taskbar") { UseShellExecute = true }); }
         catch (Exception x) { Log.Error("Could not open the taskbar settings", x); }

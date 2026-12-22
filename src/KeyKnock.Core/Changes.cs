@@ -64,7 +64,7 @@ public sealed partial class KeyKnockHost
             var who = AccessEvent.Account((string?)self?["data"]?["display_name"]);
             var order = await request.ReadFromJsonAsync<ChangeOrder>();
             if (order?.Changes is not { Length: > 0 }) return Results.Text("no changes", statusCode: 400);
-            if (NeedsUpdate) return Results.Text("this store was made by an older KeyKnock: choose \"Recovery phrase\" in the menu of its icon near the clock", statusCode: 409);
+            if (NeedsUpdate) return Results.Text("this store was made by an older KeyKnock: make a recovery phrase in KeyKnock's settings (menu of its icon near the clock)", statusCode: 409);
 
             await _changing.WaitAsync(request.HttpContext.RequestAborted);
             try { return await CarryOut(who, order); }

@@ -7,11 +7,14 @@ class PagedForm : Form
     readonly Font _title = new("Segoe UI Semibold", 13);
     protected readonly Font Small = new("Segoe UI", 9), Mono = new("Consolas", 15);
     protected readonly Label Problem = new() { UseMnemonic = false };
+    readonly int _left;
     bool _working;
     Control? _focus;
 
-    protected PagedForm(string text, Icon icon, int height)
+    /// <param name="left">Where the text begins; a window with a list of pages has it to the left of that.</param>
+    protected PagedForm(string text, Icon icon, int height, int left = 24)
     {
+        _left = left;
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         Text = text;
@@ -20,9 +23,9 @@ class PagedForm : Form
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(PageWidth, height);
+        ClientSize = new Size(left - 24 + PageWidth, height);
         // the result must be seen
-        FormClosing += (_, e) => e.Cancel = _working && e.CloseReason == CloseReason.UserClosing;
+        FormClosing += (_, e) => e.Cancel = _working && e.CloseReason is (CloseReason.UserClosing or CloseReason.FormOwnerClosing);
     }
 
     /// <summary>Starts an empty page. Returns where its text begins.</summary>
@@ -31,14 +34,14 @@ class PagedForm : Form
         Controls.Clear();
         AcceptButton = CancelButton = null;
         Say("");
-        Problem.SetBounds(24, ClientSize.Height - 112, PageWidth - 48, 48);
+        Problem.SetBounds(_left, ClientSize.Height - 112, PageWidth - 48, 48);
         Controls.Add(Problem);
         return Line(title, 18, 32, _title) + 4;
     }
 
     protected int Line(string text, int y, int height, Font? font = null, Color? color = null)
     {
-        Controls.Add(new Label { Text = text, Location = new Point(24, y), Size = new Size(PageWidth - 48, height), Font = font ?? Font, ForeColor = color ?? ForeColor, UseMnemonic = false });
+        Controls.Add(new Label { Text = text, Location = new Point(_left, y), Size = new Size(PageWidth - 48, height), Font = font ?? Font, ForeColor = color ?? ForeColor, UseMnemonic = false });
         return y + height;
     }
 
@@ -46,8 +49,8 @@ class PagedForm : Form
 
     protected int Row(string text, TextBox box, int y)
     {
-        Controls.Add(new Label { Text = text, Location = new Point(24, y + 4), Size = new Size(170, 26) });
-        box.SetBounds(200, y, PageWidth - 224, 28);
+        Controls.Add(new Label { Text = text, Location = new Point(_left, y + 4), Size = new Size(170, 26) });
+        box.SetBounds(_left + 176, y, PageWidth - 224, 28);
         Controls.Add(box);
         return y + 38;
     }
@@ -57,7 +60,7 @@ class PagedForm : Form
     protected Button BottomButton(string text, int fromRight, int width, Action click)
     {
         var b = new Button { Text = text };
-        b.SetBounds(PageWidth - 24 - fromRight - width, ClientSize.Height - 56, width, 36);
+        b.SetBounds(_left + PageWidth - 48 - fromRight - width, ClientSize.Height - 56, width, 36);
         b.Click += (_, _) => click();
         Controls.Add(b);
         return b;
@@ -102,7 +105,7 @@ class PagedForm : Form
     {
         _working = UseWaitCursor = working;
         if (working) _focus = ActiveControl;
-        foreach (Control c in Controls) if (c is Button or TextBox) c.Enabled = !working;
+        foreach (Control c in Controls) if (c is Button or TextBox or CheckBox or Panel) c.Enabled = !working;
         // Windows moved the focus to another button meanwhile, and Enter would press that one
         if (!working && _focus is { IsDisposed: false, Parent: not null }) ActiveControl = _focus;
     }
@@ -116,7 +119,7 @@ class PagedForm : Form
         Controls.Add(new Label
         {
             Text = phrase, Font = Mono, TextAlign = ContentAlignment.MiddleCenter, BackColor = SystemColors.Window, BorderStyle = BorderStyle.FixedSingle,
-            Location = new Point(24, y + 6), Size = new Size(PageWidth - 48, 56), UseMnemonic = false,
+            Location = new Point(_left, y + 6), Size = new Size(PageWidth - 48, 56), UseMnemonic = false,
         });
         y = Line("They bring everything back: when you forget the owner password, and from a backup when this computer is lost.", y + 78, 46);
         Hint("Whoever has the words and your files has your secrets. KeyKnock does not keep the words and can not show them again.", y + 4, 40);
@@ -130,7 +133,7 @@ class PagedForm : Form
         var y = Page("Type the phrase");
         y = Line("To be sure that it is written down correctly, type it from your note:", y, 30);
         var typed = new TextBox { Font = Mono };
-        typed.SetBounds(24, y + 8, PageWidth - 48, 34);
+        typed.SetBounds(_left, y + 8, PageWidth - 48, 34);
         Controls.Add(typed);
         Hint(last.Hint, y + 60, 44);
         AcceptButton = BottomButton(last.Button, 0, 200, () =>
