@@ -4,7 +4,8 @@ using System.Runtime.InteropServices;
 namespace KeyKnock;
 
 /// <summary>Runs bao.exe as a child process and starts it again if it dies. It can not outlive KeyKnock.</summary>
-public sealed class BaoServer(DataFolder data, Settings settings, string hookSecret) : IAsyncDisposable
+/// <param name="generateRoot">Switches on the endpoint that turns the recovery key into a root token. Off in OpenBao by default since 2.5.3.</param>
+public sealed class BaoServer(DataFolder data, Settings settings, string hookSecret, bool generateRoot = false) : IAsyncDisposable
 {
     const string SealVariable = "KEYKNOCK_SEAL_KEY", HookVariable = "KEYKNOCK_HOOK_SECRET";
 
@@ -37,6 +38,7 @@ public sealed class BaoServer(DataFolder data, Settings settings, string hookSec
             listener "tcp" {
               address = "127.0.0.1:{{settings.Port}}"
               tls_disable = true
+              disable_unauthed_generate_root_endpoints = {{(generateRoot ? "false" : "true")}}
             }
 
             storage "raft" {

@@ -30,11 +30,22 @@ unless a line says otherwise. Check again when the OpenBao version changes.
   `sys/audit/test` without a login. `sys/health` and `sys/seal-status` are not reported.
 - Content of a request is hashed, so the hook can not show what a write contains.
 
-## Recovery key: `generate-root` is switched off
+## Recovery key and `generate-root`
 
-- `sys/generate-root/attempt` answered 405 `unsupported operation` to GET, PUT and DELETE without a login. So with
-  KeyKnock's config **the recovery key can not make a new owner password**, although the setup window says so.
-  The listener option `disable_unauthed_generate_root_endpoints` is probably what decides; not tried yet.
+- `sys/generate-root/*` needs no login, only the recovery key, and answers 405 `unsupported operation` by default:
+  the listener option `disable_unauthed_generate_root_endpoints` is `true` since OpenBao 2.5.3 (from the docs of the
+  tcp listener; checked: with `false` it works). The reason in the docs: anybody can cancel a running attempt.
+- KeyKnock switches it on by restarting `bao.exe` with another config. Whether a reload of the config would do was
+  not tried (Windows has no SIGHUP). Two restarts with everything between them take about 1.2 s.
+- The flow: `PUT attempt` returns `nonce` and `otp` (26 characters); `PUT update {key, nonce}` returns
+  `encoded_token`, base64 without padding; XOR with the bytes of `otp` gives the root token. It has no end of life:
+  revoke it.
+- A wrong key: 400, and the attempt stays open; a second `PUT attempt` is then 400 "already in progress". A restart
+  of OpenBao forgets the attempt.
+- These requests are in the audit records, without an account, so the hook can refuse them. **The response record of a
+  wrong key has no `error`.** The root token has the display name `root`.
+- `sys/generate-root-token/*` is the same flow for a login with rights on it; it works with the default config. Not
+  used: stores that exist already have no account with that right, except the owner whose password is lost.
 
 ## Seal, storage, backup
 

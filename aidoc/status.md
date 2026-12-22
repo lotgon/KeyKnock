@@ -11,6 +11,7 @@ Last updated: 2026-12-22. Update this file in the same commit as the work.
 | Changes with a click (`kk set`, `import`, `ask`, `client`): one window for an order, Deny and no answer change nothing, weakening lines marked and first | test against real OpenBao (answers injected); used by the owner on the real store, Allow only |
 | No way around it: writes by `default`, by KeyKnock's own account, by an account with a loose policy, unknown paths, other spellings of a path | test; two copies of the code with the protection broken made it fail |
 | Update of a store made by an older KeyKnock with the owner password | test; run on a store made by the version of 2026-12-21; the owner updated the real store in the window |
+| Forgotten owner password: the recovery key sets a new one; a wrong key changes nothing; no root token is left; another program gets nothing from the open endpoint; a root token outside a recovery is refused | test against a real OpenBao 2.7.4; three copies of the code with a protection removed made it fail. The window: driven by a test program on a temporary store and seen as a picture, not used by the owner; the menu item was not clicked. KeyKnock killed (18 times) or closed (6 times) at different moments of a recovery, on temporary stores: exactly one password worked afterwards, the record was there, a second recovery worked |
 | Setup window on the first start of `KeyKnock.exe` (password twice, recovery key page, then the tray) | manual run on a temporary data folder with a made-up password |
 | `kk setup`: store (one `secrets` mount), users, `default` account, policies, recovery key, root token revoked | test against a real OpenBao 2.7.4; manual run on made-up data |
 | Records by company and service with fields; two accounts of one service | test; manual run (`acme/jira-viewer`, `acme/jira-admin`, `acme/gitlab`) |
@@ -31,7 +32,7 @@ Last updated: 2026-12-22. Update this file in the same commit as the work.
 | Corner window | seen by the owner on 2026-12-21 (demo on made-up data); at the owner's wish it is now semi-transparent (opacity 0.75) |
 | Backup and restore of a raft snapshot | by hand only, with OpenBao directly (not KeyKnock code) |
 
-`dotnet test` with `KEYKNOCK_BAO` set: 41 tests pass (2026-12-21, ask rules in OpenBao).
+`dotnet test` with `KEYKNOCK_BAO` set: 58 tests pass (2026-12-22, recovery key).
 
 ## Never verified
 
@@ -50,6 +51,8 @@ Last updated: 2026-12-22. Update this file in the same commit as the work.
 - OpenBao sometimes never answers the deletion of a mount (see `openbao-notes.md`). KeyKnock does not
   delete mounts.
 - The setup next to another OpenBao on port 8200 fails with an unclear message and leaves an unfinished folder (issue 9).
+- If OpenBao does not start again after a recovery that set the new password, the window says "It failed" although the
+  password is new (seen in the code, never happened).
 - `kk` may crash with an unhandled exception when OpenBao does not answer.
 - Output masking hides the exact value only.
 

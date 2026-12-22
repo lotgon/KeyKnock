@@ -10,6 +10,8 @@ public enum Verdict
     Read,
     /// <summary>Everything else: only the owner, or KeyKnock itself carrying out a change the owner allowed.</summary>
     OwnerOnly,
+    /// <summary>By a root token: only during the first setup, or as a step of KeyKnock's own recovery of the owner password.</summary>
+    Root,
 }
 
 /// <summary>
@@ -21,8 +23,8 @@ public static partial class Gate
     /// <param name="account">OpenBao's display name of the login, such as "userpass-default"; empty without a login.</param>
     public static Verdict Judge(string account, string operation, string path)
     {
-        // The owner typed the owner password; root exists during the setup only.
-        if (account is "root" or "userpass-" + Setup.OwnerUser) return Verdict.Pass;
+        if (account == "root") return Verdict.Root;
+        if (account == "userpass-" + Setup.OwnerUser) return Verdict.Pass; // the owner typed the owner password
         if (account.Length == 0 && path == "sys/audit/test") return Verdict.Pass; // OpenBao tries the audit device at start
         if (operation == "read" && SecretData().IsMatch(path)) return Verdict.Read;
         if (operation is "read" or "list" && Look().IsMatch(path)) return Verdict.Pass;

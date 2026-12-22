@@ -87,6 +87,28 @@ OpenBao token of their own login in `X-KeyKnock-Token`. KeyKnock:
   `UpdateForm` (also "Finish the update..." in the menu), and takes the owner password once. Until then
   reads work and changes answer 409.
 
+## Forgotten owner password (`Recovery.cs`)
+
+"Forgot the owner password..." in the tray menu opens `RecoverForm`: the recovery key and the new password twice.
+`KeyKnockHost.RecoverOwner`:
+
+1. checks the form of the key and the length of the password, before anything is touched;
+2. waits for a running change, then restarts OpenBao with the `generate-root` endpoint on (see `openbao-notes.md`);
+3. gives the recovery key, gets a root token, writes the user `owner` (new password, same rights), revokes the token;
+4. always restarts OpenBao with the endpoint off, also after a wrong key or a failure. Closing KeyKnock in the
+   middle waits for step 3 or cancels before it; the config is written anew at every start, with the endpoint off.
+   If KeyKnock is killed in the tenth of a second between getting the root token and revoking it, the token stays in
+   the store. Its value was only in the memory of the killed process, and the hook refuses root.
+
+- The gate: while a recovery runs, and only then, the hook lets four paths through (`RecoveryPaths`), and only on a
+  connection that belongs to KeyKnock's own process (found by the TCP port). The change number is not used here,
+  because a store made before 2026-12-22 does not show that header to the hook, and its owner may have forgotten the
+  password too.
+- A root token passes the hook only during the first setup and in this recovery. One made in any other way can do nothing.
+- The history gets one line by `recovery key`: `Admin` for the new password, `LoginFailed` for a wrong key.
+- Owner logins that are open at that moment stay valid until their hour ends. The recovery key does not change.
+- Programs get "no connection" for the second or two of the restarts.
+
 ## Data folder
 
 `%USERPROFILE%\.keyknock`, or the folder in `KEYKNOCK_DATA`. Access rights: the user,
@@ -101,8 +123,8 @@ Administrators, SYSTEM.
 | `history.jsonl` | one JSON line per event: Time, Kind, Who, Secret (the record), Program, Why, Folder, Until. Never a value |
 | `openbao.hcl`, the raft data folder, `openbao-server.log` | OpenBao's own files. The config has no keys in it |
 
-The owner password is stored nowhere. It is typed at setup, on the OpenBao page (a login lives one hour) and
-once to update an older store; `KEYKNOCK_OWNER_PASSWORD` exists for `kk setup` in scripts and tests only.
+The owner password is stored nowhere. It is typed at setup, on the OpenBao page (a login lives one hour),
+once to update an older store, and when the recovery key sets a new one; `KEYKNOCK_OWNER_PASSWORD` exists for `kk setup` in scripts and tests only.
 
 ## OpenBao setup (`Setup.cs`, done by the setup window or `kk setup`)
 
@@ -113,7 +135,7 @@ key" is ticked, and closing the window before that asks again. Then the tray sta
 
 - Single node raft storage, listener on 127.0.0.1, UI on, `seal "static"` with the key from the
   environment (so it unseals by itself after a restart).
-- `sys/init` with one recovery share: the recovery key is shown once and never stored.
+- `sys/init` with one recovery share: the recovery key is shown once and never stored. It sets a new owner password, see above.
 - kv v2 mount `keyknock` for KeyKnock's own records: the ask rules (`keyknock/data/ask`). Written by
   KeyKnock after a click, or by the owner; read by the tray and by every client (`kk` says when a read will wait for the owner).
 - kv v2 mount `secrets` for the owner's records. A record is `secrets/data/<company>/<service>[-<role>]`, lower case, with
@@ -125,7 +147,7 @@ key" is ticked, and closing the window before that asks again. Then the tray sta
   gives `read` on `secrets/data/<p>` and `secrets/subkeys/<p>` for each listed record or prefix
   (`*` allowed at the end). `subkeys` gives the field names without values: `kk` checks with it that
   every variable exists before it reads anything.
-- The root token is revoked at the end of setup.
+- The root token is revoked at the end of setup, and the hook refuses root from then on (except the recovery above).
 
 ## Code map
 
@@ -137,18 +159,20 @@ key" is ticked, and closing the window before that asks again. Then the tray sta
 | `src/KeyKnock.Core/KeyKnockHost.cs` | the audit hook, questions, 1-hour permissions |
 | `src/KeyKnock.Core/Gate.cs` | which requests pass, which are reads of values, and that everything else is for the owner only |
 | `src/KeyKnock.Core/Changes.cs` | changes of records, rules and clients: checking, the question, carrying out |
+| `src/KeyKnock.Core/Recovery.cs` | a new owner password with the recovery key |
 | `src/KeyKnock.Core/AccessEvent.cs` | audit record → `AccessEvent`; `AccessKind`: Read, NotFound, Ask, AskChange, Allowed, AllowedByGrant, Denied, NoAnswer, Refused, Write, Delete, LoginFailed, Admin |
 | `src/KeyKnock.Core/History.cs` | append and read `history.jsonl` |
 | `src/KeyKnock.Core/Setup.cs` | first setup, clients (`default` and restricted ones), records, field names, ask rules, `SecretRef` (`company/service#field`, default field `value`) |
 | `src/KeyKnock.Core/EnvFile.cs` | `.env` and `keyknock.env` parsing with comments, line-preserving rewrite for import, "looks like a secret" rule, `OutputMask` |
 | `src/KeyKnock.Core/Project.cs` | checks the variables of a project against the store without reading values (`VarState`) |
 | `src/KeyKnock.Core/CallerProgram.cs` | process name by local TCP port |
-| `src/KeyKnock/Program.cs` | tray icon and menu: History, OpenBao page, Cancel the 1-hour permissions, Start with Windows, Exit |
+| `src/KeyKnock/Program.cs` | tray icon and menu: History, OpenBao page, Cancel the 1-hour permissions, Finish the update (older store only), Forgot the owner password, Start with Windows, Exit |
 | `src/KeyKnock/Windows.cs` | texts, `CornerForm`, `AskForm`, `HistoryForm` |
 | `src/KeyKnock/ChangeForm.cs`, `UpdateForm.cs` | the window that asks about changes; the one-time update of an older store |
 | `src/KeyKnock/SetupForm.cs` | the first setup window: owner password, recovery key page |
+| `src/KeyKnock/RecoverForm.cs` | the window for the recovery key and a new owner password |
 | `src/kk/Program.cs` | the `kk` commands |
-| `tests/KeyKnock.Tests/Tests.cs` | unit tests and one test against a real OpenBao |
+| `tests/KeyKnock.Tests/Tests.cs` | unit tests and two tests against a real OpenBao |
 
 ## `kk` commands
 

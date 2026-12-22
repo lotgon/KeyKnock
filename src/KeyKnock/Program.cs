@@ -62,6 +62,7 @@ sealed class TrayContext : ApplicationContext
     readonly NotifyIcon _tray;
     HistoryForm? _historyWindow;
     UpdateForm? _updateWindow;
+    RecoverForm? _recoverWindow;
 
     public TrayContext(DataFolder data, bool dataFromVariable)
     {
@@ -77,6 +78,7 @@ sealed class TrayContext : ApplicationContext
         menu.Items.Add("Cancel the 1-hour permissions", null, (_, _) => _host.ForgetGrants());
         var update = new ToolStripMenuItem("Finish the update...", null, (_, _) => ShowUpdate()) { Visible = false };
         menu.Items.Add(update);
+        menu.Items.Add("Forgot the owner password...", null, (_, _) => ShowRecover());
         menu.Opening += (_, _) => update.Visible = _host.NeedsUpdate;
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(autostart);
@@ -178,6 +180,13 @@ sealed class TrayContext : ApplicationContext
         if (_updateWindow is not { IsDisposed: false }) _updateWindow = new UpdateForm(_host, _icon);
         _updateWindow.Show();
         _updateWindow.Activate();
+    }
+
+    void ShowRecover()
+    {
+        if (_recoverWindow is not { IsDisposed: false }) _recoverWindow = new RecoverForm(_host, _icon);
+        _recoverWindow.Show();
+        _recoverWindow.Activate();
     }
 
     void ShowHistory()

@@ -18,7 +18,7 @@ static class T
         AccessKind.Refused => "REFUSED, no rights",
         AccessKind.Write => "changed",
         AccessKind.Delete => "deleted",
-        AccessKind.LoginFailed => "wrong password at login",
+        AccessKind.LoginFailed => e.Who == KeyKnockHost.RecoveryKey ? "wrong recovery key" : "wrong password at login",
         _ => "changed the settings",
     };
 

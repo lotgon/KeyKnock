@@ -405,7 +405,7 @@ static partial class Cli
         Console.WriteLine($"Data folder: {data.Root}\nOpenBao:     {settings.BaoPath}\n");
         Console.WriteLine("Choose the owner password. It opens the OpenBao page, where you see values; changes you allow with a click.");
         var password = Ask.Password("New owner password: ");
-        if (password.Length < 10) throw new UsageException("the owner password must have at least 10 characters");
+        if (password.Length < Setup.MinOwnerPassword) throw new UsageException($"the owner password must have at least {Setup.MinOwnerPassword} characters");
         if (Environment.GetEnvironmentVariable(Ask.PasswordVariable) == null && Ask.Hidden("Once more: ") != password) throw new UsageException("the two passwords differ");
         var recovery = await Setup.Run(data, settings, password);
         Console.WriteLine($"""
@@ -416,8 +416,9 @@ static partial class Cli
 
                 {recovery}
 
-            Write it down and keep it away from this computer. With it a new owner password can be made
-            if you forget yours. Then start KeyKnock and add records:  kk set acme/jira-viewer#password
+            Write it down and keep it away from this computer. If you forget the owner password, it sets
+            a new one: "Forgot the owner password..." in the menu of the KeyKnock icon near the clock.
+            Now start KeyKnock and add records:  kk set acme/jira-viewer#password
             """);
         return 0;
     }
