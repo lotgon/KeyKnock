@@ -1,112 +1,113 @@
-using System.Text;
-
 namespace KeyKnock;
 
 /// <summary>
-/// A new owner password with the recovery key. OpenBao gives a root token for the recovery key, but its
-/// endpoint for that is off by default, so OpenBao runs with it only while a recovery runs. The audit hook
-/// lets nothing but the steps below through, and only from this process: neither the endpoint nor a root
-/// token is of use to another program.
+/// The recovery phrase and the owner password. The phrase has an account of its own in OpenBao, whose password is made
+/// from the phrase and whose only right is to write the owner's account. The audit hook lets even that through only
+/// while a recovery runs, and only from this process.
 /// </summary>
 public sealed partial class KeyKnockHost
 {
     /// <summary>Who changed the owner password, for the history.</summary>
-    public const string RecoveryKey = "recovery key";
+    public const string RecoveryPhrase = "recovery phrase";
 
-    const string Attempt = "sys/generate-root/attempt", GiveKey = "sys/generate-root/update", Revoke = "auth/token/revoke-self";
-    static readonly HashSet<string> RecoveryPaths = [Attempt, GiveKey, Setup.OwnerPath, Revoke];
+    StoreKey _key = key ?? (StoreLocks.Exist(data) ? throw new InvalidOperationException("The store is locked: it opens with the owner password.") : new(null, data.LoadSecret("seal")));
 
-    // held while OpenBao is restarted for a recovery
-    readonly SemaphoreSlim _restarting = new(1, 1);
+    // held while the owner password is written to OpenBao and to the locks; closing KeyKnock waits for it
+    readonly SemaphoreSlim _locking = new(1, 1);
     volatile bool _recovering;
 
-    // By the connection and not by a header: an older store does not show KeyKnock's change number in the audit records.
-    bool IsRecovery(AccessEvent e) => _recovering && RecoveryPaths.Contains(e.Path) && CallerProgram.Pid(e.RemotePort) == Environment.ProcessId;
+    /// <summary>false: a store made before there was a phrase. Its files open with the Windows account alone, and it can not make backups.</summary>
+    public bool HasPhrase => _key.Key != null;
 
-    /// <summary>
-    /// Sets a new owner password. Programs get no secrets for the few seconds it takes, because OpenBao restarts twice.
-    /// </summary>
-    /// <returns>false: this is not the recovery key of this store, nothing was changed.</returns>
-    /// <exception cref="ArgumentException">The text can not be a recovery key, or the password is too short. Nothing was done.</exception>
-    public async Task<bool> RecoverOwner(string recoveryKey, string newPassword)
+    bool IsRecovery(AccessEvent e) => _recovering && e.Path == Setup.OwnerPath && CallerProgram.Pid(e.RemotePort) == Environment.ProcessId;
+
+    /// <summary>Sets a new owner password, for the OpenBao page and for the start of KeyKnock.</summary>
+    /// <exception cref="WrongPhraseException">Nothing was changed.</exception>
+    /// <exception cref="ArgumentException">The password is too short. Nothing was changed.</exception>
+    public async Task RecoverOwner(string phrase, string newPassword)
     {
-        if (newPassword.Length < Setup.MinOwnerPassword) throw new ArgumentException($"The owner password must have at least {Setup.MinOwnerPassword} characters.");
-        var key = CheckRecoveryKey(recoveryKey);
+        Setup.CheckOwnerPassword(newPassword);
         if (!_ready) throw new InvalidOperationException("KeyKnock is still starting, try again in a moment.");
+        await SetOwnerPassword(phrase, newPassword);
+    }
 
-        await _changing.WaitAsync(_stop.Token);
+    internal async Task SetOwnerPassword(string phrase, string newPassword)
+    {
+        await _locking.WaitAsync(_stop.Token);
         try
         {
-            await _restarting.WaitAsync(_stop.Token);
-            try
+            var locks = StoreLocks.Load(data);
+            (byte[] Key, string Account) opened;
+            try { opened = await Task.Run(() => Phrase.Open(locks.Phrase, phrase)); }
+            catch (WrongPhraseException)
             {
-                Log.Info("Recovery of the owner password: OpenBao restarts with the generate-root endpoint");
-                bool done;
-                try
-                {
-                    await RestartServer(generateRoot: true);
-                    _recovering = true;
-                    done = await SetOwnerPassword(key, newPassword);
-                }
-                catch (Exception x) when (x is not OperationCanceledException) { Log.Error("The recovery failed", x); throw; }
-                finally
-                {
-                    _recovering = false;
-                    if (!_stop.IsCancellationRequested) await RestartServer(generateRoot: false);
-                }
-                Log.Info(done ? "Recovery: the owner password is new, the root token is revoked" : "Recovery: wrong recovery key, nothing was changed");
-                return done;
+                Record(new(DateTimeOffset.Now, AccessKind.LoginFailed, RecoveryPhrase, "new owner password", "KeyKnock"));
+                throw;
             }
-            finally { _restarting.Release(); }
+            var changed = locks with { Password = await Task.Run(() => KeyLock.New(newPassword, opened.Key).Lock) };
+
+            // no cancellation from here on: both places get the new password. After a crash in between, the phrase does it again.
+            using var bao = new BaoClient(settings.Address) { Program = "KeyKnock", Why = "new owner password" };
+            await bao.Login(Setup.PhraseUser, opened.Account);
+            _recovering = true;
+            try { await Setup.WriteOwner(bao, newPassword); }
+            finally { _recovering = false; }
+            changed.Save(data);
+            await bao.Send(HttpMethod.Post, "auth/token/revoke-self");
+            Log.Info("The owner password is new, set with the recovery phrase");
         }
-        finally { _changing.Release(); }
+        finally { _locking.Release(); }
     }
 
-    /// <summary>The key as OpenBao takes it. A typing mistake that shows is reported before OpenBao is restarted.</summary>
-    static string CheckRecoveryKey(string text)
+    /// <summary>The owner forgot the password before the store was opened: OpenBao runs for a moment to take the new one.</summary>
+    public static async Task<StoreKey> RecoverLocked(DataFolder data, Settings settings, string phrase, string newPassword)
     {
-        var key = string.Concat(text.Where(c => !char.IsWhiteSpace(c)));
-        var bytes = new byte[64];
-        return Convert.TryFromBase64String(key, bytes, out var length) && length == 32 ? key
-            : throw new ArgumentException("This is not a recovery key: it has 44 characters and ends with \"=\". Capital and small letters matter.");
+        Setup.CheckOwnerPassword(newPassword);
+        var key = await Task.Run(() => StoreLocks.Load(data).OpenWithPhrase(phrase));
+        Setup.CheckPorts(settings);
+        await using var host = new KeyKnockHost(data, settings, key);
+        await host.Start();
+        await host.RecoverOwner(phrase, newPassword);
+        return key;
     }
 
-    async Task RestartServer(bool generateRoot)
+    /// <summary>Whether this is the owner password, before the owner writes down a new phrase.</summary>
+    public async Task<bool> IsOwner(string password)
     {
-        if (_server != null) await _server.DisposeAsync();
-        StartServer(generateRoot);
-        await Bao.WaitFor([200], TimeSpan.FromSeconds(60), _stop.Token);
-    }
-
-    async Task<bool> SetOwnerPassword(string key, string newPassword)
-    {
-        using var bao = new BaoClient(settings.Address) { Program = "KeyKnock", Why = "new owner password" };
-        var attempt = await bao.Must(HttpMethod.Put, Attempt, new { }, _stop.Token);
-        var (status, given) = await bao.Send(HttpMethod.Put, GiveKey, new { key, nonce = (string?)attempt?["nonce"] }, _stop.Token);
-        if (status == 400)
-        {
-            // OpenBao's own audit record does not say that the key was wrong
-            Record(new(DateTimeOffset.Now, AccessKind.LoginFailed, RecoveryKey, "new owner password", "KeyKnock"));
-            return false;
-        }
-        if (status >= 300) throw new BaoException(status, $"giving the recovery key: {status}");
-        bao.Token = Decode((string?)given?["encoded_token"] ?? "", (string?)attempt?["otp"] ?? "");
-        try { await Setup.WriteOwner(bao, newPassword, _stop.Token); }
-        finally
-        {
-            // also when KeyKnock is just being closed
-            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            await bao.Post(Revoke, null, limit.Token);
-        }
+        using var bao = new BaoClient(settings.Address) { Program = "KeyKnock", Why = "new recovery phrase" };
+        try { await bao.Login(Setup.OwnerUser, password); } catch (BaoException x) when (x.Status == 400) { return false; }
+        await bao.Send(HttpMethod.Post, "auth/token/revoke-self");
         return true;
     }
 
-    /// <summary>OpenBao returns the root token XORed with the one-time password of the attempt, in base64 without padding.</summary>
-    static string Decode(string encoded, string otp)
+    /// <summary>
+    /// A new phrase and a new store key. Also the update of a store made by an older KeyKnock: from then on its files
+    /// open only with the phrase or the owner password. Older backups still open with the older phrase.
+    /// </summary>
+    public async Task SetPhrase(string ownerPassword, string phrase)
     {
-        var bytes = Convert.FromBase64String(encoded.PadRight((encoded.Length + 3) / 4 * 4, '='));
-        if (bytes.Length == 0 || bytes.Length != otp.Length) throw new InvalidOperationException("OpenBao returned no root token");
-        for (var i = 0; i < bytes.Length; i++) bytes[i] ^= (byte)otp[i];
-        return Encoding.ASCII.GetString(bytes);
+        await _locking.WaitAsync(_stop.Token);
+        try
+        {
+            await _backing.WaitAsync(_stop.Token); // a backup must not mix two phrases
+            try
+            {
+                using var owner = new BaoClient(settings.Address) { Program = "KeyKnock", Why = "new recovery phrase" };
+                await owner.Login(Setup.OwnerUser, ownerPassword);
+                var (locks, key, account) = await Task.Run(() => Setup.NewLocks(phrase, ownerPassword, _key.Seal));
+                await Setup.Update(owner, data);
+                await Setup.WritePhraseUser(owner, account);
+                locks.Save(data);
+                _key = key;
+                foreach (var old in new[] { "seal", "backup", "owner-session" }) data.DeleteSecret(old);
+                await owner.Send(HttpMethod.Post, "auth/token/revoke-self");
+                await CheckVersion();
+                // the next one is due at once
+                if (Backup is { } state) Set(state with { Last = null, LastFile = null, Checked = null, Error = null });
+                Log.Info("The store has a new recovery phrase");
+            }
+            finally { _backing.Release(); }
+        }
+        finally { _locking.Release(); }
     }
 }

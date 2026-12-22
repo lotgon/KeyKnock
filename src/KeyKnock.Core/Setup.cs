@@ -10,7 +10,10 @@ public static partial class Setup
 {
     public const string OwnerUser = "owner";
     public const string OwnerPath = "auth/userpass/users/" + OwnerUser;
-    public const int MinOwnerPassword = 10;
+    /// <summary>The account of the recovery phrase, see <see cref="KeyKnockHost.RecoverOwner"/>.</summary>
+    public const string PhraseUser = "phrase";
+    public const int MinOwnerPassword = 6;
+    public const string PasswordHint = "At least 6 characters, letters and digits mixed at random. A word, a name, a date or only digits are quickly guessed by a thief who copied your files.";
     public const string DownloadPage = "https://github.com/openbao/openbao/releases";
 
     public static string FindBao(string? given)
@@ -22,25 +25,40 @@ public static partial class Setup
             : throw new FileNotFoundException($"bao.exe not found. Download OpenBao for Windows from {DownloadPage}, check its signature and put bao.exe next to KeyKnock, or pass --bao <path>.");
     }
 
-    /// <summary>Creates the store. Returns the recovery key, which the owner must keep away from this computer.</summary>
-    public static async Task<string> Run(DataFolder data, Settings settings, string ownerPassword, CancellationToken ct = default)
+    public static void CheckOwnerPassword(string password)
     {
+        if (password.Length < MinOwnerPassword) throw new ArgumentException($"The owner password must have at least {MinOwnerPassword} characters.");
+    }
+
+    internal static (StoreLocks Locks, StoreKey Key, string Account) NewLocks(string phrase, string ownerPassword, string seal)
+    {
+        var key = RandomNumberGenerator.GetBytes(32);
+        var (l, account) = Phrase.Lock(phrase, key);
+        return (StoreLocks.New(l, ownerPassword, key, seal), new(key, seal), account);
+    }
+
+    /// <summary>Creates the store. The owner must have written down the phrase before.</summary>
+    /// <returns>What opens the store, for the <see cref="KeyKnockHost"/> that runs next.</returns>
+    public static async Task<StoreKey> Run(DataFolder data, Settings settings, string ownerPassword, string phrase, CancellationToken ct = default)
+    {
+        CheckOwnerPassword(ownerPassword);
         if (data.IsSetUp) throw new InvalidOperationException($"KeyKnock is already set up in {data.Root}");
         if (Directory.Exists(data.BaoData)) throw new InvalidOperationException($"{data.Root} holds an unfinished setup. Move that folder away and run the setup again.");
         settings.BaoPath = FindBao(settings.BaoPath);
         CheckPorts(settings);
         data.Create();
         data.SaveSettings(settings);
-        data.SaveSecret("seal", Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant());
+        var (locks, key, account) = await Task.Run(() => NewLocks(phrase, ownerPassword, Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant()), ct);
+        locks.Save(data);
         var trayPassword = DataFolder.NewPassword();
 
-        await using var host = new KeyKnockHost(data, settings);
+        await using var host = new KeyKnockHost(data, settings, key);
         await host.Start(ct);
         var bao = host.Bao;
         if (await bao.Health(ct) != 501) throw new InvalidOperationException("this OpenBao is already initialized");
         var init = await bao.Must(HttpMethod.Put, "sys/init", new { recovery_shares = 1, recovery_threshold = 1 }, ct);
         bao.Token = (string?)init?["root_token"] ?? throw new InvalidOperationException("OpenBao returned no root token");
-        var recovery = (string?)(init!["recovery_keys_base64"] as JsonArray)?.FirstOrDefault() ?? throw new InvalidOperationException("OpenBao returned no recovery key");
+        // OpenBao's own recovery key is dropped: the recovery phrase does its work, and nobody can make a root token
         await bao.WaitFor([200], TimeSpan.FromSeconds(60), ct);
 
         await bao.Post("sys/auth/userpass", new { type = "userpass" }, ct);
@@ -56,18 +74,26 @@ public static partial class Setup
             """, ct);
         await bao.Post($"auth/userpass/users/{AccessEvent.TrayUser}", new { password = trayPassword, token_policies = new[] { "keyknock-tray" } }, ct);
         await WriteOwner(bao, ownerPassword, ct);
+        await WritePhraseUser(bao, account, ct);
         // Everything that runs through kk uses this account, so a project needs no setup in the store.
         await WriteClient(bao, data, DefaultClient, ["*"]);
 
         await bao.Post("auth/token/revoke-self", null, ct);
         bao.Token = null;
         data.SaveSecret("tray", trayPassword);
-        return recovery;
+        return key;
     }
 
     /// <summary>The owner's account with this password. An owner login (the OpenBao page) lives one hour.</summary>
     public static Task WriteOwner(BaoClient root, string password, CancellationToken ct = default) =>
         root.Post(OwnerPath, new { password, token_policies = new[] { "keyknock-owner" }, token_ttl = "1h", token_max_ttl = "1h" }, ct);
+
+    /// <summary>The account of the recovery phrase: it may write the owner's account and nothing else.</summary>
+    public static async Task WritePhraseUser(BaoClient owner, string password, CancellationToken ct = default)
+    {
+        await Policy(owner, "keyknock-phrase", $$"""path "{{OwnerPath}}" { capabilities = ["create", "update"] }""", ct);
+        await owner.Post("auth/userpass/users/" + PhraseUser, new { password, token_policies = new[] { "keyknock-phrase" }, token_ttl = "5m", token_max_ttl = "5m" }, ct);
+    }
 
     static async Task ShowHeaders(BaoClient bao, CancellationToken ct = default)
     {
@@ -87,6 +113,7 @@ public static partial class Setup
         path "sys/policies/acl/client-*" { capabilities = ["create", "read", "update", "delete"] }
         path "auth/userpass/users/*" { capabilities = ["create", "update", "delete"] }
         path "{{OwnerPath}}" { capabilities = ["deny"] }
+        path "auth/userpass/users/{{PhraseUser}}" { capabilities = ["deny"] }
         path "auth/userpass/users/{{AccessEvent.TrayUser}}" { capabilities = ["deny"] }
         """, ct);
 
@@ -106,7 +133,6 @@ public static partial class Setup
         // owner logins of the oldest stores live a month
         await owner.Post(OwnerPath, new { token_ttl = "1h", token_max_ttl = "1h" });
         await TrayPolicy(owner); // last: MayChange looks at it
-        data.DeleteSecret("owner-session"); // an owner token kept by kk before 2026-12-22
     }
 
     static Task Policy(BaoClient bao, string name, string text, CancellationToken ct = default) =>
@@ -191,8 +217,8 @@ public static partial class Setup
 
     public static void CheckClientName(string name)
     {
-        if (!ClientName().IsMatch(name) || name is OwnerUser or AccessEvent.TrayUser or DefaultClient)
-            throw new ArgumentException($"bad client name '{name}': use lower case letters, digits and '-'; owner, keyknock and default are taken");
+        if (!ClientName().IsMatch(name) || name is OwnerUser or PhraseUser or AccessEvent.TrayUser or DefaultClient)
+            throw new ArgumentException($"bad client name '{name}': use lower case letters, digits and '-'; owner, phrase, keyknock and default are taken");
     }
 
     // ---- ask rules -----------------------------------------------------------------------------

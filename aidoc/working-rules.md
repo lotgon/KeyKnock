@@ -59,7 +59,7 @@ exception), never a value.
 - **Never press a button in the question window** and never answer it by any other means. The
   point of the product is that the owner decides. Tests may inject answers through
   `KeyKnockHost.Ask`.
-- **Never type or ask for the owner password or the recovery key** of a real installation. The
+- **Never type or ask for the owner password or the recovery phrase** of a real installation. The
   owner runs the first setup of the real store himself (the setup window of `KeyKnock.exe`, or
   `kk setup`).
 - **Real secrets**: the owner keeps them in his own stores outside this repository. Do not read,

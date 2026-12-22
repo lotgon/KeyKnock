@@ -19,7 +19,7 @@ public enum Answer { NoAnswer, Deny, Once, SecretForAnHour, CompanyForAnHour }
 /// answer before it is sent, and refuses the request when the report is not accepted. So a read that
 /// could not be recorded, or that the owner did not allow, gives no secret: to any client, not only to kk.
 /// </summary>
-public sealed partial class KeyKnockHost(DataFolder data, Settings settings) : IAsyncDisposable
+public sealed partial class KeyKnockHost(DataFolder data, Settings settings, StoreKey? key = null) : IAsyncDisposable
 {
     const string HookHeader = "X-KeyKnock-Hook";
     public static readonly TimeSpan GrantTime = TimeSpan.FromHours(1);
@@ -66,7 +66,9 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings) : I
         await _web.StartAsync(ct);
         Log.Info($"Hook listens on 127.0.0.1:{settings.HookPort}");
 
-        StartServer(generateRoot: false);
+        _server = new BaoServer(data, settings, _key.Seal, _hookSecret);
+        _server.Crashed += code => Warn($"OpenBao stopped (exit code {code}), starting it again");
+        _server.Start();
         await Bao.WaitFor([200, 501], TimeSpan.FromSeconds(60), ct);
         var health = await Bao.Health(ct);
         Log.Info($"OpenBao is ready, health {health}");
@@ -79,13 +81,6 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings) : I
         _ = WatchRules(_stop.Token);
         _ready = health == 200;
         _ = RunBackups(_stop.Token);
-    }
-
-    void StartServer(bool generateRoot)
-    {
-        _server = new BaoServer(data, settings, _hookSecret, generateRoot);
-        _server.Crashed += code => Warn($"OpenBao stopped (exit code {code}), starting it again");
-        _server.Start();
     }
 
     // The last failure to read the rules, so that the same one is reported once and not every retry.
@@ -192,7 +187,7 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings) : I
                 var refuse = upcoming.Verdict switch
                 {
                     Verdict.OwnerOnly => !IsOwnChange(upcoming) && !IsRecovery(upcoming),
-                    Verdict.Root => data.IsSetUp && !IsRecovery(upcoming),
+                    Verdict.Root => data.IsSetUp,
                     _ => false,
                 };
                 if (!refuse && !(upcoming.Verdict == Verdict.Read && await NeedsOwner(upcoming))) continue;
@@ -206,11 +201,7 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings) : I
             if (AccessEvent.FromAudit(record) is not { } e) continue;
             if (e.RequestId != null && _asked.TryGetValue(e.RequestId, out var asked) && asked.Value is { IsCompletedSuccessfully: true, Result: not (AccessKind.Allowed or AccessKind.AllowedByGrant) })
                 continue; // the refusal is in the history already
-            if (IsRecovery(e))
-            {
-                if (e.Path is Attempt or GiveKey) continue; // only the result is news: the new password, or a wrong key
-                e = e with { Who = RecoveryKey };
-            }
+            if (IsRecovery(e)) e = e with { Who = RecoveryPhrase };
             // a write by KeyKnock itself is shown as a change by the account that asked for it
             if (e.Change.Length > 0 && _running.TryGetValue(e.Change, out var running)) e = e with { Who = running.Who };
             if (e.Program.Length == 0) e = e with { Program = CallerProgram.Name(e.RemotePort) };
@@ -296,7 +287,7 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings) : I
     {
         Log.Info("Stopping");
         await _stop.CancelAsync();
-        await _restarting.WaitAsync(); // a running recovery revokes its root token first
+        await _locking.WaitAsync(); // a new password or phrase is written completely first
         await _backing.WaitAsync(); // a running backup stops and cleans up first
         if (_server != null) await _server.DisposeAsync();
         if (_web != null) await _web.DisposeAsync();

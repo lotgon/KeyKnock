@@ -48,21 +48,10 @@ public sealed partial class KeyKnockHost
     /// <summary>Asks the owner about changes. Without it nothing can be changed.</summary>
     public Func<ChangeQuestion, Task<bool?>>? AskChange { get; set; }
 
-    /// <summary>The store was made by an older KeyKnock: changes work after <see cref="FinishUpdate"/>.</summary>
+    /// <summary>The store was made by an older KeyKnock: changes work after <see cref="SetPhrase"/>.</summary>
     public bool NeedsUpdate { get; private set; }
 
     async Task CheckVersion() => NeedsUpdate = !await Tray(Setup.MayChange);
-
-    /// <summary>Gives KeyKnock the rights it needs for changes. Needs the owner password, once for a store.</summary>
-    public async Task FinishUpdate(string ownerPassword)
-    {
-        using var owner = new BaoClient(settings.Address) { Program = "KeyKnock", Why = "update of the store" };
-        await owner.Login(Setup.OwnerUser, ownerPassword);
-        await Setup.Update(owner, data);
-        await owner.Send(HttpMethod.Post, "auth/token/revoke-self");
-        await CheckVersion();
-        Log.Info($"The store is updated, needs more: {NeedsUpdate}");
-    }
 
     async Task<IResult> TakeOrder(HttpRequest request)
     {
@@ -75,7 +64,7 @@ public sealed partial class KeyKnockHost
             var who = AccessEvent.Account((string?)self?["data"]?["display_name"]);
             var order = await request.ReadFromJsonAsync<ChangeOrder>();
             if (order?.Changes is not { Length: > 0 }) return Results.Text("no changes", statusCode: 400);
-            if (NeedsUpdate) return Results.Text("this store was made by an older KeyKnock: choose \"Finish the update\" in the menu of its icon near the clock", statusCode: 409);
+            if (NeedsUpdate) return Results.Text("this store was made by an older KeyKnock: choose \"Recovery phrase\" in the menu of its icon near the clock", statusCode: 409);
 
             await _changing.WaitAsync(request.HttpContext.RequestAborted);
             try { return await CarryOut(who, order); }

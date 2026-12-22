@@ -65,9 +65,9 @@ Needs Windows 10 or 11 and the [.NET 10 SDK](https://dotnet.microsoft.com/downlo
    dotnet publish src/kk -c Release -o publish; dotnet publish src/KeyKnock -c Release -o publish
    ```
 3. Put `bao.exe` into `publish\` and start `publish\KeyKnock.exe`. The first time it opens the setup
-   window: choose the owner password, then write down the recovery key it shows once and keep it away
-   from the computer. (`kk setup` does the same in a terminal.) If you forget the owner password,
-   "Forgot the owner password..." in the menu of the key icon sets a new one with the recovery key.
+   window: choose the owner password, then write down the **recovery phrase**, five words, on paper.
+   (`kk setup` does the same in a terminal.) KeyKnock asks for the password once after every start of
+   the computer. The phrase brings everything back: a forgotten password, or the whole store from a backup.
 4. A key icon appears near the clock; "Start with Windows" is in its menu. Windows 11 may hide it: in
    Settings > Personalization > Taskbar > Other system tray icons, switch KeyKnock on (the setup window
    has a button for that page).
@@ -114,18 +114,19 @@ kk run --why "weekly report" -- python report.py   # the program gets the variab
 
 ## Backups
 
-Choose **Backups...** in the menu of the key icon: a folder that survives this computer (a cloud drive, a network share), then
-KeyKnock makes a **phrase of five random words**. Write it down away from the computer: only the phrase opens the backups, and
-KeyKnock does not keep it. From then on:
+Choose **Backups...** in the menu of the key icon and a folder that survives this computer (a cloud drive, a network share).
+Only the recovery phrase opens the backups, and KeyKnock does not keep it. From then on:
 
 - a backup is made every night, or after the next start when the PC was off;
 - once a week KeyKnock restores the newest one into a temporary place and checks that every record is there;
 - the icon turns orange when a backup failed or is older than two days.
 
-The phrase goes through Argon2id with 256 MB of memory: under a second for you, but a thief pays it for every guess.
+The files on the computer open with the owner password or the phrase, the backups with the phrase only. Both go through Argon2id
+with 256 MB of memory: under a second for you, but a thief who copied the files pays it for every guess. So take six or more random
+letters and digits as the password, not a word, a name or a date.
 
 **On a new computer:** install as above, and in the first window choose **Restore from a backup...** (or `kk restore <file>`).
-You need the newest `.kkbackup` file and the phrase. `kk backup` makes a backup now, `kk status` shows the last one.
+You need the newest `.kkbackup` file and the phrase, and you choose a new owner password. `kk backup` makes a backup now, `kk status` shows the last one.
 
 ## Tests
 

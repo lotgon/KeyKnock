@@ -41,7 +41,7 @@ static partial class Cli
 
           kk backup                             A backup now. They run every night once they are switched on in KeyKnock's menu.
           kk restore <file.kkbackup> [--bao <path to bao.exe>]
-                 Makes the store of this computer from a backup. Asks for the backup phrase. Never over an existing store.
+                 Makes the store of this computer from a backup. Asks for the recovery phrase and a new owner password. Never over an existing store.
 
           kk setup [--bao <path to bao.exe>] [--port 8200]    First setup. KeyKnock itself must not be running.
           kk status
@@ -76,7 +76,7 @@ static partial class Cli
         catch (RefusedException e) { return Fail(e.Message, 5); }
         catch (BaoException e) when (e.Status == 500) { return Fail("OpenBao refused the request: it could not report it to KeyKnock. Is KeyKnock running?", 3); }
         catch (BaoException e) { return Fail(e.Message, 3); }
-        catch (HttpRequestException) { return Fail("no connection: start KeyKnock first", 3); }
+        catch (HttpRequestException) { return Fail("no connection: start KeyKnock first, or type the owner password in its window", 3); }
     }
 
     static int Fail(string text, int code)
@@ -410,24 +410,33 @@ static partial class Cli
         settings.BaoPath = Setup.FindBao(o["--bao"] ?? settings.BaoPath);
         if (o["--port"] is { } port) (settings.Port, settings.HookPort) = (int.Parse(port), int.Parse(port) + 2);
         Console.WriteLine($"Data folder: {data.Root}\nOpenBao:     {settings.BaoPath}\n");
-        Console.WriteLine("Choose the owner password. It opens the OpenBao page, where you see values; changes you allow with a click.");
-        var password = Ask.Password("New owner password: ");
-        if (password.Length < Setup.MinOwnerPassword) throw new UsageException($"the owner password must have at least {Setup.MinOwnerPassword} characters");
-        if (Environment.GetEnvironmentVariable(Ask.PasswordVariable) == null && Ask.Hidden("Once more: ") != password) throw new UsageException("the two passwords differ");
-        var recovery = await Setup.Run(data, settings, password);
+        Console.WriteLine("Choose the owner password. KeyKnock asks for it once after every start of the computer, and it opens the OpenBao page.");
+        var password = Ask.NewPassword();
+        var phrase = Environment.GetEnvironmentVariable(Ask.PhraseVariable) is { Length: > 0 } given ? given : NewPhrase();
+        await Setup.Run(data, settings, password, phrase);
         Console.WriteLine($"""
 
-            Done.
-
-            RECOVERY KEY, shown only now:
-
-                {recovery}
-
-            Write it down and keep it away from this computer. If you forget the owner password, it sets
-            a new one: "Forgot the owner password..." in the menu of the KeyKnock icon near the clock.
-            Now start KeyKnock and add records:  kk set acme/jira-viewer#password
+            Done. Now start KeyKnock and add records:  kk set acme/jira-viewer#password
+            Then switch on the backups: "Backups..." in the menu of the KeyKnock icon near the clock.
             """);
         return 0;
+    }
+
+    static string NewPhrase()
+    {
+        if (Console.IsInputRedirected) throw new UsageException("no console to show the recovery phrase");
+        var phrase = Phrase.New();
+        Console.WriteLine($"""
+
+            RECOVERY PHRASE, shown only now:
+
+                {phrase}
+
+            Write it down on paper. It brings everything back: when you forget the owner password,
+            and from a backup when this computer is lost.
+            """);
+        while (Phrase.Normalize(Ask.Hidden("Type it from your note: ")) != phrase) Console.WriteLine("These are not the same words.");
+        return phrase;
     }
 
     static async Task<int> Backup(Options o)
@@ -451,9 +460,9 @@ static partial class Cli
         var data = new DataFolder();
         if (data.IsSetUp) throw new UsageException($"there is a store in {data.Root} already: close KeyKnock and move that folder away first");
         var phrase = Environment.GetEnvironmentVariable(Ask.PhraseVariable) is { Length: > 0 } given ? given
-            : Console.IsInputRedirected ? throw new UsageException("no console to ask for the backup phrase") : Ask.Hidden("Backup phrase: ");
-        await Setup.Restore(data, o["--bao"], o.Positional[0], phrase);
-        Console.WriteLine($"Restored into {data.Root}. Now start KeyKnock. The owner password and the recovery key are the ones from the time of the backup.");
+            : Console.IsInputRedirected ? throw new UsageException("no console to ask for the recovery phrase") : Ask.Hidden("Recovery phrase: ");
+        await Setup.Restore(data, o["--bao"], o.Positional[0], phrase, Ask.NewPassword());
+        Console.WriteLine($"Restored into {data.Root}. Now start KeyKnock. It opens with the new owner password.");
         return 0;
     }
 
@@ -465,7 +474,7 @@ static partial class Cli
         var settings = data.LoadSettings();
         using var bao = new BaoClient(settings.Address);
         var health = await bao.Health();
-        Console.WriteLine(health switch { 200 => "OpenBao: running", 0 => "OpenBao: not running (start KeyKnock)", var h => $"OpenBao: not ready ({h})" });
+        Console.WriteLine(health switch { 200 => "OpenBao: running", 0 => "OpenBao: not running (start KeyKnock, or type the owner password in its window)", var h => $"OpenBao: not ready ({h})" });
         if (health == 200)
             try
             {
@@ -502,10 +511,17 @@ sealed class Options
 static class Ask
 {
     /// <summary>For scripted setup and tests only. Do not keep the owner password in a file.</summary>
-    public const string PasswordVariable = "KEYKNOCK_OWNER_PASSWORD", PhraseVariable = "KEYKNOCK_BACKUP_PHRASE";
+    public const string PasswordVariable = "KEYKNOCK_OWNER_PASSWORD", PhraseVariable = "KEYKNOCK_PHRASE";
 
-    public static string Password(string prompt) => Environment.GetEnvironmentVariable(PasswordVariable) is { Length: > 0 } given ? given
-        : Console.IsInputRedirected ? throw new UsageException("no console to ask for the owner password") : Hidden(prompt);
+    public static string NewPassword()
+    {
+        if (Environment.GetEnvironmentVariable(PasswordVariable) is { Length: > 0 } given) return given;
+        if (Console.IsInputRedirected) throw new UsageException("no console to ask for the owner password");
+        Console.WriteLine(Setup.PasswordHint);
+        var password = Hidden("New owner password: ");
+        Setup.CheckOwnerPassword(password);
+        return Hidden("Once more: ") == password ? password : throw new UsageException("the two passwords differ");
+    }
 
     public static string Hidden(string prompt)
     {

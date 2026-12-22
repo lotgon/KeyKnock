@@ -32,10 +32,12 @@ unless a line says otherwise. Check again when the OpenBao version changes.
 
 ## Recovery key and `generate-root`
 
+KeyKnock does not use these any more (see "The phrase and the owner password" in `architecture.md`).
+
 - `sys/generate-root/*` needs no login, only the recovery key, and answers 405 `unsupported operation` by default:
   the listener option `disable_unauthed_generate_root_endpoints` is `true` since OpenBao 2.5.3 (from the docs of the
   tcp listener; checked: with `false` it works). The reason in the docs: anybody can cancel a running attempt.
-- KeyKnock switches it on by restarting `bao.exe` with another config. Whether a reload of the config would do was
+- It can be switched on by restarting `bao.exe` with another config. Whether a reload of the config would do was
   not tried (Windows has no SIGHUP). Two restarts with everything between them take about 1.2 s.
 - The flow: `PUT attempt` returns `nonce` and `otp` (26 characters); `PUT update {key, nonce}` returns
   `encoded_token`, base64 without padding; XOR with the bytes of `otp` gives the root token. It has no end of life:

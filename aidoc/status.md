@@ -10,10 +10,10 @@ Last updated: 2026-12-22. Update this file in the same commit as the work.
 | `keyknock.log`; a second start says "already running"; a store from `KEYKNOCK_DATA` is announced in a balloon; failing rule reads retried from 2 s up to a minute and reported once | tests for the history part; manual run of the second start |
 | Changes with a click (`kk set`, `import`, `ask`, `client`): one window for an order, Deny and no answer change nothing, weakening lines marked and first | test against real OpenBao (answers injected); used by the owner on the real store, Allow only |
 | No way around it: writes by `default`, by KeyKnock's own account, by an account with a loose policy, unknown paths, other spellings of a path | test; two copies of the code with the protection broken made it fail |
-| Update of a store made by an older KeyKnock with the owner password | test; run on a store made by the version of 2026-12-21; the owner updated the real store in the window |
-| Forgotten owner password: the recovery key sets a new one; a wrong key changes nothing; no root token is left; another program gets nothing from the open endpoint; a root token outside a recovery is refused | test against a real OpenBao 2.7.4; three copies of the code with a protection removed made it fail. The window: driven by a test program on a temporary store and seen as a picture, not used by the owner; the menu item was not clicked. KeyKnock killed (18 times) or closed (6 times) at different moments of a recovery, on temporary stores: exactly one password worked afterwards, the record was there, a second recovery worked |
-| Setup window on the first start of `KeyKnock.exe` (password twice, recovery key page, then the tray) | manual run on a temporary data folder with a made-up password |
-| `kk setup`: store (one `secrets` mount), users, `default` account, policies, recovery key, root token revoked | test against a real OpenBao 2.7.4; manual run on made-up data |
+| Update of a store made by an older KeyKnock: works as before until it gets a phrase, then no file opens it by itself | test on a store put back into the older form; the window driven by a test program. The owner's real store has not been updated to the phrase yet |
+| The phrase and the owner password: the start needs the password; the phrase sets a new one, while KeyKnock runs and while it is locked; wrong words change nothing; the account of the phrase is refused outside a recovery | test against a real OpenBao 2.7.4. All windows (setup, start, forgotten password, phrase, backups, restore) driven by a test program on temporary stores and seen as pictures; not used by the owner. `KeyKnock.exe` itself was not started with a locked store. Killing KeyKnock between the two writes of a new password was not tried |
+| Setup window on the first start of `KeyKnock.exe` (password twice, phrase, typing it, then the tray) | driven by a test program on a temporary store, up to "Start KeyKnock" |
+| `kk setup`: store (one `secrets` mount), users, `default` account, policies, phrase, root token revoked | test against a real OpenBao 2.7.4; manual run on made-up data |
 | Records by company and service with fields; two accounts of one service | test; manual run (`acme/jira-viewer`, `acme/jira-admin`, `acme/gitlab`) |
 | Every read is recorded and published as an event, with program, folder and reason | test; manual run from two project folders |
 | `default` account: two project folders use the same record, no client created | test; manual run |
@@ -30,9 +30,9 @@ Last updated: 2026-12-22. Update this file in the same commit as the work.
 | No value in the history file | test and manual run |
 | OpenBao keeps working after refused questions | test (write and read after refusals) |
 | Corner window | seen by the owner on 2026-12-21 (demo on made-up data); at the owner's wish it is now semi-transparent (opacity 0.75) |
-| Nightly backup, the phrase, the weekly restore check, `kk backup`, `kk restore` (issues 4, 5) | tests against a real OpenBao: only the phrase opens the file; a changed file, a missing folder and a backup that does not open are noticed; a restore from file and phrase alone gives back values, ask rules, clients, owner password and recovery key; a program that reads from the copy during the check gets no value. The windows and the `kk` commands: driven on a temporary store and seen as pictures. The schedule itself (03:00, after a night off) only as a calculation. Not used by the owner yet |
+| Nightly backup, the phrase, the weekly restore check, `kk backup`, `kk restore` (issues 4, 5) | tests against a real OpenBao: only the phrase opens the file; a changed file, a missing folder and a backup that does not open are noticed; a restore from file and phrase alone gives back values, ask rules and clients, with a new owner password; a program that reads from the copy during the check gets no value. The windows and the `kk` commands: driven on a temporary store and seen as pictures. The schedule itself (03:00, after a night off) only as a calculation. Not used by the owner yet |
 
-`dotnet test` with `KEYKNOCK_BAO` set: 69 tests pass (2026-12-22, backups).
+`dotnet test` with `KEYKNOCK_BAO` set: 71 tests pass (2026-12-22, phrase).
 
 ## Never verified
 

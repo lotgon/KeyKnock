@@ -25,19 +25,26 @@ static class Program
         if (!first)
         {
             Log.Info("Another KeyKnock already runs for this Windows user; this one exits");
-            MessageBox.Show("KeyKnock is already running: its key icon is near the clock (maybe under the ^ arrow).", "KeyKnock");
+            MessageBox.Show("KeyKnock is already running: its key icon is near the clock (maybe under the ^ arrow), or its window waits for the owner password.", "KeyKnock");
             return;
         }
         try
         {
+            StoreKey? key = null; // stays null for a store made before there was a phrase
             if (!data.IsSetUp)
             {
-                // The first start: the owner password, the store, the recovery key. Then the tray as usual.
+                // The first start: the owner password, the phrase, the store. Then the tray as usual.
                 Log.Info("No store yet: showing the setup window");
-                using (var setup = new SetupForm(data, TrayContext.DrawIcon())) Application.Run(setup);
-                if (!data.IsSetUp) { Log.Info("The setup window was closed without a store"); return; }
+                using (var setup = new SetupForm(data, TrayContext.DrawIcon())) { Application.Run(setup); key = setup.Key; }
+                if (key == null) { Log.Info("The setup window was closed without a store"); return; }
             }
-            Application.Run(new TrayContext(data, fromVariable));
+            else if (StoreLocks.Exist(data))
+            {
+                Log.Info("Waiting for the owner password");
+                using (var unlock = new UnlockForm(data, TrayContext.DrawIcon())) { Application.Run(unlock); key = unlock.Key; }
+                if (key == null) { Log.Info("The password window was closed"); return; }
+            }
+            Application.Run(new TrayContext(data, key, fromVariable));
         }
         catch (Exception x) { Failed("KeyKnock stopped", x); }
         Log.Info("KeyKnock exits");
@@ -61,15 +68,15 @@ sealed class TrayContext : ApplicationContext
     readonly Icon _icon = DrawIcon();
     readonly NotifyIcon _tray;
     HistoryForm? _historyWindow;
-    UpdateForm? _updateWindow;
+    PhraseForm? _phraseWindow;
     RecoverForm? _recoverWindow;
     BackupForm? _backupWindow;
     readonly Icon _warning = DrawIcon(Color.FromArgb(205, 120, 20));
 
-    public TrayContext(DataFolder data, bool dataFromVariable)
+    public TrayContext(DataFolder data, StoreKey? key, bool dataFromVariable)
     {
         _settings = data.LoadSettings();
-        _host = new KeyKnockHost(data, _settings);
+        _host = new KeyKnockHost(data, _settings, key);
         _ = _corner.Handle; // created now, so that background threads can post to the window
 
         var autostart = new ToolStripMenuItem("Start with Windows") { Checked = Autostart, CheckOnClick = true };
@@ -78,14 +85,16 @@ sealed class TrayContext : ApplicationContext
         menu.Items.Add("History", null, (_, _) => ShowHistory());
         menu.Items.Add("Secrets and rights (OpenBao page)", null, (_, _) => Process.Start(new ProcessStartInfo(_settings.Address + "/ui/") { UseShellExecute = true }));
         menu.Items.Add("Cancel the 1-hour permissions", null, (_, _) => _host.ForgetGrants());
-        var update = new ToolStripMenuItem("Finish the update...", null, (_, _) => ShowUpdate()) { Visible = false };
-        menu.Items.Add(update);
         var backup = new ToolStripMenuItem("Backups...", null, (_, _) => ShowBackup());
         menu.Items.Add(backup);
-        menu.Items.Add("Forgot the owner password...", null, (_, _) => ShowRecover());
+        var phrase = new ToolStripMenuItem("Recovery phrase...", null, (_, _) => ShowPhrase());
+        menu.Items.Add(phrase);
+        var forgot = new ToolStripMenuItem("Forgot the owner password...", null, (_, _) => ShowRecover());
+        menu.Items.Add(forgot);
         menu.Opening += (_, _) =>
         {
-            update.Visible = _host.NeedsUpdate;
+            phrase.Text = NeedsPhrase ? "Recovery phrase: make one now..." : "New recovery phrase...";
+            forgot.Visible = _host.HasPhrase;
             backup.Text = _host.Backup is { } state ? state.Text(DateTimeOffset.Now) + "..." : "Backups are OFF...";
         };
         menu.Items.Add(new ToolStripSeparator());
@@ -165,7 +174,7 @@ sealed class TrayContext : ApplicationContext
         {
             await _host.Start();
             Log.Info("KeyKnock is running");
-            if (_host.NeedsUpdate) ShowUpdate();
+            if (NeedsPhrase) ShowPhrase();
             else if (_host.Backup == null) _tray.ShowBalloonTip(10_000, "KeyKnock", "Backups are off. Choose \"Backups\" in the menu of this icon.", ToolTipIcon.Warning);
             // a store other than the usual one, chosen by a variable of the terminal it was started from
             if (dataFromVariable)
@@ -186,22 +195,25 @@ sealed class TrayContext : ApplicationContext
         if (_historyWindow is { IsDisposed: false }) _historyWindow.Reload();
     }
 
-    void ShowUpdate()
+    bool NeedsPhrase => _host.NeedsUpdate || !_host.HasPhrase;
+
+    void ShowPhrase()
     {
-        if (_updateWindow is not { IsDisposed: false }) _updateWindow = new UpdateForm(_host, _icon);
-        _updateWindow.Show();
-        _updateWindow.Activate();
+        if (_phraseWindow is not { IsDisposed: false }) _phraseWindow = new PhraseForm(_host, _icon);
+        _phraseWindow.Show();
+        _phraseWindow.Activate();
     }
 
     void ShowRecover()
     {
-        if (_recoverWindow is not { IsDisposed: false }) _recoverWindow = new RecoverForm(_host, _icon);
+        if (_recoverWindow is not { IsDisposed: false }) _recoverWindow = new RecoverForm(_host.RecoverOwner, _icon);
         _recoverWindow.Show();
         _recoverWindow.Activate();
     }
 
     void ShowBackup()
     {
+        if (!_host.HasPhrase) { ShowPhrase(); return; } // backups open with the phrase
         if (_backupWindow is not { IsDisposed: false }) _backupWindow = new BackupForm(_host, _icon);
         _backupWindow.Show();
         _backupWindow.Activate();
