@@ -10,7 +10,7 @@ public enum Verdict
     Read,
     /// <summary>Everything else: only the owner, or KeyKnock itself carrying out a change the owner allowed.</summary>
     OwnerOnly,
-    /// <summary>By a root token: only during the first setup, or as a step of KeyKnock's own recovery of the owner password.</summary>
+    /// <summary>By a root token: only during the first setup and a restore.</summary>
     Root,
 }
 

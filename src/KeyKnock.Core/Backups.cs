@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Http;
 namespace KeyKnock;
 
 /// <summary>Whether and how backups run: backup.json in the data folder.</summary>
-public sealed record BackupState(string Folder, BackupLock Lock, DateTimeOffset? Last = null, string? LastFile = null, DateTimeOffset? Tried = null, string? Error = null,
+public sealed record BackupState(string Folder, DateTimeOffset? Last = null, string? LastFile = null, DateTimeOffset? Tried = null, string? Error = null,
     DateTimeOffset? Checked = null)
 {
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
@@ -49,24 +49,21 @@ public sealed partial class KeyKnockHost
     public event Action? BackupChanged;
 
     /// <summary>
-    /// Makes the first backup with a new phrase, restores it for a check, and only then switches the nightly backups to it.
-    /// Older backups still open with their old phrase.
+    /// Makes the first backup, restores it for a check, and only then switches the nightly backups to this folder.
     /// </summary>
-    public async Task SwitchOnBackups(string folder, string phrase, int memoryKb = BackupFile.MemoryKb)
+    public async Task SwitchOnBackups(string folder)
     {
         folder = Path.GetFullPath(folder);
         if (!Directory.Exists(folder)) throw new DirectoryNotFoundException($"There is no folder {folder}");
         if ((folder + "\\").StartsWith(data.Root + "\\", StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("Choose a folder outside KeyKnock's own data folder.");
-        var (l, key) = await Task.Run(() => BackupFile.NewLock(phrase, memoryKb));
         await _backing.WaitAsync(_stop.Token);
         try
         {
             var now = DateTimeOffset.Now;
             var names = await Names();
-            var (file, bytes) = await WriteBackup(folder, l, key);
-            await CheckRestore(bytes, key, names);
-            data.SaveSecret("backup", Convert.ToHexString(key));
-            Set(new(folder, l, now, file, now, null, now));
+            var (file, bytes, _) = await WriteBackup(folder);
+            await CheckRestore(bytes, names);
+            Set(new(folder, now, file, now, null, now));
             Record(new(now, AccessKind.Admin, AccessEvent.TrayUser, "backups are on: " + folder, "KeyKnock"));
         }
         finally { _backing.Release(); }
@@ -82,17 +79,16 @@ public sealed partial class KeyKnockHost
             var (before, now) = (state, DateTimeOffset.Now);
             try
             {
-                var key = Convert.FromHexString(data.LoadSecret("backup"));
                 var names = await Names();
-                var (file, bytes) = await WriteBackup(state.Folder, state.Lock, key);
+                var (file, bytes, id) = await WriteBackup(state.Folder);
                 state = state with { Last = now, LastFile = file, Tried = now, Error = null };
                 if (check || state.Checked is not { } last || now - last > CheckEvery)
                 {
                     state = state with { Checked = null }; // when the check fails, the next backup is checked again
-                    await CheckRestore(bytes, key, names);
+                    await CheckRestore(bytes, names);
                     state = state with { Checked = now };
                 }
-                Prune(state.Folder, state.Lock.Id, now);
+                Prune(state.Folder, id, now);
                 Set(state);
                 Record(new(now, AccessKind.Backup, AccessEvent.TrayUser, Path.GetFileName(file), "KeyKnock"));
             }
@@ -139,11 +135,16 @@ public sealed partial class KeyKnockHost
         catch (OperationCanceledException) { }
     }
 
-    async Task<(string File, byte[] Bytes)> WriteBackup(string folder, BackupLock l, byte[] key)
+    byte[] BackupKey => _key.Key ?? throw new InvalidOperationException("A backup needs a recovery phrase: choose \"Recovery phrase...\" in the menu of KeyKnock's icon.");
+
+    async Task<(string File, byte[] Bytes, string Id)> WriteBackup(string folder)
     {
+        var key = BackupKey;
+        var l = StoreLocks.Load(data).Phrase;
         if (!Directory.Exists(folder)) throw new DirectoryNotFoundException($"There is no folder {folder}");
         var snapshot = await Tray(bao => bao.Download("sys/storage/raft/snapshot", _stop.Token));
-        var keys = data.Secrets().Where(n => n is not ("backup" or "owner-session")).ToDictionary(n => n, data.LoadSecret);
+        var keys = data.Secrets().Where(n => n == "tray" || n.StartsWith("client-")).ToDictionary(n => n, data.LoadSecret);
+        keys["seal"] = _key.Seal;
         var bytes = BackupFile.Write(l, key, new(DateTimeOffset.Now, snapshot, keys, settings, JsonSerializer.Serialize(Setup.Clients(data))));
 
         // a name that is there completely or not at all, and read again before it counts
@@ -161,7 +162,7 @@ public sealed partial class KeyKnockHost
         }
         catch { try { File.Delete(part); } catch (IOException) { } throw; }
         Log.Info($"Backup written: {file}, {bytes.Length} bytes");
-        return (file, bytes);
+        return (file, bytes, l.Id);
     }
 
     // The restored copy reports to this KeyKnock, because the address of the hook is part of the store and OpenBao
@@ -173,18 +174,17 @@ public sealed partial class KeyKnockHost
 
     /// <summary>Restores the backup into a temporary store and looks for the names of all records and fields in it. Reads no value.</summary>
     /// <param name="names">What the live store held before the snapshot.</param>
-    async Task CheckRestore(byte[] bytes, byte[] key, HashSet<string> names)
+    async Task CheckRestore(byte[] bytes, HashSet<string> names)
     {
         var folder = new DataFolder(Path.Combine(data.Root, "restore-check"));
         if (Directory.Exists(folder.Root)) Directory.Delete(folder.Root, true);
         try
         {
-            var content = BackupFile.Read(bytes, key);
+            var content = BackupFile.Read(bytes, BackupKey);
             var other = new Settings { Port = Setup.FreePort(), HookPort = settings.HookPort, BaoPath = settings.BaoPath };
             folder.Create();
-            folder.SaveSecret("seal", content.Keys["seal"]);
             _copySecret = DataFolder.NewPassword();
-            await using var server = new BaoServer(folder, other, _copySecret);
+            await using var server = new BaoServer(folder, other, content.Keys["seal"], _copySecret);
             server.Start();
             using var bao = new BaoClient(other.Address);
             await Setup.LoadSnapshot(bao, content, _stop.Token);
@@ -261,29 +261,42 @@ public static partial class Setup
     }
 
     /// <summary>KeyKnock must never talk to an OpenBao it did not start.</summary>
-    static void CheckPorts(Settings settings)
+    internal static void CheckPorts(Settings settings)
     {
         foreach (var port in new[] { settings.Port, settings.Port + 1, settings.HookPort })
             if (!IsFree(port)) throw new InvalidOperationException($"Port {port} is in use: KeyKnock or another OpenBao is running. Nothing was changed.");
     }
 
-    /// <summary>Makes a store from a backup, in a data folder that has none yet.</summary>
-    public static async Task Restore(DataFolder data, Settings settings, BackupContent content, CancellationToken ct = default)
+    /// <summary>
+    /// Makes a store from a backup file and its recovery phrase, in a data folder that has none yet. The owner password is
+    /// a new one, so the phrase is all the owner has to have. Nightly backups go on into the folder of the file.
+    /// </summary>
+    public static async Task<StoreKey> Restore(DataFolder data, string? bao, string file, string phrase, string newPassword, CancellationToken ct = default)
     {
+        CheckOwnerPassword(newPassword);
+        var bytes = await File.ReadAllBytesAsync(file, ct);
+        var l = BackupFile.ReadLock(bytes);
+        var opened = await Task.Run(() => Phrase.Open(l, phrase).Key, ct);
+        var content = BackupFile.Read(bytes, opened);
+        var settings = content.Settings;
+        var key = new StoreKey(opened, content.Keys["seal"]);
         if (data.IsSetUp || Directory.Exists(data.BaoData)) throw new InvalidOperationException($"There is a store in {data.Root} already. Move that folder away first.");
-        settings.BaoPath = FindBao(settings.BaoPath);
+        settings.BaoPath = FindBao(bao);
         CheckPorts(settings);
         data.Create();
         data.SaveSettings(settings);
-        data.SaveSecret("seal", content.Keys["seal"]);
-        await using (var host = new KeyKnockHost(data, settings))
+        (await Task.Run(() => StoreLocks.New(l, newPassword, opened, key.Seal), ct)).Save(data);
+        await using (var host = new KeyKnockHost(data, settings, key))
         {
             await host.Start(ct);
             await LoadSnapshot(host.Bao, content, ct);
+            await host.SetOwnerPassword(phrase, newPassword);
         }
         File.WriteAllText(ClientsFile(data), content.Clients);
-        foreach (var (name, value) in content.Keys.Where(k => k.Key != "tray")) data.SaveSecret(name, value);
+        foreach (var (name, value) in content.Keys.Where(k => k.Key is not ("tray" or "seal"))) data.SaveSecret(name, value);
+        new BackupState(Path.GetDirectoryName(Path.GetFullPath(file))!, content.Time, Path.GetFullPath(file), Checked: DateTimeOffset.Now).Save(data);
         data.SaveSecret("tray", content.Keys["tray"]); // last: it marks a finished setup
+        return key;
     }
 
     /// <summary>
@@ -309,18 +322,5 @@ public static partial class Setup
             {
                 if (DateTime.UtcNow > end) throw new InvalidDataException("OpenBao did not take the snapshot: " + x.Message, x);
             }
-    }
-
-    /// <summary>Restores a backup file with its phrase, and goes on with nightly backups into the same folder with the same phrase.</summary>
-    public static async Task Restore(DataFolder data, string? bao, string file, string phrase, CancellationToken ct = default)
-    {
-        var bytes = await File.ReadAllBytesAsync(file, ct);
-        var l = BackupFile.ReadLock(bytes);
-        var key = await Task.Run(() => BackupFile.Unlock(l, phrase), ct);
-        var content = BackupFile.Read(bytes, key);
-        content.Settings.BaoPath = FindBao(bao);
-        await Restore(data, content.Settings, content, ct);
-        data.SaveSecret("backup", Convert.ToHexString(key));
-        new BackupState(Path.GetDirectoryName(Path.GetFullPath(file))!, l, content.Time, Path.GetFullPath(file), Checked: DateTimeOffset.Now).Save(data);
     }
 }

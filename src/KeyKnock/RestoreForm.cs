@@ -1,87 +1,46 @@
 namespace KeyKnock.Tray;
 
-/// <summary>Instead of the first setup: makes the store from a backup file and its phrase. Does the same as "kk restore".</summary>
-sealed class RestoreForm : Form
+/// <summary>Instead of the first setup: makes the store from a backup file and the recovery phrase. Does the same as "kk restore".</summary>
+sealed class RestoreForm : PagedForm
 {
-    const int PageWidth = 640;
-    readonly Font _small = new("Segoe UI", 9), _mono = new("Consolas", 12);
-    readonly TextBox _file = new(), _phrase = new();
-    readonly Label _problem = new() { ForeColor = Color.Firebrick, UseMnemonic = false };
-    readonly Button _restore = new() { Text = "Restore" };
-    bool _working;
+    /// <summary>What opens the restored store; null when nothing was restored.</summary>
+    public StoreKey? Key { get; private set; }
 
-    public RestoreForm(DataFolder data, string bao, Icon icon)
+    public RestoreForm(DataFolder data, string bao, Icon icon) : base("KeyKnock: restore from a backup", icon, 430)
     {
-        AutoScaleDimensions = new SizeF(96, 96);
-        AutoScaleMode = AutoScaleMode.Dpi;
-        Text = "KeyKnock: restore from a backup";
-        Icon = icon;
-        Font = new Font("Segoe UI", 10);
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = MinimizeBox = false;
-        StartPosition = FormStartPosition.CenterParent;
-        ClientSize = new Size(PageWidth, 300);
-        Controls.Add(new Label { Text = "Choose the newest .kkbackup file and type the five words of your backup phrase.", Location = new Point(24, 18), Size = new Size(PageWidth - 48, 46), UseMnemonic = false });
-        Controls.Add(new Label { Text = "File", Location = new Point(24, 74), Size = new Size(80, 26) });
-        _file.SetBounds(110, 70, PageWidth - 134 - 110, 28);
+        var y = Page("Restore from a backup");
+        y = Line("Choose the newest .kkbackup file and type the five words of your recovery phrase.", y, 28);
+        TextBox file = new(), phrase = new(), password = Hidden(), again = Hidden();
+        y = Row("File", file, y + 6);
+        file.Width -= 110;
         var browse = new Button { Text = "Browse..." };
-        browse.SetBounds(PageWidth - 24 - 100, 68, 100, 31);
+        browse.SetBounds(PageWidth - 24 - 100, file.Top - 2, 100, 31);
         browse.Click += (_, _) =>
         {
             using var dialog = new OpenFileDialog { Title = "Choose a backup", Filter = "KeyKnock backups|*.kkbackup" };
-            if (dialog.ShowDialog(this) == DialogResult.OK) _file.Text = dialog.FileName;
+            if (dialog.ShowDialog(this) == DialogResult.OK) file.Text = dialog.FileName;
         };
-        Controls.Add(new Label { Text = "Phrase", Location = new Point(24, 116), Size = new Size(80, 26) });
-        _phrase.SetBounds(110, 112, PageWidth - 134, 30);
-        _phrase.Font = _mono;
-        Controls.Add(new Label
+        Controls.Add(browse);
+        y = Row("Recovery phrase", phrase, y);
+        phrase.Font = new Font("Consolas", 11);
+        y = Row("New owner password", password, y);
+        y = Row("Once more", again, y);
+        Hint(Setup.PasswordHint, y, 42);
+        AcceptButton = BottomButton("Restore", 0, 150, async () =>
         {
-            Text = "Your owner password and recovery key are the ones from the time of the backup.",
-            Location = new Point(24, 152), Size = new Size(PageWidth - 48, 24), Font = _small, ForeColor = SystemColors.GrayText, UseMnemonic = false,
+            if (PasswordProblem(password, again) is { } problem) { Say(problem); return; }
+            var (from, words, text) = (file.Text.Trim().Trim('"'), phrase.Text, password.Text);
+            StoreKey? key = null;
+            await Work("Restoring...", async () => key = await Setup.Restore(data, bao, from, words, text), () =>
+            {
+                Log.Info("Restore window: the store is restored from " + from);
+                Key = key;
+                phrase.Text = password.Text = again.Text = "";
+                MessageBox.Show(this, "Your store is restored. KeyKnock starts now.", "KeyKnock");
+                Close();
+            });
         });
-        _problem.SetBounds(24, 182, PageWidth - 48, 48);
-        _restore.SetBounds(PageWidth - 24 - 150, 244, 150, 36);
-        _restore.Click += async (_, _) => await Restore(data, bao);
-        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel };
-        cancel.SetBounds(PageWidth - 24 - 150 - 12 - 110, 244, 110, 36);
-        Controls.AddRange([_file, browse, _phrase, _problem, _restore, cancel]);
-        AcceptButton = _restore;
-        CancelButton = cancel;
-        FormClosing += (_, e) => e.Cancel = _working && e.CloseReason == CloseReason.UserClosing;
-    }
-
-    async Task Restore(DataFolder data, string bao)
-    {
-        _problem.Text = "";
-        _working = UseWaitCursor = true;
-        _restore.Enabled = _file.Enabled = _phrase.Enabled = false;
-        _restore.Text = "Restoring...";
-        var (file, phrase) = (_file.Text.Trim().Trim('"'), _phrase.Text);
-        try
-        {
-            await Task.Run(() => Setup.Restore(data, bao, file, phrase));
-            Log.Info("Restore window: the store is restored from " + file);
-            _phrase.Text = "";
-            _working = false;
-            MessageBox.Show(this, "Your store is restored. KeyKnock starts now.", "KeyKnock");
-            DialogResult = DialogResult.OK;
-        }
-        catch (Exception x)
-        {
-            Log.Error("Restore window: not restored", x);
-            _problem.Text = x.Message;
-        }
-        finally
-        {
-            _working = UseWaitCursor = false;
-            _restore.Enabled = _file.Enabled = _phrase.Enabled = true;
-            _restore.Text = "Restore";
-        }
-    }
-
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing) { _small.Dispose(); _mono.Dispose(); }
-        base.Dispose(disposing);
+        CancelButton = BottomButton("Cancel", 162, 110, Close);
+        ActiveControl = file;
     }
 }

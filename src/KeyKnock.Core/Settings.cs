@@ -71,7 +71,13 @@ public sealed class DataFolder
     public void SaveSecret(string name, string value)
     {
         Directory.CreateDirectory(Path.Combine(Root, "keys"));
-        File.WriteAllBytes(Secret(name), ProtectedData.Protect(Encoding.UTF8.GetBytes(value), null, DataProtectionScope.CurrentUser));
+        // the new value completely or the old one, also after a crash
+        using (var f = new FileStream(Secret(name) + ".new", FileMode.Create, FileAccess.Write))
+        {
+            f.Write(ProtectedData.Protect(Encoding.UTF8.GetBytes(value), null, DataProtectionScope.CurrentUser));
+            f.Flush(flushToDisk: true);
+        }
+        File.Move(Secret(name) + ".new", Secret(name), true);
     }
 
     public string LoadSecret(string name) =>

@@ -12,7 +12,7 @@ Hard rules (details in [aidoc/working-rules.md](aidoc/working-rules.md)):
   project names of the owner, not in code, docs, issues, tests or commit messages.
 - Build and test on made-up passwords only. Never touch the owner's real secrets unless they say so.
 - Never press Allow or Deny in a KeyKnock window, and never type the owner password or the
-  recovery key: these belong to the owner.
+  recovery phrase: these belong to the owner.
 - No command, log or history line may ever print a secret value.
 - Talk to the owner in Russian, briefly; technical terms stay in English. Everything in the
   repository is English only: program texts, code, comments, docs, issues, commit messages.
