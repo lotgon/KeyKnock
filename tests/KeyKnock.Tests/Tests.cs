@@ -236,7 +236,7 @@ public class BackupWithRealOpenBao
     [BaoFact]
     public async Task A_backup_can_be_restored_with_its_phrase()
     {
-        const int memoryKb = 32 * 1024; // the real one takes seconds
+        const int memoryKb = 32 * 1024; // the real one takes longer
         var root = Path.Combine(Path.GetTempPath(), "keyknock-test-" + Guid.NewGuid().ToString("N"));
         string target = Directory.CreateDirectory(Path.Combine(root, "target")).FullName, elsewhere = Path.Combine(root, "elsewhere");
         Settings Free() { var p = Setup.FreePort(); return new() { Port = p, HookPort = p + 2, AnswerSeconds = 5 }; }

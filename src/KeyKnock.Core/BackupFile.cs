@@ -46,7 +46,7 @@ public static class BackupFile
 {
     const string Mark = "KEYKNOCK-BACKUP-1\n";
     const int NonceSize = 12, TagSize = 16;
-    public const int MemoryKb = 1024 * 1024, Iterations = 3, Lanes = 4;
+    public const int MemoryKb = 256 * 1024, Iterations = 3, Lanes = 4;
 
     /// <summary>A new backup key, locked with the phrase.</summary>
     public static (BackupLock Lock, byte[] Key) NewLock(string phrase, int memoryKb = MemoryKb)
@@ -57,7 +57,7 @@ public static class BackupFile
         return (new(id, memoryKb, Iterations, Lanes, salt, Encrypt(Stretch(phrase, salt, memoryKb, Iterations, Lanes), key, Encoding.UTF8.GetBytes(Mark))), key);
     }
 
-    /// <summary>The backup key. Takes seconds and a lot of memory, on purpose: so does every guess of a thief.</summary>
+    /// <summary>The backup key. Takes most of a second and 256 MB, on purpose: so does every guess of a thief.</summary>
     public static byte[] Unlock(BackupLock l, string phrase)
     {
         // the numbers come from a file: do not let a damaged one take all memory

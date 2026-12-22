@@ -117,7 +117,7 @@ OpenBao token of their own login in `X-KeyKnock-Token`. KeyKnock:
 - **File** `keyknock-<id>-<date>-<time>.kkbackup`: a mark, one line of JSON (`BackupLock`: Argon2id numbers, salt, the backup key
   encrypted with the phrase), then the content with AES-256-GCM under the backup key: OpenBao's snapshot, all of `keys\`,
   the settings, the clients. The readable start is bound to the content, so a changed file does not open.
-- **Phrase:** Argon2id with 1 GB, 3 passes (about 3 seconds). It is stored nowhere. The nightly backup uses the random backup key
+- **Phrase:** Argon2id with 256 MB, 3 passes (about 0.7 seconds). It is stored nowhere. The nightly backup uses the random backup key
   (`keys\backup.bin`, DPAPI), so nobody types anything at night.
 - **When:** due when the last backup is older than the last 03:00, looked at once a minute, so a night with the PC off is made up
   for after the start. A failure is tried again after an hour, shown, written to the history, and turns the icon orange; so does
