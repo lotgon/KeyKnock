@@ -122,7 +122,7 @@ KeyKnock does not keep it. From then on:
 - once a week KeyKnock restores the newest one into a temporary place and checks that every record is there;
 - the icon turns orange when a backup failed or is older than two days.
 
-The phrase goes through Argon2id with 1 GB of memory, so each guess costs a thief seconds and memory.
+The phrase goes through Argon2id with 256 MB of memory: under a second for you, but a thief pays it for every guess.
 
 **On a new computer:** install as above, and in the first window choose **Restore from a backup...** (or `kk restore <file>`).
 You need the newest `.kkbackup` file and the phrase. `kk backup` makes a backup now, `kk status` shows the last one.
