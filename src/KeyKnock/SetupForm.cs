@@ -86,6 +86,10 @@ sealed class SetupForm : Form
         var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel };
         cancel.SetBounds(PageWidth - 24 - 200 - 12 - 110, ClientSize.Height - 56, 110, 36);
         Controls.Add(cancel);
+        var restore = new Button { Text = "Restore from a backup..." };
+        restore.SetBounds(24, ClientSize.Height - 56, 220, 36);
+        restore.Click += (_, _) => Restore();
+        Controls.Add(restore);
         AcceptButton = _create;
         CancelButton = cancel;
         ActiveControl = _password;
@@ -98,6 +102,13 @@ sealed class SetupForm : Form
         _settings.BaoPath = dialog.FileName;
         Log.Info("Setup window: bao.exe chosen: " + dialog.FileName);
         ShowPasswordPage();
+    }
+
+    void Restore()
+    {
+        if (_settings.BaoPath.Length == 0) { _problem.Text = "Choose bao.exe first."; return; }
+        using var window = new RestoreForm(_data, _settings.BaoPath, Icon!);
+        if (window.ShowDialog(this) == DialogResult.OK) { DialogResult = DialogResult.OK; Close(); }
     }
 
     async Task Create()

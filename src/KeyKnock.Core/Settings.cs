@@ -79,6 +79,9 @@ public sealed class DataFolder
 
     public void DeleteSecret(string name) => File.Delete(Secret(name));
 
+    /// <summary>The names of all saved keys and credentials.</summary>
+    public IEnumerable<string> Secrets() => Directory.GetFiles(Path.Combine(Root, "keys"), "*.bin").Select(f => Path.GetFileNameWithoutExtension(f)!);
+
     public IEnumerable<string> Clients() => Directory.Exists(Path.Combine(Root, "keys"))
         ? Directory.GetFiles(Path.Combine(Root, "keys"), "client-*.bin").Select(f => Path.GetFileNameWithoutExtension(f)["client-".Length..]).Order()
         : [];

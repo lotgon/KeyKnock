@@ -19,6 +19,8 @@ static class T
         AccessKind.Write => "changed",
         AccessKind.Delete => "deleted",
         AccessKind.LoginFailed => e.Who == KeyKnockHost.RecoveryKey ? "wrong recovery key" : "wrong password at login",
+        AccessKind.Backup => "backup made",
+        AccessKind.BackupFailed => "BACKUP FAILED",
         _ => "changed the settings",
     };
 
@@ -27,7 +29,7 @@ static class T
 
     public static Color Color(AccessKind kind) => kind switch
     {
-        AccessKind.Read or AccessKind.Allowed or AccessKind.AllowedByGrant => System.Drawing.Color.FromArgb(140, 200, 140),
+        AccessKind.Read or AccessKind.Allowed or AccessKind.AllowedByGrant or AccessKind.Backup => System.Drawing.Color.FromArgb(140, 200, 140),
         AccessKind.Ask or AccessKind.AskChange or AccessKind.Write or AccessKind.Delete or AccessKind.Admin or AccessKind.NotFound => System.Drawing.Color.FromArgb(240, 190, 90),
         _ => System.Drawing.Color.FromArgb(245, 120, 110),
     };
@@ -214,7 +216,7 @@ sealed class HistoryForm : Form
         {
             string[] cells = [e.Time.ToString("yyyy-MM-dd HH:mm:ss"), e.Who, T.Kind(e), e.Secret, e.Program, e.Folder, e.Why];
             if (!words.All(w => cells.Any(c => c.Contains(w, StringComparison.CurrentCultureIgnoreCase)))) continue;
-            _list.Items.Add(new ListViewItem(cells) { ForeColor = e.Kind is AccessKind.Denied or AccessKind.Refused or AccessKind.LoginFailed or AccessKind.NoAnswer ? Color.Firebrick : SystemColors.WindowText });
+            _list.Items.Add(new ListViewItem(cells) { ForeColor = e.Kind is AccessKind.Denied or AccessKind.Refused or AccessKind.LoginFailed or AccessKind.NoAnswer or AccessKind.BackupFailed ? Color.Firebrick : SystemColors.WindowText });
         }
         _list.EndUpdate();
     }

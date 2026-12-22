@@ -155,6 +155,72 @@ public class EnvFileTests
     public void Ask_patterns(string pattern, string record, bool match) => Assert.Equal(match, Settings.Matches(pattern, record));
 }
 
+public class BackupTests
+{
+    static readonly BackupContent Content = new(DateTimeOffset.Now, [1, 2, 3], new() { ["seal"] = "fake-seal" }, new(), "{}");
+
+    [Fact]
+    public void The_words_are_clear()
+    {
+        Assert.True(BackupPhrase.Words.Count > 900);
+        Assert.Equal(BackupPhrase.Words.Count, BackupPhrase.Words.Distinct().Count());
+        Assert.All(BackupPhrase.Words, w => Assert.Matches("^[a-z]{3,10}$", w));
+        Assert.Equal(BackupPhrase.Length, BackupPhrase.New().Split(' ').Length);
+        Assert.NotEqual(BackupPhrase.New(), BackupPhrase.New());
+        Assert.Equal("one two three", BackupPhrase.Normalize(" One,two\r\n  THREE "));
+    }
+
+    [Fact]
+    public void Only_the_phrase_opens_it_and_a_changed_file_is_noticed()
+    {
+        var (l, key) = BackupFile.NewLock("one two three", 64);
+        var file = BackupFile.Write(l, key, Content);
+        Assert.Equal(key, BackupFile.Unlock(BackupFile.ReadLock(file), "ONE two  three"));
+        Assert.Equal("fake-seal", BackupFile.Read(file, key).Keys["seal"]);
+        Assert.Throws<WrongPhraseException>(() => BackupFile.Unlock(l, "one two four"));
+        foreach (var at in new[] { 0, 30, file.Length / 2, file.Length - 1 })
+        {
+            var broken = file.ToArray();
+            broken[at] ^= 1;
+            Assert.Throws<InvalidDataException>(() => BackupFile.Read(broken, key));
+        }
+        Assert.Throws<InvalidDataException>(() => BackupFile.Read(file[..^10], key));
+        Assert.Throws<InvalidDataException>(() => BackupFile.Unlock(l with { MemoryKb = int.MaxValue }, "one two three"));
+    }
+
+    [Theory]
+    [InlineData("2026-05-10 03:00", "2026-05-10 23:00", false)]
+    [InlineData("2026-05-10 03:00", "2026-05-11 02:59", false)]
+    [InlineData("2026-05-10 03:00", "2026-05-11 03:01", true)]
+    [InlineData("2026-05-10 14:00", "2026-05-11 09:00", true)] // was off at night
+    [InlineData("2026-05-11 03:05", "2026-05-11 09:00", false)]
+    public void It_is_due_once_a_night(string last, string now, bool due) =>
+        Assert.Equal(due, KeyKnockHost.IsDue(new("", null!, DateTimeOffset.Parse(last)), DateTimeOffset.Parse(now)));
+
+    [Fact]
+    public void A_failed_one_is_tried_again_after_an_hour()
+    {
+        var now = DateTimeOffset.Parse("2026-05-11 09:00");
+        var failed = new BackupState("", null!, now.AddDays(-1), null, now, "no folder");
+        Assert.False(KeyKnockHost.IsDue(failed, now.AddMinutes(59)));
+        Assert.True(KeyKnockHost.IsDue(failed, now.AddMinutes(60)));
+    }
+
+    [Fact]
+    public void Old_ones_are_thinned_out()
+    {
+        var today = new DateOnly(2026, 5, 11);
+        // two a day for a year, newest first
+        var all = Enumerable.Range(0, 730).Select(i => (File: "f" + i, Day: today.AddDays(-(i / 2)))).ToList();
+        var kept = KeyKnockHost.Keep(all, today).Select(f => all.First(a => a.File == f)).ToList();
+        Assert.Equal(Enumerable.Range(0, 14).Select(i => "f" + 2 * i), kept.Take(14).Select(k => k.File));
+        Assert.InRange(kept.Count, 14 + 5, 14 + 8);
+        Assert.InRange(today.DayNumber - kept.Min(k => k.Day).DayNumber, 48, 55);
+        // when backups stopped long ago, nothing is left by days alone: see Prune, which runs only after a new one was written
+        Assert.Empty(KeyKnockHost.Keep([("old", today.AddDays(-100))], today));
+    }
+}
+
 /// <summary>Runs against a real OpenBao when bao.exe can be found (KEYKNOCK_BAO, PATH, or next to the tests).</summary>
 sealed class BaoFactAttribute : FactAttribute
 {
@@ -164,9 +230,154 @@ sealed class BaoFactAttribute : FactAttribute
     }
 }
 
+/// <summary>A class of its own, so that it runs next to the other tests with a real OpenBao: OpenBao needs about 13 seconds for every restore.</summary>
+public class BackupWithRealOpenBao
+{
+    [BaoFact]
+    public async Task A_backup_can_be_restored_with_its_phrase()
+    {
+        const int memoryKb = 32 * 1024; // the real one takes seconds
+        var root = Path.Combine(Path.GetTempPath(), "keyknock-test-" + Guid.NewGuid().ToString("N"));
+        string target = Directory.CreateDirectory(Path.Combine(root, "target")).FullName, elsewhere = Path.Combine(root, "elsewhere");
+        Settings Free() { var p = Setup.FreePort(); return new() { Port = p, HookPort = p + 2, AnswerSeconds = 5 }; }
+        var phrase = BackupPhrase.New();
+        try
+        {
+            var data = new DataFolder(Path.Combine(root, "store"));
+            var settings = Free();
+            var recovery = await Setup.Run(data, settings, WithRealOpenBao.OwnerPassword);
+            await using (var host = new KeyKnockHost(data, settings))
+            {
+                var problems = new ConcurrentQueue<string>();
+                host.Problem += problems.Enqueue;
+                await host.Start();
+                using var owner = new BaoClient(settings.Address);
+                await owner.Login(Setup.OwnerUser, WithRealOpenBao.OwnerPassword);
+                await WithRealOpenBao.WriteWhenReady(owner, "acme/jira#password", "fake-jira-pass");
+                await WithRealOpenBao.WriteWhenReady(owner, "acme/gitlab", "fake-gitlab-token");
+                await Setup.WriteAskRules(owner, ["acme/prod-*"]);
+                await Setup.SetClient(owner, data, "viewer", ["acme/jira"]);
+
+                // off: no backup, and kk says how to switch it on
+                Assert.Null(host.Backup);
+                await Assert.ThrowsAsync<InvalidOperationException>(() => host.BackupNow());
+                await Assert.ThrowsAsync<DirectoryNotFoundException>(() => host.SwitchOnBackups(elsewhere, phrase, memoryKb));
+                await Assert.ThrowsAsync<ArgumentException>(() => host.SwitchOnBackups(data.Root, phrase, memoryKb));
+                Assert.Null(host.Backup);
+
+                // while the backup is checked, a program that finds the copy gets no value from it
+                using var peek = new CancellationTokenSource();
+                var stolen = Task.Run(() => ReadCopy(data, peek.Token));
+
+                // on: the first backup is made and restored for a check at once
+                await host.SwitchOnBackups(target, phrase, memoryKb);
+                peek.Cancel();
+                Assert.Equal(["500"], await stolen);
+                Assert.NotNull(host.Backup!.Checked);
+                Assert.False(host.Backup.IsProblem(DateTimeOffset.Now));
+                var file = Assert.Single(Directory.GetFiles(target));
+                Assert.False(Directory.Exists(Path.Combine(data.Root, "restore-check")));
+                Assert.Equal(200, await host.Bao.Health());
+
+                // nothing secret can be read in the file, and the phrase is stored nowhere
+                var text = Encoding.Latin1.GetString(File.ReadAllBytes(file));
+                foreach (var secret in new[] { "fake-", "gitlab", data.LoadSecret("seal"), data.LoadSecret("tray"), data.LoadSecret("backup"), phrase }) Assert.DoesNotContain(secret, text);
+                foreach (var name in new[] { "backup.json", "history.jsonl", "settings.json" }) Assert.DoesNotContain(phrase, File.ReadAllText(Path.Combine(data.Root, name)));
+
+                // the target is gone: shown, recorded; when it is back, the next backup clears it
+                Directory.Move(target, elsewhere);
+                await Assert.ThrowsAsync<DirectoryNotFoundException>(() => host.BackupNow());
+                Assert.True(host.Backup.IsProblem(DateTimeOffset.Now));
+                Assert.Contains("FAILED", host.Backup.Text(DateTimeOffset.Now));
+                Assert.Single(problems);
+                Assert.Equal(AccessKind.BackupFailed, host.History.Last(1)[0].Kind);
+                Directory.Move(elsewhere, target);
+                await host.BackupNow();
+                Assert.False(host.Backup.IsProblem(DateTimeOffset.Now));
+                Assert.Equal(AccessKind.Backup, host.History.Last(1)[0].Kind);
+            }
+            var newest = Directory.GetFiles(target).Order().Last();
+
+            // another computer: nothing but the file and the phrase
+            var other = new DataFolder(Path.Combine(root, "other"));
+            await Assert.ThrowsAsync<WrongPhraseException>(() => Setup.Restore(other, null, newest, BackupPhrase.New()));
+            Assert.False(Directory.Exists(other.Root));
+            await Setup.Restore(other, null, newest, "  " + phrase.ToUpperInvariant().Replace(" ", ",  ") + "\n");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Setup.Restore(other, null, newest, phrase)); // never over a store
+            var restored = other.LoadSettings();
+            await using (var host = new KeyKnockHost(other, restored))
+            {
+                await host.Start();
+                Assert.Equal(["acme/prod-*"], host.AskRules);
+                Assert.False(host.NeedsUpdate);
+                using var client = new BaoClient(restored.Address);
+                await client.Login(Setup.DefaultClient, other.LoadSecret("client-default"));
+                Assert.Equal("fake-gitlab-token", await WithRealOpenBao.Read(client, "acme/gitlab"));
+                await client.Login("viewer", other.LoadSecret("client-viewer"));
+                Assert.Equal("403", await WithRealOpenBao.Read(client, "acme/gitlab"));
+                using var owner = new BaoClient(restored.Address);
+                await owner.Login(Setup.OwnerUser, WithRealOpenBao.OwnerPassword);
+                Assert.Equal(["default", "viewer"], Setup.Clients(other).Keys);
+                // backups go on with the same phrase, and the recovery key still works
+                await host.BackupNow();
+                Assert.True(await host.RecoverOwner(recovery, "new-owner-password-for-the-test"));
+            }
+        }
+        finally { await WithRealOpenBao.Delete(root); }
+    }
+
+    /// <summary>What a program with the password of the default account gets from the copy that is restored for the check.</summary>
+    static async Task<HashSet<string>> ReadCopy(DataFolder data, CancellationToken ct)
+    {
+        var seen = new HashSet<string>();
+        while (!ct.IsCancellationRequested)
+            try
+            {
+                var port = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(Path.Combine(data.Root, "restore-check", "openbao.hcl")), @"127\.0\.0\.1:(\d+)").Groups[1].Value;
+                using var thief = new BaoClient("http://127.0.0.1:" + port);
+                await thief.Login(Setup.DefaultClient, data.LoadSecret("client-default"));
+                while (!ct.IsCancellationRequested) seen.Add(await WithRealOpenBao.Read(thief, "acme/gitlab"));
+            }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException or HttpRequestException or BaoException) { await Task.Delay(5); }
+        return seen;
+    }
+}
+
+/// <summary>In a class of its own to run in parallel.</summary>
+public class BrokenBackupWithRealOpenBao
+{
+    [BaoFact]
+    public async Task A_backup_that_does_not_open_is_noticed()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "keyknock-test-" + Guid.NewGuid().ToString("N"));
+        var target = Directory.CreateDirectory(Path.Combine(root, "target")).FullName;
+        try
+        {
+            var data = new DataFolder(Path.Combine(root, "store"));
+            var port = Setup.FreePort();
+            var settings = new Settings { Port = port, HookPort = port + 2 };
+            await Setup.Run(data, settings, WithRealOpenBao.OwnerPassword);
+            await using var host = new KeyKnockHost(data, settings);
+            await host.Start();
+            await host.SwitchOnBackups(target, BackupPhrase.New(), 1024);
+            // the check finds a backup that does not hold the store: here one whose seal key is another one
+            var seal = data.LoadSecret("seal");
+            data.SaveSecret("seal", new string('a', 64));
+            await Assert.ThrowsAnyAsync<Exception>(() => host.BackupNow(check: true));
+            Assert.True(host.Backup!.IsProblem(DateTimeOffset.Now));
+            data.SaveSecret("seal", seal);
+            Assert.Null(host.Backup.Checked);
+            await host.BackupNow(); // checked again, because the last check failed
+            Assert.NotNull(host.Backup.Checked);
+            Assert.False(host.Backup.IsProblem(DateTimeOffset.Now));
+        }
+        finally { await WithRealOpenBao.Delete(root); }
+    }
+}
+
 public class WithRealOpenBao
 {
-    const string OwnerPassword = "owner-password-for-the-test";
+    internal const string OwnerPassword = "owner-password-for-the-test";
 
     [BaoFact]
     public async Task Records_projects_accounts_and_questions()
@@ -403,9 +614,9 @@ public class WithRealOpenBao
 
             // the right key, typed with spaces, while another program hammers the endpoint: it gets nothing and does not disturb
             using var other = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("curl.exe",
-                ["-s", "-o", "NUL", "--connect-timeout", "0.05", "-w", "%{http_code} ", "-X", "PUT", "-d", "{}", $"{settings.Address}/v1/{attempt}?n=[1-100000]"])
-                { RedirectStandardOutput = true, UseShellExecute = false })!;
-            var codes = other.StandardOutput.ReadToEndAsync();
+                ["-s", "-o", "NUL", "--connect-timeout", "0.05", "-w", "%{stderr}%{http_code} ", "-X", "PUT", "-d", "{}", $"{settings.Address}/v1/{attempt}?n=[1-100000]"])
+                { RedirectStandardError = true, UseShellExecute = false })!;
+            var codes = other.StandardError.ReadToEndAsync();
             Assert.True(await host.RecoverOwner(" " + key[..20] + " " + key[20..] + "\r\n", newPassword));
             other.Kill();
             var answers = (await codes).Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
@@ -454,7 +665,7 @@ public class WithRealOpenBao
         finally { await Delete(data.Root); }
     }
 
-    static async Task Delete(params string[] folders)
+    internal static async Task Delete(params string[] folders)
     {
         foreach (var folder in folders)
             for (var i = 0; i < 20 && Directory.Exists(folder); i++)
@@ -629,7 +840,7 @@ public class WithRealOpenBao
     }
 
     // A new key-value mount needs a moment before it takes writes.
-    static async Task WriteWhenReady(BaoClient owner, string secret, string value)
+    internal static async Task WriteWhenReady(BaoClient owner, string secret, string value)
     {
         for (var i = 0; ; i++)
             try { await Write(owner, secret, value); return; }
@@ -637,7 +848,7 @@ public class WithRealOpenBao
     }
 
     /// <summary>The value of the field, or the HTTP status when nothing was given.</summary>
-    static async Task<string> Read(BaoClient client, string secret)
+    internal static async Task<string> Read(BaoClient client, string secret)
     {
         var s = SecretRef.Parse(secret);
         var (status, body) = await client.Send(HttpMethod.Get, s.DataPath);

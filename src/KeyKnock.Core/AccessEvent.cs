@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 namespace KeyKnock;
 
 [JsonConverter(typeof(JsonStringEnumConverter<AccessKind>))]
-public enum AccessKind { Read, NotFound, Ask, AskChange, Allowed, AllowedByGrant, Denied, NoAnswer, Refused, Write, Delete, LoginFailed, Admin }
+public enum AccessKind { Read, NotFound, Ask, AskChange, Allowed, AllowedByGrant, Denied, NoAnswer, Refused, Write, Delete, LoginFailed, Admin, Backup, BackupFailed }
 
 /// <summary>One line of the history. It never holds a secret value.</summary>
 public sealed partial record AccessEvent(DateTimeOffset Time, AccessKind Kind, string Who, string Secret, string Program = "", string Why = "", string Folder = "")

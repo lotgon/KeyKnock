@@ -39,6 +39,10 @@ static partial class Cli
           kk client list | kk client remove <name>
           Use it with --as <name>, or set KEYKNOCK_CLIENT=<name> in the environment of an AI agent.
 
+          kk backup                             A backup now. They run every night once they are switched on in KeyKnock's menu.
+          kk restore <file.kkbackup> [--bao <path to bao.exe>]
+                 Makes the store of this computer from a backup. Asks for the backup phrase. Never over an existing store.
+
           kk setup [--bao <path to bao.exe>] [--port 8200]    First setup. KeyKnock itself must not be running.
           kk status
 
@@ -59,12 +63,15 @@ static partial class Cli
                 "ask" => await AskRule(new Options(args[1..], "--why", "--as")),
                 "client" => await Client(new Options(args[1..], "--read", "--why", "--as")),
                 "setup" => await FirstSetup(new Options(args[1..], "--bao", "--port")),
+                "backup" => await Backup(new Options(args[1..], "--as")),
+                "restore" => await Restore(new Options(args[1..], "--bao")),
                 "status" => await Status(),
                 _ => Fail(Help, 2),
             };
         }
         catch (UsageException e) { return Fail(e.Message, 2); }
         catch (Exception e) when (e is ArgumentException or FormatException or InvalidOperationException or IOException) { return Fail(e.Message, 2); }
+        catch (Exception e) when (e is WrongPhraseException or InvalidDataException or UnauthorizedAccessException) { return Fail(e.Message, 2); }
         catch (MissingException e) { return Fail(e.Message, 4); }
         catch (RefusedException e) { return Fail(e.Message, 5); }
         catch (BaoException e) when (e.Status == 500) { return Fail("OpenBao refused the request: it could not report it to KeyKnock. Is KeyKnock running?", 3); }
@@ -423,6 +430,33 @@ static partial class Cli
         return 0;
     }
 
+    static async Task<int> Backup(Options o)
+    {
+        var (data, settings) = Open();
+        var (bao, _) = await Account(data, settings, o["--as"]);
+        using var _1 = bao;
+        using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromMinutes(5) };
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{settings.HookPort}/backup");
+        request.Headers.Add(KeyKnockHost.TokenHeader, bao.Token);
+        using var response = await http.SendAsync(request);
+        var text = await response.Content.ReadAsStringAsync();
+        if (!response.IsSuccessStatusCode) throw new BaoException(502, text);
+        Console.WriteLine(text);
+        return 0;
+    }
+
+    static async Task<int> Restore(Options o)
+    {
+        if (o.Positional.Count != 1) throw new UsageException("usage: kk restore <file.kkbackup> [--bao <path to bao.exe>]");
+        var data = new DataFolder();
+        if (data.IsSetUp) throw new UsageException($"there is a store in {data.Root} already: close KeyKnock and move that folder away first");
+        var phrase = Environment.GetEnvironmentVariable(Ask.PhraseVariable) is { Length: > 0 } given ? given
+            : Console.IsInputRedirected ? throw new UsageException("no console to ask for the backup phrase") : Ask.Hidden("Backup phrase: ");
+        await Setup.Restore(data, o["--bao"], o.Positional[0], phrase);
+        Console.WriteLine($"Restored into {data.Root}. Now start KeyKnock. The owner password and the recovery key are the ones from the time of the backup.");
+        return 0;
+    }
+
     static async Task<int> Status()
     {
         var data = new DataFolder();
@@ -440,6 +474,7 @@ static partial class Cli
             }
             catch (Exception e) when (e is BaoException or UsageException) { Console.WriteLine("Asks:    could not read the rules: " + e.Message); }
         Console.WriteLine($"Clients: {string.Join(", ", Setup.Clients(data).Keys)}");
+        Console.WriteLine($"Backups: {(BackupState.Load(data) is { } b ? $"{b.Text(DateTimeOffset.Now)}, into {b.Folder}" : "off")}");
         return health == 200 ? 0 : 1;
     }
 }
@@ -467,7 +502,7 @@ sealed class Options
 static class Ask
 {
     /// <summary>For scripted setup and tests only. Do not keep the owner password in a file.</summary>
-    public const string PasswordVariable = "KEYKNOCK_OWNER_PASSWORD";
+    public const string PasswordVariable = "KEYKNOCK_OWNER_PASSWORD", PhraseVariable = "KEYKNOCK_BACKUP_PHRASE";
 
     public static string Password(string prompt) => Environment.GetEnvironmentVariable(PasswordVariable) is { Length: > 0 } given ? given
         : Console.IsInputRedirected ? throw new UsageException("no console to ask for the owner password") : Hidden(prompt);
@@ -509,6 +544,7 @@ static class Child
         else start.FileName = program;
         foreach (var a in command[1..]) start.ArgumentList.Add(a);
         start.Environment.Remove(Ask.PasswordVariable);
+        start.Environment.Remove(Ask.PhraseVariable);
         foreach (var (key, value) in environment) start.Environment[key] = value;
 
         Process process;

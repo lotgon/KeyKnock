@@ -30,9 +30,9 @@ Last updated: 2026-12-22. Update this file in the same commit as the work.
 | No value in the history file | test and manual run |
 | OpenBao keeps working after refused questions | test (write and read after refusals) |
 | Corner window | seen by the owner on 2026-12-21 (demo on made-up data); at the owner's wish it is now semi-transparent (opacity 0.75) |
-| Backup and restore of a raft snapshot | by hand only, with OpenBao directly (not KeyKnock code) |
+| Nightly backup, the phrase, the weekly restore check, `kk backup`, `kk restore` (issues 4, 5) | tests against a real OpenBao: only the phrase opens the file; a changed file, a missing folder and a backup that does not open are noticed; a restore from file and phrase alone gives back values, ask rules, clients, owner password and recovery key; a program that reads from the copy during the check gets no value. The windows and the `kk` commands: driven on a temporary store and seen as pictures. The schedule itself (03:00, after a night off) only as a calculation. Not used by the owner yet |
 
-`dotnet test` with `KEYKNOCK_BAO` set: 58 tests pass (2026-12-22, recovery key).
+`dotnet test` with `KEYKNOCK_BAO` set: 69 tests pass (2026-12-22, backups).
 
 ## Never verified
 
@@ -50,7 +50,7 @@ Last updated: 2026-12-22. Update this file in the same commit as the work.
 - `kk set` of a new record writes a `NotFound` line by `owner` before the `Write` line (issue 3).
 - OpenBao sometimes never answers the deletion of a mount (see `openbao-notes.md`). KeyKnock does not
   delete mounts.
-- The setup next to another OpenBao on port 8200 fails with an unclear message and leaves an unfinished folder (issue 9).
+- The setup and a restore stop with a clear message when a port is taken, but do not take another port (issue 9).
 - If OpenBao does not start again after a recovery that set the new password, the window says "It failed" although the
   password is new (seen in the code, never happened).
 - `kk` may crash with an unhandled exception when OpenBao does not answer.
@@ -58,7 +58,7 @@ Last updated: 2026-12-22. Update this file in the same commit as the work.
 
 ## Not written yet
 
-Backups, restore, forwarding of the history, alerts, the secrets overview window, a release.
+Forwarding of the history, alerts, the secrets overview window, a release.
 The README says so in its status note; keep that note true.
 
 ## Repository state
@@ -78,8 +78,8 @@ independent of the backup work; 10 needs 9.
 | [1](https://github.com/lotgon/KeyKnock/issues/1) | Make the project findable: topics and README opening | code pushed |
 | [2](https://github.com/lotgon/KeyKnock/issues/2) | Live check of the windows by the owner | |
 | [3](https://github.com/lotgon/KeyKnock/issues/3) | Small defects: `kk set` history line, `kk` timeouts, how long a question may wait | |
-| [4](https://github.com/lotgon/KeyKnock/issues/4) | Nightly backup with status in the tray | |
-| [5](https://github.com/lotgon/KeyKnock/issues/5) | Restore command and weekly restore check | 4 |
+| [4](https://github.com/lotgon/KeyKnock/issues/4) | Nightly backup with status in the tray | done 2026-12-22, not used by the owner yet |
+| [5](https://github.com/lotgon/KeyKnock/issues/5) | Restore command and weekly restore check | done 2026-12-22, not used by the owner yet |
 | [6](https://github.com/lotgon/KeyKnock/issues/6) | Copy of the history outside the PC, heartbeat, alerts | 4 for the backup alerts |
 | [7](https://github.com/lotgon/KeyKnock/issues/7) | Secrets overview window | |
 | [8](https://github.com/lotgon/KeyKnock/issues/8) | `kk run`: mask encoded forms, refuse dangerous variables | |
