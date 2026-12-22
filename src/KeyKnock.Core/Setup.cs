@@ -28,6 +28,7 @@ public static partial class Setup
         if (data.IsSetUp) throw new InvalidOperationException($"KeyKnock is already set up in {data.Root}");
         if (Directory.Exists(data.BaoData)) throw new InvalidOperationException($"{data.Root} holds an unfinished setup. Move that folder away and run the setup again.");
         settings.BaoPath = FindBao(settings.BaoPath);
+        CheckPorts(settings);
         data.Create();
         data.SaveSettings(settings);
         data.SaveSecret("seal", Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant());

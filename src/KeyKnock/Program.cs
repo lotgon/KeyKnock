@@ -63,6 +63,8 @@ sealed class TrayContext : ApplicationContext
     HistoryForm? _historyWindow;
     UpdateForm? _updateWindow;
     RecoverForm? _recoverWindow;
+    BackupForm? _backupWindow;
+    readonly Icon _warning = DrawIcon(Color.FromArgb(205, 120, 20));
 
     public TrayContext(DataFolder data, bool dataFromVariable)
     {
@@ -78,8 +80,14 @@ sealed class TrayContext : ApplicationContext
         menu.Items.Add("Cancel the 1-hour permissions", null, (_, _) => _host.ForgetGrants());
         var update = new ToolStripMenuItem("Finish the update...", null, (_, _) => ShowUpdate()) { Visible = false };
         menu.Items.Add(update);
+        var backup = new ToolStripMenuItem("Backups...", null, (_, _) => ShowBackup());
+        menu.Items.Add(backup);
         menu.Items.Add("Forgot the owner password...", null, (_, _) => ShowRecover());
-        menu.Opening += (_, _) => update.Visible = _host.NeedsUpdate;
+        menu.Opening += (_, _) =>
+        {
+            update.Visible = _host.NeedsUpdate;
+            backup.Text = _host.Backup is { } state ? state.Text(DateTimeOffset.Now) + "..." : "Backups are OFF...";
+        };
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(autostart);
         menu.Items.Add("Exit", null, (_, _) => Exit());
@@ -88,6 +96,8 @@ sealed class TrayContext : ApplicationContext
 
         _host.Event += e => _corner.BeginInvoke(() => OnEvent(e));
         _host.Problem += text => _corner.BeginInvoke(() => _tray.ShowBalloonTip(10_000, "KeyKnock", text, ToolTipIcon.Warning));
+        _host.BackupChanged += () => _corner.BeginInvoke(ShowBackupState);
+        ShowBackupState();
         _host.Ask = e =>
         {
             var answer = new TaskCompletionSource<Answer>();
@@ -156,6 +166,7 @@ sealed class TrayContext : ApplicationContext
             await _host.Start();
             Log.Info("KeyKnock is running");
             if (_host.NeedsUpdate) ShowUpdate();
+            else if (_host.Backup == null) _tray.ShowBalloonTip(10_000, "KeyKnock", "Backups are off. Choose \"Backups\" in the menu of this icon.", ToolTipIcon.Warning);
             // a store other than the usual one, chosen by a variable of the terminal it was started from
             if (dataFromVariable)
                 _tray.ShowBalloonTip(10_000, "KeyKnock", $"Uses the data folder from KEYKNOCK_DATA:\n{data.Root}", ToolTipIcon.Info);
@@ -171,7 +182,7 @@ sealed class TrayContext : ApplicationContext
     void OnEvent(AccessEvent e)
     {
         // The question has its own window, and "allowed" is followed by the read itself.
-        if (e.Kind is not (AccessKind.Ask or AccessKind.AskChange or AccessKind.Allowed or AccessKind.AllowedByGrant)) _corner.Add(e);
+        if (e.Kind is not (AccessKind.Ask or AccessKind.AskChange or AccessKind.Allowed or AccessKind.AllowedByGrant or AccessKind.Backup)) _corner.Add(e);
         if (_historyWindow is { IsDisposed: false }) _historyWindow.Reload();
     }
 
@@ -187,6 +198,21 @@ sealed class TrayContext : ApplicationContext
         if (_recoverWindow is not { IsDisposed: false }) _recoverWindow = new RecoverForm(_host, _icon);
         _recoverWindow.Show();
         _recoverWindow.Activate();
+    }
+
+    void ShowBackup()
+    {
+        if (_backupWindow is not { IsDisposed: false }) _backupWindow = new BackupForm(_host, _icon);
+        _backupWindow.Show();
+        _backupWindow.Activate();
+    }
+
+    /// <summary>The icon turns orange while the backups need the owner.</summary>
+    void ShowBackupState()
+    {
+        var problem = _host.Backup is { } state && state.IsProblem(DateTimeOffset.Now);
+        _tray.Icon = problem ? _warning : _icon;
+        _tray.Text = _host.Backup is { } s ? "KeyKnock. " + s.Text(DateTimeOffset.Now) : "KeyKnock. Backups are off";
     }
 
     void ShowHistory()
@@ -222,13 +248,15 @@ sealed class TrayContext : ApplicationContext
         }
     }
 
-    internal static Icon DrawIcon()
+    internal static Icon DrawIcon() => DrawIcon(Color.FromArgb(28, 110, 190));
+
+    static Icon DrawIcon(Color color)
     {
         using var image = new Bitmap(32, 32);
         using (var g = Graphics.FromImage(image))
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using var back = new SolidBrush(Color.FromArgb(28, 110, 190));
+            using var back = new SolidBrush(color);
             g.FillEllipse(back, 1, 1, 30, 30);
             // a key: ring, shaft, two teeth
             using var pen = new Pen(Color.White, 3.2f);

@@ -58,6 +58,11 @@ unless a line says otherwise. Check again when the OpenBao version changes.
   `POST sys/storage/raft/snapshot-force` with the snapshot. Checked: the value was readable again.
   So a backup is useless without the seal key: the key has to be kept with the backup, protected
   by something only the owner knows.
+- `snapshot-force` needs a token, so the empty instance is initialized first; that init is replaced by the snapshot. The answer comes
+  at once, the store changes about 5 seconds later, and `sys/health` may say 200 in between: wait for a login of the backup.
+  `sys/init` itself takes about 8 seconds (raft waits).
+- **The audit device of the config is part of the store, and OpenBao refuses to change it:** with another `uri` (another hook port) in the
+  config a restored store does not start ("modifications to audit devices are not allowed"). So a store keeps its hook port.
 - A new kv mount needs a moment before it accepts writes (the test retries).
 
 ## Control Groups: do not use

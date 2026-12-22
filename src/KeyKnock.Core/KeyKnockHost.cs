@@ -60,6 +60,7 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings) : I
         _web = builder.Build();
         _web.MapPost("/audit", Audit);
         _web.MapPost("/change", TakeOrder);
+        _web.MapPost("/backup", TakeBackup);
         _web.MapGet("/refusal/{**what}", (string what) =>
             Results.Text(_refusals.TryGetValue(what, out var r) && r.Time > DateTimeOffset.Now.AddSeconds(-15) ? r.Kind.ToString() : ""));
         await _web.StartAsync(ct);
@@ -77,6 +78,7 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings) : I
         }
         _ = WatchRules(_stop.Token);
         _ready = health == 200;
+        _ = RunBackups(_stop.Token);
     }
 
     void StartServer(bool generateRoot)
@@ -168,13 +170,21 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings) : I
     async Task<IResult> Audit(HttpRequest request)
     {
         var given = Encoding.UTF8.GetBytes(request.Headers[HookHeader].ToString());
-        if (!CryptographicOperations.FixedTimeEquals(given, Encoding.UTF8.GetBytes(_hookSecret))) return Results.StatusCode(403);
+        var isCopy = _copySecret is { } copy && CryptographicOperations.FixedTimeEquals(given, Encoding.UTF8.GetBytes(copy));
+        if (!isCopy && !CryptographicOperations.FixedTimeEquals(given, Encoding.UTF8.GetBytes(_hookSecret))) return Results.StatusCode(403);
         using var reader = new StreamReader(request.Body, Encoding.UTF8);
         var body = await reader.ReadToEndAsync();
         foreach (var line in body.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             JsonNode? record;
             try { record = JsonNode.Parse(line); } catch (JsonException) { return Results.StatusCode(400); }
+
+            if (isCopy)
+            {
+                if (AccessEvent.Upcoming(record) is not { } wanted || MayCopy(wanted)) continue;
+                Refuse(wanted);
+                return Results.StatusCode(403);
+            }
 
             // Before the request runs: may it, or does the owner have to allow it?
             if (AccessEvent.Upcoming(record) is { } upcoming)
@@ -287,6 +297,7 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings) : I
         Log.Info("Stopping");
         await _stop.CancelAsync();
         await _restarting.WaitAsync(); // a running recovery revokes its root token first
+        await _backing.WaitAsync(); // a running backup stops and cleans up first
         if (_server != null) await _server.DisposeAsync();
         if (_web != null) await _web.DisposeAsync();
         Bao.Dispose();

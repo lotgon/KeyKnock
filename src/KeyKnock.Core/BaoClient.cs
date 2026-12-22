@@ -57,6 +57,24 @@ public sealed class BaoClient(string address) : IDisposable
     public Task<JsonNode?> Get(string path, CancellationToken ct = default) => Must(HttpMethod.Get, path, null, ct);
     public Task<JsonNode?> Post(string path, object? body = null, CancellationToken ct = default) => Must(HttpMethod.Post, path, body ?? new { }, ct);
 
+    /// <summary>A binary answer, such as a snapshot.</summary>
+    public async Task<byte[]> Download(string path, CancellationToken ct = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        if (Token != null) request.Headers.Add("X-Vault-Token", Token);
+        using var response = await _http.SendAsync(request, ct);
+        if (!response.IsSuccessStatusCode) throw new BaoException((int)response.StatusCode, $"GET {path}: {(int)response.StatusCode}");
+        return await response.Content.ReadAsByteArrayAsync(ct);
+    }
+
+    public async Task Upload(string path, byte[] body, CancellationToken ct = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = new ByteArrayContent(body) };
+        if (Token != null) request.Headers.Add("X-Vault-Token", Token);
+        using var response = await _http.SendAsync(request, ct);
+        if (!response.IsSuccessStatusCode) throw new BaoException((int)response.StatusCode, $"POST {path}: {(int)response.StatusCode} {await response.Content.ReadAsStringAsync(ct)}");
+    }
+
     public async Task Login(string user, string password, CancellationToken ct = default)
     {
         Token = null;
