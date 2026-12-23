@@ -1,4 +1,5 @@
-use crate::{Error, KeyLock, Result, crypto};
+use crate::{Error, KeyLock, Result, Settings, crypto};
+use chrono::{DateTime, FixedOffset};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
@@ -10,14 +11,14 @@ const DAMAGED: Error = Error::Damaged("The backup file is damaged.");
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct BackupContent {
-    /// ISO 8601 with the offset, as text: nothing here calculates with it.
-    pub time: String,
+    pub time: DateTime<FixedOffset>,
     /// OpenBao's own snapshot, encrypted by OpenBao with the seal key.
     #[serde(with = "crypto::base64_json")]
     pub snapshot: Vec<u8>,
     /// The seal key and the passwords of KeyKnock's accounts.
-    pub keys: BTreeMap<String, String>,
-    pub settings: serde_json::Value,
+    pub keys: BTreeMap<String, Zeroizing<String>>,
+    pub settings: Settings,
+    /// JSON of its own: client name → what it may read.
     pub clients: String,
 }
 

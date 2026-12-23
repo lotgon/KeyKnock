@@ -30,16 +30,21 @@ pub struct KeyLock {
 }
 
 impl KeyLock {
-    /// The lock, and what Argon2id made from the text.
-    pub fn new(text: &str, key: &[u8; 32]) -> Result<(KeyLock, Key)> {
-        let mut lock = KeyLock {
+    /// The usual numbers and a new salt; nothing is locked with it yet.
+    pub(crate) fn fresh() -> KeyLock {
+        KeyLock {
             id: crypto::random::<3>().iter().map(|b| format!("{b:02x}")).collect(),
             memory_kb: USUAL_MEMORY_KB,
             iterations: 3,
             lanes: 4,
             salt: crypto::random::<16>().to_vec(),
             key: vec![],
-        };
+        }
+    }
+
+    /// The lock, and what Argon2id made from the text.
+    pub fn new(text: &str, key: &[u8; 32]) -> Result<(KeyLock, Key)> {
+        let mut lock = KeyLock::fresh();
         let stretched = lock.stretch(text)?;
         lock.key = crypto::encrypt(&stretched, key, LOCK);
         Ok((lock, stretched))
@@ -47,6 +52,10 @@ impl KeyLock {
 
     /// Takes most of a second and 256 MB, on purpose: so does every guess of a thief.
     pub fn stretch(&self, text: &str) -> Result<Key> {
+        self.stretch_bytes(text.as_bytes())
+    }
+
+    pub(crate) fn stretch_bytes(&self, text: &[u8]) -> Result<Key> {
         const DAMAGED: Error = Error::Damaged("The file is damaged.");
         // the numbers come from a file: do not let a damaged one take all memory
         if !(8..=4 * USUAL_MEMORY_KB).contains(&self.memory_kb) || !(1..=20).contains(&self.iterations) || !(1..=16).contains(&self.lanes) {
@@ -55,7 +64,7 @@ impl KeyLock {
         let params = Params::new(self.memory_kb, self.iterations, self.lanes, Some(32)).map_err(|_| DAMAGED)?;
         let mut key = Key::default();
         Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
-            .hash_password_into(text.as_bytes(), &self.salt, key.as_mut())
+            .hash_password_into(text, &self.salt, key.as_mut())
             .map_err(|_| DAMAGED)?;
         Ok(key)
     }

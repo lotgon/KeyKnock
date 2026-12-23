@@ -6,12 +6,12 @@ use serde_json::{Value, json};
 
 fn audit(kind: &str, path: &str, operation: &str, user: &str, error: &str, response: Value) -> Value {
     json!({ "type": kind, "error": error, "auth": { "display_name": user }, "response": response,
-        "request": { "id": "id-1", "path": path, "operation": operation, "remote_port": 50123, "headers": {
+        "request": { "id": "id-1", "path": path, "operation": operation, "remote_address": "127.0.0.1", "remote_port": 50123, "headers": {
             "x-keyknock-why": ["check%20the%20list"], "x-keyknock-program": ["tool.exe"], "x-keyknock-folder": ["C%3A%5Cwork%5Cproject-a"] } } })
 }
 
 fn shown(path: &str, operation: &str, user: &str, error: &str, response: Value) -> Option<AccessEvent> {
-    AccessEvent::from_audit(&audit("response", path, operation, user, error, response))
+    Reported::done(&audit("response", path, operation, user, error, response)).map(|r| r.event)
 }
 
 #[test]
@@ -60,7 +60,7 @@ fn nothing_to_show() {
         assert_eq!(None, shown(path, operation, user, error, json!({})), "{operation} {path}");
     }
     for odd in [json!(null), json!([]), json!({}), json!({ "type": "response" }), json!({ "type": "response", "request": 1 })] {
-        assert_eq!((None, None), (AccessEvent::from_audit(&odd), Upcoming::from_audit(&odd)));
+        assert_eq!((None, None), (Reported::done(&odd), Reported::upcoming(&odd)));
     }
 }
 
@@ -98,11 +98,11 @@ fn the_gate_knows_what_it_lets_through() {
 
 #[test]
 fn a_request_that_is_about_to_run() {
-    let request = |path, user, error| Upcoming::from_audit(&audit("request", path, "read", user, error, json!(null)));
-    let u = request("secrets/data/acme/jira", "userpass-default", "").unwrap();
-    assert_eq!((Verdict::Read, "secrets", "acme/jira", "default", 50123), (u.verdict, &*u.mount, &*u.event.secret, &*u.event.who, u.remote_port));
-    let u = request("keyknock/data/permissions", "userpass-default", "").unwrap();
-    assert_eq!((Verdict::OwnerOnly, "keyknock", "keyknock/data/permissions"), (u.verdict, &*u.mount, &*u.event.secret));
+    let request = |path, user, error| Reported::upcoming(&audit("request", path, "read", user, error, json!(null)));
+    let (r, verdict) = request("secrets/data/acme/jira", "userpass-default", "").unwrap();
+    assert_eq!((Verdict::Read, "acme/jira", "default", "127.0.0.1:50123".parse().ok()), (verdict, &*r.event.secret, &*r.event.who, r.client));
+    let (r, verdict) = request("keyknock/data/permissions", "userpass-default", "").unwrap();
+    assert_eq!((Verdict::OwnerOnly, "keyknock/data/permissions"), (verdict, &*r.event.secret));
     assert_eq!(None, request("secrets/data/acme/jira", "userpass-default", "permission denied"), "OpenBao refuses it by itself");
 }
 

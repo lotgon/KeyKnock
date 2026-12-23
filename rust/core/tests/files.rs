@@ -2,6 +2,7 @@
 
 use keyknock_core::*;
 use std::collections::BTreeMap;
+use zeroize::Zeroizing;
 
 fn masked(secrets: &[&str], chunks: &[&str]) -> String {
     let mut mask = OutputMask::new(secrets.iter().copied());
@@ -124,12 +125,16 @@ const KEY: [u8; 32] = {
     key
 };
 
+fn zeroize(text: &str) -> Zeroizing<String> {
+    Zeroizing::new(text.into())
+}
+
 fn content() -> BackupContent {
     BackupContent {
-        time: "2026-05-11T03:00:00+02:00".into(),
+        time: "2026-05-11T03:00:00+02:00".parse().unwrap(),
         snapshot: vec![1, 2, 3, 250, 251, 252],
-        keys: BTreeMap::from([("seal".into(), "fake-seal ü+/".into())]),
-        settings: serde_json::json!({ "Port": 8200, "HookPort": 8202, "BaoPath": "C:\\x\\bao.exe", "AnswerSeconds": 60 }),
+        keys: BTreeMap::from([("seal".into(), zeroize("fake-seal ü+/"))]),
+        settings: Settings { bao_path: r"C:\x\bao.exe".into(), ..Settings::default() },
         clients: "{}".into(),
     }
 }
@@ -140,7 +145,7 @@ fn only_the_phrase_opens_a_backup_and_a_changed_file_is_noticed() {
     let file = BackupFile::write(&lock, &KEY, &content());
     let (key, account2) = phrase::open(&BackupFile::read_lock(&file).unwrap(), "ONE two  three").unwrap();
     assert_eq!((KEY, account), (*key, account2));
-    assert_eq!("fake-seal ü+/", BackupFile::read(&file, &KEY).unwrap().keys["seal"]);
+    assert_eq!("fake-seal ü+/", *BackupFile::read(&file, &KEY).unwrap().keys["seal"]);
     assert_eq!(Some(Error::WrongPhrase), phrase::open(&lock, "one two four").err());
     for at in [0, 30, file.len() / 2, file.len() - 1] {
         let mut broken = file.clone();
@@ -181,7 +186,7 @@ fn reads_a_backup_and_locks_written_by_the_csharp_version() {
     let (key, account) = phrase::open(&BackupFile::read_lock(&file).unwrap(), "one two three").unwrap();
     let read = BackupFile::read(&file, &key).unwrap();
     assert_eq!((content().snapshot, content().keys, content().time), (read.snapshot, read.keys, read.time));
-    assert_eq!((Some(8200), "{}"), (read.settings["Port"].as_i64(), &*read.clients));
+    assert_eq!((8200, "{}"), (read.settings.port, &*read.clients));
     let locks: StoreLocks = serde_json::from_slice(&std::fs::read(fixture("csharp-locks.json")).unwrap()).unwrap();
     assert_eq!("fake-seal ü+/", *locks.open_with_password("Pass wörd").unwrap().seal);
     assert_eq!(std::fs::read_to_string(fixture("csharp-account.txt")).unwrap(), *account);
@@ -195,4 +200,82 @@ fn writes_files_for_the_csharp_version() {
     std::fs::write(fixture("rust-account.txt"), &*account).unwrap();
     let locks = StoreLocks::new(lock, "Pass wörd", &KEY, "fake-seal ü+/").unwrap();
     std::fs::write(fixture("rust-locks.json"), serde_json::to_vec(&locks).unwrap()).unwrap();
+}
+
+fn fields(all: &[(&str, &str)]) -> BTreeMap<String, Zeroizing<String>> {
+    all.iter().map(|(name, value)| (name.to_string(), Zeroizing::new(value.to_string()))).collect()
+}
+
+/// A value must not get into a message by mistake, so an entry can not be printed. These are made up.
+#[track_caller]
+fn same_fields(expected: &[(&str, &str)], actual: &KeePassEntry) {
+    assert_eq!(serde_json::to_string(&fields(expected)).unwrap(), serde_json::to_string(&actual.fields).unwrap());
+}
+
+#[test]
+fn records_become_entries() {
+    let two = [("user", "me"), ("password", "p"), ("value", "v"), ("url", "u"), ("Password", "capital"), ("Notes", "n"), ("key", "k")];
+    let entries = ReadableCopy::entries(&BTreeMap::from([("b/x/two".into(), fields(&two)), ("a/one".into(), fields(&[("value", "")]))]));
+    assert_eq!(vec![vec!["a"], vec!["b", "x"]], entries.iter().map(|e| e.groups.iter().map(|g| &**g).collect::<Vec<_>>()).collect::<Vec<_>>());
+    same_fields(&[("Title", "one"), ("Password", ""), ("Notes", "KeyKnock: a/one\nPassword: field value")], &entries[0]);
+    let notes = "KeyKnock: b/x/two\nUserName: field user\nPassword: field password\nURL: field url";
+    let others = [("field Password", "capital"), ("field Notes", "n"), ("key", "k"), ("value", "v"), ("Notes", notes)];
+    same_fields(&[&[("Title", "two"), ("UserName", "me"), ("Password", "p"), ("URL", "u")][..], &others].concat(), &entries[1]);
+}
+
+#[test]
+fn the_phrase_of_the_copy_is_kept_only_for_the_store_key() {
+    let copy = ReadableCopy::new(" One two,  THREE", &[1; 32]);
+    assert_eq!("one two three", &**copy.open(&[1; 32]).unwrap()); // what the owner types into KeePassXC
+    assert!(copy.open(&[2; 32]).is_err());
+    assert!(!serde_json::to_string(&copy).unwrap().contains("two"));
+}
+
+#[test]
+fn a_keepass_file_gives_back_what_it_got() {
+    let words = "made up \"пароль\"";
+    // more than one block of the file, and nothing that can be packed
+    let mut state = 1u64;
+    let long: String = std::iter::repeat_with(|| {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        char::from(b'!' + (state >> 40) as u8 % 90)
+    })
+    .take(1_800_000)
+    .collect();
+    let entry = |groups: &[&str], all: &[(&str, &str)]| KeePassEntry { groups: groups.iter().map(|g| g.to_string()).collect(), fields: fields(all) };
+    let odd = "пароль ' \" ]]> \0\u{1}\r\n end ";
+    let hard = [
+        entry(&[], &[("Title", "at the top"), ("Password", "first")]),
+        entry(&["acme"], &[("Title", "jira <&> \"x\""), ("UserName", " me\t"), ("Password", odd), ("Notes", "line 1\r\nline 2\n")]),
+        entry(&["acme"], &[("Title", "same"), ("Password", ""), ("URL", "https://x.example.com/?a=1&b=2")]),
+        entry(&["acme", "deep", "er"], &[("Title", "same"), ("Password", &long), ("key 🔑", "🔑")]),
+    ];
+    let file = write_keepass_file("KeyKnock", words, &hard, chrono::Local::now().fixed_offset()).unwrap();
+    // for a look with a KeePass app, see aidoc/working-rules.md
+    if let Some(keep) = std::env::var_os("KEYKNOCK_TEST_KDBX") {
+        std::fs::write(keep, &file).unwrap();
+    }
+    assert!(hard == *read_keepass_file(&file, words).unwrap());
+
+    // a program that shares no code with this one reads the same
+    let key = keepass::DatabaseKey::new().with_password(words);
+    let other = keepass::Database::open(&mut &file[..], key).unwrap();
+    let root = other.root();
+    let deep = root.group_by_path(&["acme", "deep", "er"]).unwrap();
+    assert!(deep.entry_by_name("same").unwrap().get_password() == Some(&long));
+    let acme = root.group_by_path(&["acme"]).unwrap();
+    let jira = acme.entry_by_name("jira <&> \"x\"").unwrap();
+    assert_eq!((Some(odd), Some(" me\t")), (jira.get_password(), jira.get_username()));
+    assert_eq!(Some("first"), root.entry_by_name("at the top").unwrap().get_password());
+
+    assert!(read_keepass_file(&file, "another password").is_err());
+    // a changed byte anywhere is noticed: in the header, its sums, a block, the last block
+    for at in [0, 14, 60, 200, 240, 400, file.len() / 2, file.len() - 1] {
+        let mut bad = file.clone();
+        bad[at] ^= 1;
+        assert!(read_keepass_file(&bad, words).is_err(), "{at}");
+    }
+    assert!(read_keepass_file(&file[..file.len() - 40], words).is_err());
+    let text = String::from_utf8_lossy(&file);
+    assert!(["jira", "same", "Password", "KeyKnock"].iter().all(|secret| !text.contains(secret)));
 }

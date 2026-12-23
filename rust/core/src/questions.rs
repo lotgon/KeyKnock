@@ -1,0 +1,308 @@
+//! The first read of a record by a program asks the owner, and the answer can be remembered. Lasting permissions are a
+//! record of KeyKnock in OpenBao, like the ask rules: no program may write it.
+
+use crate::gate::PERMISSIONS_PATH;
+use crate::{AccessEvent, AccessKind, Host, Permission, Reply, Result, company, log, setup};
+use chrono::{DateTime, FixedOffset, Local, TimeDelta};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::{sync::watch, time::Instant};
+use tokio_util::sync::CancellationToken;
+
+// A question waits until no more reads of the process have come for so long, but not longer than the second.
+const TOGETHER: Duration = Duration::from_millis(300);
+const TOGETHER_AT_MOST: Duration = Duration::from_millis(1500);
+const GRANT: TimeDelta = TimeDelta::hours(1);
+
+/// More than the owner can look through: the rest is refused without a question.
+pub(crate) const MOST_RECORDS: usize = 50;
+/// Questions at the same time, of one program and of all: nobody can cover the screen with windows.
+const MOST_OF_A_PROGRAM: usize = 5;
+const MOST_QUESTIONS: usize = 20;
+
+/// The owner's answer in the question window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    NoAnswer,
+    Deny,
+    Once,
+    SecretForAnHour,
+    /// Every record under the same first part of the name, such as acme/*.
+    CompanyForAnHour,
+    Always,
+}
+
+/// What the owner is asked about reads.
+#[derive(Debug)]
+pub struct ReadQuestion {
+    pub event: AccessEvent,
+    /// The records one program wants at the same moment: one answer for all of them.
+    pub records: Vec<String>,
+    /// An ask rule matches: these are asked about on every read, so there is no "always".
+    pub every_time: bool,
+    /// The program is known and the store can keep a lasting permission.
+    pub may_remember: bool,
+    /// Closed when the question needs no answer any more. Dropped without an answer: no answer.
+    pub reply: Reply<Answer>,
+}
+
+type Given = (Answer, Option<DateTime<FixedOffset>>);
+const NOTHING: Given = (Answer::NoAnswer, None);
+
+/// Reads of one process that came at the same moment.
+struct Batch {
+    app: String,
+    every_time: bool,
+    reads: Mutex<Vec<AccessEvent>>,
+    given: watch::Sender<Option<Given>>,
+    settled: CancellationToken,
+}
+
+#[derive(Default)]
+struct Waiting {
+    /// Process and kind of question → the reads that are still being collected.
+    collecting: HashMap<String, Arc<Batch>>,
+    /// Questions on the screen.
+    open: Vec<Arc<Batch>>,
+}
+
+#[derive(Default)]
+pub(crate) struct Questions {
+    waiting: Mutex<Waiting>,
+    /// Changed only while `Host::saved` is held.
+    permissions: Mutex<Vec<Permission>>,
+}
+
+/// What OpenBao has of the permissions.
+#[derive(Default)]
+pub(crate) struct Saved {
+    /// Whether the permissions here are those of OpenBao: only then may the whole list be written.
+    loaded: bool,
+    /// Taken back, but OpenBao did not take the new list yet.
+    taken_back: Vec<Permission>,
+}
+
+fn is_over(p: &Permission) -> bool {
+    p.until.is_some_and(|until| until <= Local::now())
+}
+
+impl Host {
+    /// What is allowed now, the lasting ones and those for an hour.
+    pub fn permissions(&self) -> Vec<Permission> {
+        let mut now = self.questions.permissions.lock().unwrap().clone();
+        now.retain(|p| !is_over(p));
+        now.sort_by(|a, b| (&a.app, &a.record).cmp(&(&b.app, &b.record)));
+        now
+    }
+
+    pub(crate) fn is_always(&self, e: &AccessEvent) -> bool {
+        self.questions.permissions.lock().unwrap().iter().any(|p| p.until.is_none() && p.covers(e))
+    }
+
+    fn for_an_hour(&self, e: &AccessEvent) -> Option<DateTime<FixedOffset>> {
+        self.questions.permissions.lock().unwrap().iter().filter(|p| p.covers(e)).filter_map(|p| p.until).max()
+    }
+
+    /// Records the question and the answer. An error means that this could not be recorded, so: no.
+    /// `asker`: reads with the same one that come at the same moment are one question.
+    pub(crate) async fn decide(self: &Arc<Self>, request: AccessEvent, asker: &str, every_time: bool) -> Result<AccessKind> {
+        if let Some(until) = self.for_an_hour(&request) {
+            return self.record(AccessEvent { until: Some(until), ..request.now(AccessKind::AllowedByGrant) });
+        }
+        let mut given = self.ask_together(request.clone(), asker, every_time); // first: writing the history takes a while when many reads come at once
+        self.record(request.clone())?;
+        let (answer, until) = given.wait_for(Option::is_some).await.map_or(NOTHING, |given| given.unwrap_or(NOTHING));
+        let kind = match answer {
+            Answer::NoAnswer => AccessKind::NoAnswer,
+            Answer::Deny => AccessKind::Denied,
+            _ => AccessKind::Allowed,
+        };
+        self.record(AccessEvent { until, always: answer == Answer::Always, ..request.now(kind) })
+    }
+
+    fn ask_together(self: &Arc<Self>, request: AccessEvent, asker: &str, every_time: bool) -> watch::Receiver<Option<Given>> {
+        let key = format!("{}|{every_time}|{asker}", request.who);
+        let mut waiting = self.questions.waiting.lock().unwrap();
+        let too_many = match waiting.collecting.get(&key) {
+            Some(batch) => {
+                let reads = batch.reads.lock().unwrap();
+                let records: HashSet<_> = reads.iter().map(|r| &r.secret).collect();
+                records.len() >= MOST_RECORDS && !records.contains(&request.secret)
+            }
+            None => {
+                let all = || waiting.collecting.values().chain(&waiting.open);
+                all().count() >= MOST_QUESTIONS || all().filter(|b| b.app == request.app).count() >= MOST_OF_A_PROGRAM
+            }
+        };
+        if too_many {
+            log::warn(&format!("Too many questions at once, refused: {} for {}", request.secret, request.app));
+            return watch::Sender::new(Some(NOTHING)).subscribe();
+        }
+        let batch = waiting.collecting.entry(key.clone()).or_insert_with(|| {
+            let batch = Arc::new(Batch { app: request.app.clone(), every_time, reads: Mutex::default(), given: watch::Sender::new(None), settled: CancellationToken::new() });
+            let (host, mine) = (self.clone(), batch.clone());
+            tokio::spawn(async move {
+                // whatever happens in it, the reads that wait get an answer
+                let asking = tokio::spawn(host.clone().ask_soon(key.clone(), mine.clone())).await;
+                let given = asking.unwrap_or_else(|x| {
+                    log::error("A question failed", &x);
+                    NOTHING
+                });
+                let mut waiting = host.questions.waiting.lock().unwrap();
+                waiting.collecting.retain(|_, b| !Arc::ptr_eq(b, &mine));
+                waiting.open.retain(|b| !Arc::ptr_eq(b, &mine));
+                mine.given.send_replace(Some(given));
+            });
+            batch
+        });
+        batch.reads.lock().unwrap().push(request);
+        batch.given.subscribe()
+    }
+
+    async fn ask_soon(self: Arc<Self>, key: String, batch: Arc<Batch>) -> Given {
+        let end = Instant::now() + TOGETHER_AT_MOST;
+        let mut count = 0;
+        let reads = loop {
+            tokio::time::sleep(TOGETHER).await;
+            let mut waiting = self.questions.waiting.lock().unwrap();
+            let reads = batch.reads.lock().unwrap();
+            if reads.len() == count || Instant::now() >= end {
+                waiting.collecting.remove(&key);
+                waiting.open.push(batch.clone());
+                break reads.clone();
+            }
+            count = reads.len();
+        };
+        let first = &reads[0];
+        let known = !first.app.is_empty();
+        let mut answer = Answer::NoAnswer;
+        // the answer to another question may have come while this one was collected
+        if !self.is_settled(&batch) {
+            let mut records: Vec<_> = reads.iter().map(|r| r.secret.clone()).collect();
+            records.sort();
+            records.dedup();
+            let (reply, replied) = Reply::new();
+            self.ui.ask(ReadQuestion { event: first.clone(), records, every_time: batch.every_time, may_remember: known && self.may_remember(), reply });
+            tokio::select! {
+                replied = replied => answer = replied.unwrap_or(Answer::NoAnswer),
+                _ = tokio::time::sleep(self.answer_time()) => {}
+                _ = batch.settled.cancelled() => {}
+            }
+        }
+        if answer == Answer::NoAnswer && self.is_settled(&batch) {
+            answer = Answer::Once;
+        }
+        // the window does not offer these, and they would hold for more than was asked
+        let lasts = !matches!(answer, Answer::NoAnswer | Answer::Deny | Answer::Once);
+        if lasts && !known || answer == Answer::Always && (batch.every_time || !self.may_remember()) {
+            answer = Answer::Once;
+        }
+        let until = matches!(answer, Answer::SecretForAnHour | Answer::CompanyForAnHour).then(|| Local::now().fixed_offset() + GRANT);
+        if until.is_some() || answer == Answer::Always {
+            let records = reads.iter().map(|r| if answer == Answer::CompanyForAnHour { company(&r.secret) } else { r.secret.clone() });
+            if let Err(x) = self.remember(first, records.collect(), until).await {
+                log::error("A permission could not be saved", &x);
+                self.ui.problem(&format!("The permission could not be saved, so it holds only once: {x}"));
+                return (Answer::Once, None);
+            }
+        }
+        (answer, until)
+    }
+
+    fn is_settled(&self, batch: &Batch) -> bool {
+        batch.reads.lock().unwrap().iter().all(|r| self.for_an_hour(r).is_some() || !batch.every_time && self.is_always(r))
+    }
+
+    async fn remember(&self, e: &AccessEvent, records: Vec<String>, until: Option<DateTime<FixedOffset>>) -> Result<()> {
+        {
+            let mut saved = self.saved.lock().await;
+            if until.is_none() && !saved.loaded {
+                self.reload_permissions(&mut saved).await?;
+            }
+            let mut next = self.permissions();
+            for record in records {
+                let new = Permission { who: e.who.clone(), app: e.app.clone(), record, since: Local::now().fixed_offset(), until };
+                next.retain(|p| !p.is_same(&new));
+                next.push(new);
+            }
+            if until.is_none() {
+                self.save_permissions(e, &next, &mut saved).await?;
+            }
+            *self.questions.permissions.lock().unwrap() = next;
+        }
+        // the same program may have asked again meanwhile, in a window of its own
+        let open = self.questions.waiting.lock().unwrap().open.clone();
+        open.iter().filter(|b| self.is_settled(b)).for_each(|b| b.settled.cancel());
+        Ok(())
+    }
+
+    /// The next read asks again. What the program got before stays known to it.
+    pub async fn take_back(&self, permission: &Permission) -> Result<()> {
+        let mut saved = self.saved.lock().await;
+        let next = {
+            let mut now = self.questions.permissions.lock().unwrap();
+            if !now.iter().any(|p| p.is_same(permission)) {
+                return Ok(());
+            }
+            now.retain(|p| !p.is_same(permission)); // holds at once, whatever happens to the list in OpenBao
+            now.clone()
+        };
+        let e = AccessEvent { app: permission.app.clone(), ..AccessEvent::new(AccessKind::TakenBack, &permission.who, &permission.record) };
+        if permission.until.is_none() {
+            saved.taken_back.push(permission.clone());
+        }
+        self.record(e.clone())?;
+        if permission.until.is_none() { self.save_permissions(&e, &next, &mut saved).await } else { Ok(()) }
+    }
+
+    async fn save_permissions(&self, e: &AccessEvent, all: &[Permission], saved: &mut Saved) -> Result<()> {
+        let (bao, run) = self.begin_own(e, [PERMISSIONS_PATH.into()]).await?;
+        let written = setup::write_permissions(&bao, all).await;
+        run.end(bao).await;
+        written?;
+        saved.taken_back.clear();
+        Ok(())
+    }
+
+    /// The permissions as OpenBao has them; the owner may have changed them on its page.
+    pub(crate) async fn reload_permissions(&self, saved: &mut Saved) -> Result<()> {
+        if !self.may_remember() {
+            return Ok(());
+        }
+        let mut lasting = self.tray(|bao| async move { setup::read_permissions(&bao).await }).await?;
+        let count = lasting.len();
+        lasting.retain(|p| !saved.taken_back.iter().any(|t| t.is_same(p)));
+        if lasting.len() == count {
+            saved.taken_back.clear();
+        } else if let Err(x) = self.save_permissions(&AccessEvent::new(AccessKind::TakenBack, "permissions", ""), &lasting, saved).await {
+            log::error("A permission that was taken back is still in OpenBao; KeyKnock does not go by it and tries again", &x);
+        }
+        let before = {
+            let mut now = self.questions.permissions.lock().unwrap();
+            let (hour, before): (Vec<_>, Vec<_>) = now.drain(..).partition(|p| p.until.is_some());
+            *now = lasting.iter().cloned().chain(hour).collect();
+            before
+        };
+        if !std::mem::replace(&mut saved.loaded, true) {
+            log::info(&format!("Permissions: {}", lasting.len()));
+            return Ok(());
+        }
+        for p in before.iter().filter(|b| !lasting.iter().any(|p| p.is_same(b))) {
+            self.record(AccessEvent { app: p.app.clone(), ..AccessEvent::new(AccessKind::TakenBack, &p.who, &p.record) })?;
+        }
+        for p in lasting.iter().filter(|p| !before.iter().any(|b| b.is_same(p))) {
+            self.record(AccessEvent::new(AccessKind::Admin, "permissions", &format!("added {} for {}", p.record, p.app)))?;
+        }
+        Ok(())
+    }
+
+    fn may_remember(&self) -> bool {
+        self.may_remember.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// A little more than the window has, so that a click in the last second counts.
+    pub(crate) fn answer_time(&self) -> Duration {
+        Duration::from_secs(self.settings.answer_seconds + 5)
+    }
+}

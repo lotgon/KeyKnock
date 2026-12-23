@@ -1,0 +1,341 @@
+//! The door for programs: kk → KeyKnock → OpenBao. KeyKnock keeps the login, looks who asks, decides, and only then reads.
+//! Nothing of it depends on the audit hook, so it works for an OpenBao that somebody else runs too (issue 37). Our own
+//! OpenBao keeps the hook as a second lock: it lets through what was decided here, and decides by itself about everybody
+//! who goes around the door.
+//!
+//! Both sides know the key of the door, which only this user can read. KeyKnock proves that it knows it first: while KeyKnock is
+//! closed, anybody can take its port, and must get neither the key nor a new password.
+
+use crate::data_folder::new_password;
+use crate::host::{may_pass, same};
+use crate::questions::MOST_RECORDS;
+use crate::setup::{self, Fields, client_secret};
+use crate::{AccessEvent, AccessKind, BaoClient, Caller, Change, ChangeOutcome, DataFolder, Error, Host, Result, SecretRef, one_line};
+use axum::extract::{ConnectInfo, Request, State};
+use axum::http::StatusCode;
+use axum::middleware::{Next, from_fn_with_state};
+use axum::response::{IntoResponse, Response};
+use axum::{Json, Router, routing::post};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use futures_util::future::try_join_all;
+use hmac::{Hmac, KeyInit, Mac};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use sha2::Sha256;
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+use zeroize::Zeroizing;
+
+/// A web page can not send this header, and another user of this computer can not read the key for it.
+const DOOR_HEADER: &str = "X-KeyKnock-Door";
+const DOOR_SECRET: &str = "door";
+
+/// Who wants something and what for. `why`, `program` and `folder` are what the program says; KeyKnock shows them and does
+/// not go by them.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Order {
+    /// The account in OpenBao, usually [`setup::DEFAULT_CLIENT`].
+    pub client: String,
+    pub why: String,
+    pub program: String,
+    pub folder: String,
+}
+
+impl Order {
+    pub(crate) fn event(&self, kind: AccessKind, secret: &str) -> AccessEvent {
+        AccessEvent {
+            program: one_line(&self.program),
+            why: one_line(&self.why),
+            folder: one_line(&self.folder),
+            request_id: Some(new_password()[..32].to_owned()),
+            ..AccessEvent::new(kind, &one_line(&self.client), secret)
+        }
+    }
+}
+
+/// All values, or none and why. The names are those that were asked for, such as "acme/jira-viewer#password".
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReadOutcome {
+    Values(BTreeMap<String, Zeroizing<String>>),
+    /// There is no such record or field.
+    Missing(Vec<String>),
+    /// OpenBao does not let this account read these records.
+    NotAllowed(Vec<String>),
+    /// The owner or KeyKnock said no, or nobody answered: the record and what happened.
+    Refused(Vec<(String, AccessKind)>),
+}
+
+/// What a variable of keyknock.env points to on this computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VarState {
+    Present,
+    MissingRecord,
+    MissingField,
+    NotAllowed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VarCheck {
+    pub state: VarState,
+    /// An ask rule matches: the owner is asked on every read.
+    pub asks: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ReadRequest {
+    order: Order,
+    secrets: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ChangeRequest {
+    order: Order,
+    changes: Vec<Change>,
+}
+
+// ---- KeyKnock's side -----------------------------------------------------------------------------
+
+/// The key is a new one for every run.
+pub(crate) fn routes(data: &DataFolder) -> Result<Router<Arc<Host>>> {
+    let key = Arc::new(new_password());
+    data.save_secret(DOOR_SECRET, &key)?;
+    Ok(Router::new()
+        .route("/read", post(read))
+        .route("/check", post(check))
+        .route("/list", post(list))
+        .route("/rules", post(rules))
+        .route("/change", post(change))
+        .route("/backup", post(backup))
+        .route_layer(from_fn_with_state(key.clone(), only_with_key))
+        .route("/hello", post(async move |question: String| proof(&key, &question))))
+}
+
+/// KeyKnock's answer to a random text.
+fn proof(key: &str, question: &str) -> String {
+    let mut hmac = Hmac::<Sha256>::new_from_slice(key.as_bytes()).expect("HMAC takes a key of any length");
+    hmac.update(b"KEYKNOCK-DOOR-1 ");
+    hmac.update(question.as_bytes());
+    STANDARD.encode(hmac.finalize().into_bytes())
+}
+
+async fn only_with_key(State(key): State<Arc<Zeroizing<String>>>, request: Request, next: Next) -> Response {
+    match request.headers().get(DOOR_HEADER) {
+        Some(given) if same(given.as_bytes(), key.as_bytes()) => next.run(request).await,
+        _ => (StatusCode::UNAUTHORIZED, "the key of the door is missing").into_response(),
+    }
+}
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let status = match self {
+            Error::BadInput(_) | Error::BadRecordName(_) => StatusCode::BAD_REQUEST,
+            _ => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        (status, self.to_string()).into_response()
+    }
+}
+
+async fn read(State(host): State<Arc<Host>>, ConnectInfo(from): ConnectInfo<SocketAddr>, Json(wanted): Json<ReadRequest>) -> Result<Json<ReadOutcome>> {
+    // a task of its own: when the program ends meanwhile, the question and its line in the history still come to an end
+    tokio::spawn(async move { host.read_for(&wanted.order, &wanted.secrets, from).await }).await?.map(Json)
+}
+
+async fn check(State(host): State<Arc<Host>>, Json(wanted): Json<ReadRequest>) -> Result<Json<Vec<VarCheck>>> {
+    let bao = host.login_of(&wanted.order.client, &wanted.order.event(AccessKind::Read, "")).await?;
+    let mut known = BTreeMap::new();
+    let mut result = vec![];
+    for secret in &wanted.secrets {
+        let secret: SecretRef = secret.parse()?;
+        if !known.contains_key(&secret.name) {
+            known.insert(secret.name.clone(), setup::fields(&bao, &secret.name).await?);
+        }
+        let state = match &known[&secret.name] {
+            Fields::NotAllowed => VarState::NotAllowed,
+            Fields::Missing => VarState::MissingRecord,
+            Fields::Names(names) if names.contains(&secret.field) => VarState::Present,
+            Fields::Names(_) => VarState::MissingField,
+        };
+        result.push(VarCheck { state, asks: host.asks_every_time(&secret.name).await });
+    }
+    Ok(Json(result))
+}
+
+async fn list(State(host): State<Arc<Host>>, Json(order): Json<Order>) -> Result<Json<Vec<String>>> {
+    let bao = host.login_of(&order.client, &order.event(AccessKind::Read, "")).await?;
+    setup::list_secrets(&bao).await.map(Json)
+}
+
+async fn rules(State(host): State<Arc<Host>>) -> Result<Json<Vec<String>>> {
+    host.reload_rules().await.map(Json)
+}
+
+async fn change(State(host): State<Arc<Host>>, ConnectInfo(from): ConnectInfo<SocketAddr>, Json(wanted): Json<ChangeRequest>) -> Result<Json<ChangeOutcome>> {
+    // who gives up while others are asked about does not get a window later
+    let turn = host.changing.clone().lock_owned().await;
+    tokio::spawn(async move {
+        let _turn = turn;
+        host.password_of(&wanted.order.client)?;
+        let caller = host.find_door_caller(from).await?;
+        host.carry_out(&wanted.order, wanted.changes, &caller).await
+    })
+    .await?
+    .map(Json)
+}
+
+async fn backup(State(host): State<Arc<Host>>) -> Result<Json<String>> {
+    tokio::spawn(async move { host.backup_now(false).await }).await?.map(Json)
+}
+
+impl Host {
+    async fn find_door_caller(&self, from: SocketAddr) -> Result<Caller> {
+        let server = self.settings.hook_port;
+        let client = if let SocketAddr::V4(client) = from { Some(client) } else { None };
+        Ok(tokio::task::spawn_blocking(move || Caller::find(client, server)).await?)
+    }
+
+    /// The name of the client is shown to the owner and is a part of a path, so nothing goes on with one that is none.
+    fn password_of(&self, client: &str) -> Result<Zeroizing<String>> {
+        let name = client_secret(client);
+        if client.is_empty() || client.contains(|c: char| !c.is_ascii_alphanumeric() && c != '-') || !self.data.has_secret(&name) {
+            return Err(Error::BadInput(format!("no client '{}'", one_line(client))));
+        }
+        self.data.load_secret(&name)
+    }
+
+    async fn login_of(&self, client: &str, e: &AccessEvent) -> Result<BaoClient> {
+        let password = self.password_of(client)?;
+        let mut bao = BaoClient::for_order(self.settings.address(), e);
+        self.login(&mut bao, client, &password).await?;
+        Ok(bao)
+    }
+
+    async fn read_for(self: &Arc<Self>, order: &Order, secrets: &[String], from: SocketAddr) -> Result<ReadOutcome> {
+        let mut records: BTreeMap<String, Vec<SecretRef>> = BTreeMap::new();
+        for secret in secrets {
+            let secret: SecretRef = secret.parse()?;
+            records.entry(secret.name.clone()).or_default().push(secret);
+        }
+        if records.len() > MOST_RECORDS {
+            return Err(Error::BadInput(format!("more than {MOST_RECORDS} records at once")));
+        }
+        let plain = |s: &SecretRef| format!("{}#{}", s.name, s.field);
+        let mut bao = self.login_of(&order.client, &order.event(AccessKind::Read, "")).await?;
+
+        // what can not be read anyway is said before anybody is asked
+        let (mut missing, mut not_allowed) = (vec![], vec![]);
+        for (record, wanted) in &records {
+            match setup::fields(&bao, record).await? {
+                Fields::NotAllowed => not_allowed.push(record.clone()),
+                Fields::Missing => missing.extend(wanted.iter().map(plain)),
+                Fields::Names(names) => missing.extend(wanted.iter().filter(|s| !names.contains(&s.field)).map(plain)),
+            }
+        }
+        if !not_allowed.is_empty() {
+            return Ok(ReadOutcome::NotAllowed(not_allowed));
+        }
+        if !missing.is_empty() {
+            return Ok(ReadOutcome::Missing(missing));
+        }
+
+        let caller = self.find_door_caller(from).await?;
+        let asker = caller.pid.map_or(from.to_string(), |pid| pid.to_string());
+        let decide = async |record: &String| {
+            let e = order.event(AccessKind::Ask, record).by(&caller);
+            let every_time = self.asks_every_time(record).await;
+            let kind = if !every_time && self.is_always(&e) { AccessKind::Allowed } else { self.decide(e.clone(), &asker, every_time).await? };
+            Ok::<_, Error>((e, kind))
+        };
+        let decided = try_join_all(records.keys().map(decide)).await?;
+        let refused: Vec<_> = decided.iter().filter(|(_, kind)| !may_pass(*kind)).map(|(e, kind)| (e.secret.clone(), *kind)).collect();
+        if !refused.is_empty() {
+            return Ok(ReadOutcome::Refused(refused));
+        }
+
+        let mut values = BTreeMap::new();
+        for (e, _) in decided {
+            let run = self.mark(&mut bao, &e, [format!("secrets/data/{}", e.secret)]);
+            let read = setup::read_secret(&bao, &e.secret).await;
+            drop(run);
+            let mut fields = read?.unwrap_or_default();
+            for secret in &records[&e.secret] {
+                match fields.remove(&secret.field) {
+                    Some(value) => drop(values.insert(plain(secret), value)),
+                    None if values.contains_key(&plain(secret)) => {} // asked for twice
+                    None => return Ok(ReadOutcome::Missing(vec![plain(secret)])),
+                }
+            }
+        }
+        bao.logout().await;
+        Ok(ReadOutcome::Values(values))
+    }
+}
+
+// ---- the program's side ----------------------------------------------------------------------------
+
+/// What a program of this user (kk) can ask a running KeyKnock for.
+pub struct Door {
+    http: reqwest::Client,
+    address: String,
+    key: Zeroizing<String>,
+}
+
+impl Door {
+    pub fn new(data: &DataFolder) -> Result<Door> {
+        if !data.has_secret(DOOR_SECRET) {
+            return Err(Error::State(format!("KeyKnock is not set up in {}", data.root().display())));
+        }
+        Ok(Door {
+            http: reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(600)).build()?,
+            address: format!("http://127.0.0.1:{}", data.load_settings()?.hook_port),
+            key: data.load_secret(DOOR_SECRET)?,
+        })
+    }
+
+    async fn call<T: DeserializeOwned>(&self, what: &str, body: &impl Serialize) -> Result<T> {
+        let failed = |x: reqwest::Error| if x.is_connect() { Error::Connection("KeyKnock does not run".into()) } else { x.into() };
+        let question = new_password();
+        let hello = self.http.post(format!("{}/hello", self.address)).timeout(Duration::from_secs(10)).body(question.to_string());
+        let answer = hello.send().await.map_err(failed)?.bytes().await?;
+        if !same(&answer, proof(&self.key, &question).as_bytes()) {
+            return Err(Error::State(format!("another program than KeyKnock answers at {}", self.address)));
+        }
+        let request = self.http.post(format!("{}/{what}", self.address)).header(DOOR_HEADER, self.key.as_str()).json(body);
+        let response = request.send().await.map_err(failed)?;
+        match response.status() {
+            StatusCode::OK => Ok(response.json().await?),
+            StatusCode::BAD_REQUEST => Err(Error::BadInput(response.text().await?)),
+            _ => Err(Error::State(response.text().await?)),
+        }
+    }
+
+    /// Waits for the owner's answer when there is a question. `secrets`: such as "acme/jira-viewer#password".
+    pub async fn read(&self, order: &Order, secrets: &[String]) -> Result<ReadOutcome> {
+        self.call("read", &ReadRequest { order: order.clone(), secrets: secrets.into() }).await
+    }
+
+    /// Reads no value, so nothing is shown to the owner and nothing is asked. In the order of `secrets`.
+    pub async fn check(&self, order: &Order, secrets: &[String]) -> Result<Vec<VarCheck>> {
+        self.call("check", &ReadRequest { order: order.clone(), secrets: secrets.into() }).await
+    }
+
+    /// The names of all records.
+    pub async fn list(&self, order: &Order) -> Result<Vec<String>> {
+        self.call("list", order).await
+    }
+
+    /// The ask rules.
+    pub async fn rules(&self) -> Result<Vec<String>> {
+        self.call("rules", &()).await
+    }
+
+    /// Waits for the owner's answer.
+    pub async fn change(&self, order: &Order, changes: &[Change]) -> Result<ChangeOutcome> {
+        self.call("change", &ChangeRequest { order: order.clone(), changes: changes.into() }).await
+    }
+
+    /// Makes a backup now. Returns its file.
+    pub async fn backup(&self) -> Result<String> {
+        self.call("backup", &()).await
+    }
+}
