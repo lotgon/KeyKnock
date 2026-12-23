@@ -88,6 +88,29 @@ public static partial class EnvFile
         return output.ToString().TrimEnd('\n') + "\n";
     }
 
+    /// <summary>Lines whose value can not be moved safely. They are named by number only: such a line may be a part of a secret.</summary>
+    public static List<string> UnclearLines(string text)
+    {
+        var result = new List<string>();
+        var number = 0;
+        foreach (var raw in text.Split('\n'))
+        {
+            number++;
+            var line = raw.Trim().TrimStart('\ufeff');
+            if (line.Length == 0 || line[0] == '#') continue;
+            if (ParseLine(line) is not { } e) { result.Add($"line {number} is not NAME=VALUE"); continue; }
+            var value = line[(line.IndexOf('=') + 1)..].Trim();
+            if (value.Length == 0 || value[0] is not ('"' or '\'' or '`')) continue;
+            var close = value.IndexOf(value[0], 1);
+            if (close < 0) { result.Add($"line {number} opens a quote that it does not close"); break; } // the next lines belong to the value
+            var rest = value[(close + 1)..].Trim();
+            if (rest.Length > 0 && rest[0] != '#') result.Add($"line {number} goes on after the closing quote");
+            else if (value[0] == '`') result.Add($"line {number} has a value in ` quotes");
+            else if (value[0] == '"' && value[..close].Contains('\\') && LooksSecret(e.Key)) result.Add($"line {number} has a backslash in double quotes, which programs read in different ways");
+        }
+        return result;
+    }
+
     /// <summary>True when the name says the value is a password, a token or a key.</summary>
     public static bool LooksSecret(string key) => SecretWord().IsMatch(key);
 

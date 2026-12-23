@@ -286,6 +286,9 @@ static partial class Cli
         var target = Path.GetFullPath(o["--out"] ?? Path.Combine(Path.GetDirectoryName(source)!, EnvFile.DefaultName));
         if (File.Exists(target)) throw new UsageException($"{target} already exists");
         _ = SecretRef.Parse(to + "/x"); // checks the name
+        if (EnvFile.UnclearLines(File.ReadAllText(source)) is { Count: > 0 } unclear)
+            throw new UsageException($"nothing was changed, {source} has values that can not be moved safely:\n  {string.Join("\n  ", unclear)}\n"
+                + "Store such a value yourself through a pipe into 'kk set <company/service>', take it out of the file, and import the rest.");
 
         var (owner, _) = await Account(data, settings, o["--as"]);
         using var _1 = owner;

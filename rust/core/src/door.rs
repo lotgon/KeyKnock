@@ -82,6 +82,16 @@ pub struct VarCheck {
     pub asks: bool,
 }
 
+/// A record without its values.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordInfo {
+    pub name: String,
+    /// Empty when the account may not look at the record, or when its name is none KeyKnock could read.
+    pub fields: Vec<String>,
+    /// An ask rule matches: the owner is asked on every read.
+    pub asks: bool,
+}
+
 #[derive(Serialize, Deserialize)]
 struct ReadRequest {
     order: Order,
@@ -148,11 +158,11 @@ async fn check(State(host): State<Arc<Host>>, Json(wanted): Json<ReadRequest>) -
     checked.map(Json)
 }
 
-async fn list(State(host): State<Arc<Host>>, Json(order): Json<Order>) -> Result<Json<Vec<String>>> {
+async fn list(State(host): State<Arc<Host>>, Json(order): Json<Order>) -> Result<Json<Vec<RecordInfo>>> {
     let mut bao = host.login_of(&order.client, &order.event(AccessKind::Read, "")).await?;
-    let names = setup::list_secrets(&bao).await;
+    let records = host.list_with(&bao).await;
     bao.logout().await;
-    names.map(Json)
+    records.map(Json)
 }
 
 async fn rules(State(host): State<Arc<Host>>) -> Result<Json<Vec<String>>> {
@@ -187,7 +197,7 @@ impl Host {
     fn password_of(&self, client: &str) -> Result<Zeroizing<String>> {
         let name = client_secret(client);
         if client.is_empty() || client.contains(|c: char| !c.is_ascii_alphanumeric() && c != '-') || !self.data.has_secret(&name) {
-            return Err(Error::BadInput(format!("no client '{}'", one_line(client))));
+            return Err(Error::BadInput(format!("no client '{}' on this computer: create it with 'kk client set'", one_line(client))));
         }
         self.data.load_secret(&name)
     }
@@ -218,14 +228,22 @@ impl Host {
         Ok(result)
     }
 
+    async fn list_with(&self, bao: &BaoClient) -> Result<Vec<RecordInfo>> {
+        let mut result = vec![];
+        for name in setup::list_secrets(bao).await? {
+            // the owner can make any name on the OpenBao page, and an odd one would be a path to something else
+            let fields = if name.parse::<SecretRef>().is_ok() { setup::fields(bao, &name).await? } else { Fields::Missing };
+            let fields = if let Fields::Names(fields) = fields { fields } else { vec![] };
+            result.push(RecordInfo { asks: self.asks_every_time(&name).await, name, fields });
+        }
+        Ok(result)
+    }
+
     async fn read_for(self: &Arc<Self>, order: &Order, secrets: &[String], from: SocketAddr) -> Result<ReadOutcome> {
         let mut records: BTreeMap<String, Vec<SecretRef>> = BTreeMap::new();
         for secret in secrets {
             let secret: SecretRef = secret.parse()?;
             records.entry(secret.name.clone()).or_default().push(secret);
-        }
-        if records.len() > MOST_RECORDS {
-            return Err(Error::BadInput(format!("more than {MOST_RECORDS} records at once")));
         }
         let mut bao = self.login_of(&order.client, &order.event(AccessKind::Read, "")).await?;
         let outcome = self.read_with(&mut bao, order, &records, from).await;
@@ -260,7 +278,14 @@ impl Host {
             let kind = if !every_time && self.is_always(&e) { AccessKind::Allowed } else { self.decide(e.clone(), &asker, every_time).await? };
             Ok::<_, Error>((e, kind))
         };
-        let decided = try_join_all(records.keys().map(decide)).await?;
+        let mut decided = vec![];
+        // more would not fit into one window: the next question comes when this one is allowed
+        for some in records.keys().collect::<Vec<_>>().chunks(MOST_RECORDS) {
+            decided.extend(try_join_all(some.iter().map(|record| decide(record))).await?);
+            if decided.iter().any(|(_, kind)| !may_pass(*kind)) {
+                break;
+            }
+        }
         let refused: Vec<_> = decided.iter().filter(|(_, kind)| !may_pass(*kind)).map(|(e, kind)| (e.secret.clone(), *kind)).collect();
         if !refused.is_empty() {
             return Ok(ReadOutcome::Refused(refused));
@@ -286,6 +311,10 @@ impl Host {
 
 // ---- the program's side ----------------------------------------------------------------------------
 
+fn not_running() -> Error {
+    Error::Connection("KeyKnock does not run, start it first".into())
+}
+
 /// What a program of this user (kk) can ask a running KeyKnock for.
 pub struct Door {
     http: reqwest::Client,
@@ -295,8 +324,11 @@ pub struct Door {
 
 impl Door {
     pub fn new(data: &DataFolder) -> Result<Door> {
+        if !data.is_set_up() {
+            return Err(Error::BadInput(format!("KeyKnock is not set up in {}: run 'kk setup'", data.root().display())));
+        }
         if !data.has_secret(DOOR_SECRET) {
-            return Err(Error::State(format!("KeyKnock is not set up in {}", data.root().display())));
+            return Err(not_running()); // the first start makes the key
         }
         Ok(Door {
             http: reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(600)).build()?,
@@ -306,19 +338,22 @@ impl Door {
     }
 
     async fn call<T: DeserializeOwned>(&self, what: &str, body: &impl Serialize) -> Result<T> {
-        let failed = |x: reqwest::Error| if x.is_connect() { Error::Connection("KeyKnock does not run".into()) } else { x.into() };
+        let failed = |x: reqwest::Error| match x.is_connect() {
+            true => not_running(),
+            false => Error::Connection(format!("KeyKnock stopped answering, its history says what was done ({})", Error::from(x))),
+        };
         let question = new_password();
         let hello = self.http.post(format!("{}/hello", self.address)).timeout(Duration::from_secs(10)).body(question.to_string());
-        let answer = hello.send().await.map_err(failed)?.bytes().await?;
+        let answer = hello.send().await.map_err(failed)?.bytes().await.map_err(failed)?;
         if !same(&answer, proof(&self.key, &question).as_bytes()) {
             return Err(Error::State(format!("another program than KeyKnock answers at {}", self.address)));
         }
         let request = self.http.post(format!("{}/{what}", self.address)).header(DOOR_HEADER, self.key.as_str()).json(body);
         let response = request.send().await.map_err(failed)?;
         match response.status() {
-            StatusCode::OK => Ok(response.json().await?),
-            StatusCode::BAD_REQUEST => Err(Error::BadInput(response.text().await?)),
-            _ => Err(Error::State(response.text().await?)),
+            StatusCode::OK => response.json().await.map_err(failed),
+            StatusCode::BAD_REQUEST => Err(Error::BadInput(response.text().await.map_err(failed)?)),
+            _ => Err(Error::State(response.text().await.map_err(failed)?)),
         }
     }
 
@@ -332,8 +367,8 @@ impl Door {
         self.call("check", &ReadRequest { order: order.clone(), secrets: secrets.into() }).await
     }
 
-    /// The names of all records.
-    pub async fn list(&self, order: &Order) -> Result<Vec<String>> {
+    /// All records.
+    pub async fn list(&self, order: &Order) -> Result<Vec<RecordInfo>> {
         self.call("list", order).await
     }
 

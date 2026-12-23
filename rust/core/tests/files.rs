@@ -29,6 +29,19 @@ fn line(key: &str, value: &str, comment: &str) -> EnvLine {
 }
 
 #[test]
+fn lines_that_can_not_be_moved_are_named_by_number_only() {
+    assert!(unclear_env_lines("\u{feff}# it's fine\n\nexport A=\"two words\" # note\r\nB='x\\y'\nC=it's\nFOLDER=\"C:\\x\"\nD_KEY=\"\"\n").is_empty());
+    let expected = [
+        "line 1 is not NAME=VALUE",
+        "line 2 goes on after the closing quote",
+        "line 3 has a backslash in double quotes, which programs read in different ways",
+        "line 4 has a value in ` quotes",
+        "line 5 opens a quote that it does not close",
+    ];
+    assert_eq!(expected, *unclear_env_lines("fake body\nA_KEY=\"fake\\\"quote\"\nB_KEY=\"fa\\nke\"\nC=`x`\nD_KEY=\"-----BEGIN\nFAKEBODY==\n-----END\"\n"));
+}
+
+#[test]
 fn parses_what_env_files_usually_hold() {
     let text = "# comment\nexport A=1\nB=\"two words\"\nC='x#y'\nD=plain # note\n\nbad line\nE=\n\"=x\nÄ=y\nF='open\nG=\"a\" # b\n\u{feff}";
     let expected = [

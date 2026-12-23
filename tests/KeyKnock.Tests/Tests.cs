@@ -127,6 +127,15 @@ public class EnvFileTests
         Assert.Equal("# Jira\nJIRA_URL=https://jira.example.com\nJIRA_PASSWORD=kk:acme/jira-viewer#password  # old one\n\n# end\n", result);
     }
 
+    [Fact]
+    public void Lines_that_can_not_be_moved_are_named_by_number_only()
+    {
+        Assert.Empty(EnvFile.UnclearLines("\ufeff# it's fine\n\nexport A=\"two words\" # note\r\nB='x\\y'\nC=it's\nFOLDER=\"C:\\x\"\nD_KEY=\"\"\n"));
+        Assert.Equal(["line 1 is not NAME=VALUE", "line 2 goes on after the closing quote", "line 3 has a backslash in double quotes, which programs read in different ways",
+            "line 4 has a value in ` quotes", "line 5 opens a quote that it does not close"],
+            EnvFile.UnclearLines("fake body\nA_KEY=\"fake\\\"quote\"\nB_KEY=\"fa\\nke\"\nC=`x`\nD_KEY=\"-----BEGIN\nFAKEBODY==\n-----END\"\n"));
+    }
+
     [Theory]
     [InlineData("JIRA_PASSWORD", true)]
     [InlineData("GITLAB_TOKEN", true)]
@@ -914,6 +923,14 @@ public class WithRealOpenBao
         Directory.CreateDirectory(projects);
         var env = Path.Combine(projects, ".env");
         File.WriteAllText(env, "URL=https://x.example.com\nONE_TOKEN=fake-import-1\nTWO_TOKEN=fake-import-2\nSAME_TOKEN=fake-gitlab-token\n");
+        var broken = Path.Combine(projects, "broken.env");
+        File.WriteAllText(broken, "A_TOKEN=fake-import-1\nB_KEY=\"-----BEGIN\nFAKEBODY==\n-----END\"\n");
+        var refusal = await Kk("import", broken, "--to", "imported", "--out", Path.Combine(projects, "broken-out.env"));
+        Assert.Equal(2, refusal.Code);
+        Assert.Contains("line 2 opens a quote", refusal.Output);
+        Assert.DoesNotContain("FAKEBODY", refusal.Output);
+        Assert.Empty(questions);
+        Assert.False(File.Exists(Path.Combine(projects, "broken-out.env")));
         var import = await Kk("import", env, "--to", "imported", "--out", Path.Combine(projects, "imported.env"));
         Assert.Equal(0, import.Code);
         Assert.Contains("Not compared", import.Output);

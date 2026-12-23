@@ -17,7 +17,7 @@ Why: KeyKnock is to run on Windows, Linux and macOS, and those parts change the 
 |---|---|---|
 | 1 | Without the system: phrase, locks, encryption, backup file, record names, `.env` files, output mask (`rust/core`) | done 2026-12-23 |
 | 2 | Core: data folder and the protection of the saved key per system, OpenBao as a child process, audit hook, who asks, permissions, changes, backups, KeePass copy, recovery. The door of issue 37 (`kk` → KeyKnock → OpenBao) is part of it from the start | done 2026-12-23, see below |
-| 3 | `kk` | |
+| 3 | `kk` (`rust/kk`) | done 2026-12-23, see below |
 | 4 | Tray and windows | tried, see below |
 | 5 | The switch on the owner's PC, after days of both on made-up data; then `src/` is removed | needs the owner |
 | 6 | Linux and macOS as places to use it; an external OpenBao, MCP, the installer | |
@@ -51,13 +51,33 @@ What is different from the C# version, on purpose:
 - **Who asks** is found by both ends of the connection with their addresses: another program can use the same port number at 127.0.0.2.
 - **No owner password** and no store without a phrase. A store of the C# version whose owner still has a password opens with the recovery phrase, once.
 - OpenBao's lockout after five wrong passwords is off: any program could shut KeyKnock out for 15 minutes, and the passwords are random.
-- At most 50 records in a question, 5 questions of one program and 20 of all at a time; the rest is refused.
+- At most 50 records in a question; the door asks about more in one question after the other. 5 questions of one program and 20 of all at a time; the rest is refused.
 - An answer changes only what the window showed: rules are added to the list as it is then, and a record or field made meanwhile is not replaced.
 
 Found by three independent reviews of this code on 2026-12-23. What the C# version had too is fixed there as well.
 
 Known and left: a program with the path, size and time of a signed one passes for it until KeyKnock restarts (Windows); a data folder that was not empty before the setup
 keeps its access rights (Windows); many failed logins make the history grow; nothing limits the number of connections.
+
+## `kk` (stage 3)
+
+The same commands, options and exit codes as the C# version. It talks to KeyKnock through the door only: it has no login and never sees an ask rule being decided.
+Different on purpose:
+
+- **An unknown option is an error.** The C# version ignored it: with a mistyped `--only` the program got every secret of the project.
+- `kk run` of a project without secrets, or with `--only` of none, needs no running KeyKnock.
+- `kk run -- tool.cmd` does not look into the current folder, only `.\tool.cmd` does (a rule of Rust's standard library, and safer); the message says so.
+- `kk import` writes the new file before it asks, as `keyknock.env.new`: afterwards only the renaming can fail.
+- `kk setup` and `kk restore` give 3, not 2, when it can not be done now (a port in use, no OpenBao).
+- `.sh` and `.ps1` get their interpreter on Windows only; elsewhere the first line of a script says how it runs.
+- A signal to end `kk run` (Linux, macOS) goes on to the program; when the program has ended and only something it left behind holds its output, the signal ends `kk`. When nobody reads the output any more, the pipe of the program closes too.
+- A typed line that the system would cut off (macOS: 1024 characters) is refused: such a value goes through a pipe.
+- The window of Git Bash without ConPTY is a pipe for programs of Windows and can not hide what is typed: `kk` says so instead of showing the secret.
+- `kk status` says whether KeyKnock itself answers, not whether some OpenBao has the port.
+
+An independent review on 2026-12-23 found ten defects, all fixed. The worst was in the C# version too: `kk import` took the first line of a value with several lines (a
+private key), copied the rest into `keyknock.env`, the file to commit, and named parts of it on the screen. Such a file is refused now, by line numbers only, and so are
+escaped quotes, whose value was cut off.
 
 ## Windows: egui (eframe), tried on 2026-12-23
 

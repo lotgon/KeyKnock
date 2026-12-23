@@ -1208,6 +1208,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "kk"
+version = "0.2.0"
+dependencies = [
+ "chrono",
+ "fs-err",
+ "keyknock-core",
+ "reqwest",
+ "rustix",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "windows-sys 0.101.0",
+ "zeroize",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
