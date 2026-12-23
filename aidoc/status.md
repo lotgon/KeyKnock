@@ -11,7 +11,7 @@ Last updated: 2026-12-23. Update this file in the same commit as the work.
 | Changes with a click (`kk set`, `import`, `ask`, `client`): one window for an order, Deny and no answer change nothing, weakening lines marked and first | test against real OpenBao (answers injected); used by the owner on the real store, Allow only |
 | No way around it: writes by `default`, by KeyKnock's own account, by an account with a loose policy, unknown paths, other spellings of a path | test; two copies of the code with the protection broken made it fail |
 | Update of a store made by an older KeyKnock: works as before until it gets a phrase, then no file opens it by itself | test on a store put back into the older form; the window driven by a test program. The owner made the phrase for the real store on 2026-12-23: `seal.bin` is gone, reads go on |
-| Giving up the owner password: typed once more at the start, or removed with the phrase, while KeyKnock runs and while it is locked; wrong words change nothing; the account of the phrase is refused outside a recovery | tests against a real OpenBao 2.7.4; the windows driven by a test program and seen as pictures; `KeyKnock.exe` itself in Windows Sandbox: password typed, gone, the next start asks nothing (2026-12-23) |
+| Giving up the owner password: typed once more at the start, or removed with the phrase, while KeyKnock runs and while it is locked; wrong words change nothing; the account of the phrase is refused outside a recovery | tests against a real OpenBao 2.7.4; the windows driven by a test program and seen as pictures; `KeyKnock.exe` itself in Windows Sandbox: password typed, gone, the next start asks nothing; the same on the owner's store (2026-12-23) |
 | A clean computer: `kk restore` from the file and the phrase alone, then KeyKnock starts by itself after a restart of Windows and gives secrets, without network and without .NET | Windows Sandbox, a self-contained build (2026-12-23) |
 | Readable copy: every value in a 7z archive with every backup, opened with the phrase; wrong words, another folder, a new phrase, a failure of the copy alone | tests against a real OpenBao and 7-Zip 24.08; the window driven by a test program; the archive opened by hand with 7-Zip. Not used by the owner yet |
 | Settings window: the three pages, switching on backups, back up now, another folder, a new phrase for an older store, a question window that stays enabled meanwhile | driven by a test program on temporary stores and seen as pictures (2026-12-23); "Start KeyKnock with Windows" was not clicked, and only 100% display scaling was looked at |
@@ -83,8 +83,8 @@ independent of the backup work; 10 needs 9.
 | [1](https://github.com/lotgon/KeyKnock/issues/1) | Make the project findable: topics and README opening | code pushed |
 | [2](https://github.com/lotgon/KeyKnock/issues/2) | Live check of the windows by the owner | |
 | [3](https://github.com/lotgon/KeyKnock/issues/3) | Small defects: `kk set` history line, `kk` timeouts, how long a question may wait | |
-| [4](https://github.com/lotgon/KeyKnock/issues/4) | Nightly backup with status in the tray | done 2026-12-22, not used by the owner yet |
-| [5](https://github.com/lotgon/KeyKnock/issues/5) | Restore command and weekly restore check | done 2026-12-22, not used by the owner yet |
+| [4](https://github.com/lotgon/KeyKnock/issues/4) | Nightly backup with status in the tray | done 2026-12-22, on the owner's store since 2026-12-23 |
+| [5](https://github.com/lotgon/KeyKnock/issues/5) | Restore command and weekly restore check | done 2026-12-22, on the owner's store since 2026-12-23 |
 | [6](https://github.com/lotgon/KeyKnock/issues/6) | Copy of the history outside the PC, heartbeat, alerts | 4 for the backup alerts |
 | [7](https://github.com/lotgon/KeyKnock/issues/7) | Secrets overview window | |
 | [8](https://github.com/lotgon/KeyKnock/issues/8) | `kk run`: mask encoded forms, refuse dangerous variables | |
