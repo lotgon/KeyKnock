@@ -34,6 +34,9 @@ Details that matter (`KeyKnockHost.cs`):
 - `bao.exe` is started again when it ends, and also when it hangs: every 5 seconds KeyKnock asks `sys/seal-status`, and after three times
   10 seconds without an answer it ends the process (about 35 seconds). That path is not audited, so a question that waits for the owner does not
   look like a hang. Not during the setup or a restore, which block OpenBao for a while.
+- **A password goes only to KeyKnock's own OpenBao.** While `bao.exe` is down, any program can take its port. So before every login KeyKnock checks that the
+  process it started, and no other one, listens there (`BaoServer.Check`). `kk` logs in by itself and can not check this; in the Rust version it does not log in any more.
+- OpenBao's lockout (five wrong passwords, then the right one is refused too for 15 minutes) is off: any program could shut KeyKnock out, and the passwords are random.
 - The hook checks the header `X-KeyKnock-Hook` against a secret generated at every start and
   passed to `bao.exe` in the environment: only the OpenBao that KeyKnock started can report.
 - Decisions are cached by `request.id`, because OpenBao may send the records of one request more
@@ -60,10 +63,11 @@ Details that matter (`KeyKnockHost.cs`):
 
 ## Who asks, and permissions (`CallerProgram.cs`, `Permissions.cs`)
 
-**Who asks** is what KeyKnock sees, not what the client says. The TCP port of the request leads to a process, that one to its parents
+**Who asks** is what KeyKnock sees, not what the client says. The two ends of the connection, addresses and ports, lead to a process (another
+program can use the same port number at 127.0.0.2), that one to its parents
 (a parent must have started before its child, because Windows reuses numbers). `Chain` is all of them, such as `kk < node < bash < claude`,
-up to Explorer or a service. `App` is the nearest one that is not a go-between: `kk`, shells, interpreters, and everything in the Windows and Git folders
-as well as terminals and editors, only run something for somebody else. When there are only go-betweens (a scheduled task with PowerShell, a command typed in a terminal), the outermost one is taken and
+up to Explorer or a service. `App` is the nearest one that is not a go-between: `kk`, shells, interpreters, the programs of Windows (`System32` and the like,
+not `C:\Windows\Temp`) and those that come with Git (not a project in a folder `git`), as well as terminals and editors, only run something for somebody else. When there are only go-betweens (a scheduled task with PowerShell, a command typed in a terminal), the outermost one is taken and
 the window says in red that a permission holds for everything started through it.
 
 `App` is `claude.exe (signed by Anthropic, PBC)` for a file with a valid Authenticode signature inside, because the path of a program that updates

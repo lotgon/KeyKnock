@@ -3,6 +3,8 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http;
 
+using System.Net;
+
 namespace KeyKnock;
 
 [JsonConverter(typeof(JsonStringEnumConverter<ChangeKind>))]
@@ -57,11 +59,15 @@ public sealed partial class KeyKnockHost
         await CheckMayRemember();
     }
 
+    static IPEndPoint? CallerOf(HttpRequest request) =>
+        request.HttpContext.Connection is { RemoteIpAddress: { } address, RemotePort: var port } ? new(address, port) : null;
+
     async Task<IResult> TakeOrder(HttpRequest request)
     {
         try
         {
             // The caller shows the token of its own login: that is who asks. A web page can not send this header.
+            CheckServer(); // another OpenBao could say that anybody is anybody
             using var caller = new BaoClient(settings.Address) { Token = request.Headers[TokenHeader].ToString() };
             var (status, self) = caller.Token.Length == 0 ? (403, null) : await caller.Send(HttpMethod.Get, "auth/token/lookup-self");
             if (status != 200) return Results.Text("log in to OpenBao first", statusCode: 401);
@@ -71,9 +77,10 @@ public sealed partial class KeyKnockHost
             if (NeedsUpdate) return Results.Text("this store was made by an older KeyKnock: make a recovery phrase in KeyKnock's settings (menu of its icon near the clock)", statusCode: 409);
 
             await _changing.WaitAsync(request.HttpContext.RequestAborted);
-            try { return await CarryOut(who, order, CallerProgram.Find(request.HttpContext.Connection.RemotePort, settings.HookPort)); }
+            try { return await CarryOut(who, order, CallerProgram.Find(CallerOf(request), settings.HookPort)); }
             finally { _changing.Release(); }
         }
+        catch (HttpRequestException x) { return Results.Text(x.Message, statusCode: 503); }
         catch (Exception x) when (x is JsonException or ArgumentException or FormatException) { return Results.Text(x.Message, statusCode: 400); }
     }
 
@@ -119,7 +126,7 @@ public sealed partial class KeyKnockHost
         try
         {
             using var bao = new BaoClient(settings.Address) { Why = order.Why, Program = order.Program, Folder = order.Folder, Change = number };
-            await bao.Login(AccessEvent.TrayUser, data.LoadSecret("tray"));
+            await Login(bao, AccessEvent.TrayUser, data.LoadSecret("tray"));
             await write(bao);
             await bao.Send(HttpMethod.Post, "auth/token/revoke-self");
         }

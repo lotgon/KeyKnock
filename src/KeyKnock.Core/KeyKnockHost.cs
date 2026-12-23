@@ -66,6 +66,7 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings, Sto
         _server.Start();
         _ = WatchAnswers(_stop.Token);
         await Bao.WaitFor([200, 501], TimeSpan.FromSeconds(60), ct);
+        CheckServer();
         var health = await Bao.Health(ct);
         Log.Info($"OpenBao is ready, health {health}");
         if (health == 200 && data.IsSetUp)
@@ -208,7 +209,7 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings, Sto
                 };
                 if (!refuse && upcoming.Verdict != Verdict.Read) continue;
                 if (_callers.Count > 2000) _callers.Clear();
-                upcoming = upcoming.By(_callers.GetOrAdd(upcoming.RequestId ?? "", _ => CallerProgram.Find(upcoming.RemotePort, settings.Port)));
+                upcoming = upcoming.By(_callers.GetOrAdd(upcoming.RequestId ?? "", _ => CallerProgram.Find(upcoming.Client, settings.Port)));
                 var everyTime = !refuse && await AsksEveryTime(upcoming);
                 if (!refuse && !everyTime && IsAlways(upcoming)) continue;
                 if (_asked.Count > 2000) _asked.Clear();
@@ -228,7 +229,7 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings, Sto
                 if (e.Path == Setup.PermissionsPath && e.Kind == AccessKind.Write) continue; // the answer of the owner is the line about it
                 e = e with { Who = running.Order.Who, RequestId = running.Order.RequestId, App = running.Order.App, Chain = running.Order.Chain, GoBetween = running.Order.GoBetween };
             }
-            else e = e.By(_callers.TryRemove(e.RequestId ?? "", out var caller) ? caller : CallerProgram.Find(e.RemotePort, settings.Port));
+            else e = e.By(_callers.TryRemove(e.RequestId ?? "", out var caller) ? caller : CallerProgram.Find(e.Client, settings.Port));
             // An exception here becomes a 500 for OpenBao, and OpenBao then refuses the request.
             History.Add(e);
             Publish(e);
@@ -266,14 +267,25 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings, Sto
         return e.Kind;
     }
 
+    /// <summary>See <see cref="BaoServer.Check"/>.</summary>
+    internal void CheckServer() => (_server ?? throw new InvalidOperationException("KeyKnock is still starting, try again in a moment.")).Check();
+
+    /// <summary>Every login of KeyKnock goes through this one.</summary>
+    Task Login(BaoClient bao, string user, string password)
+    {
+        CheckServer();
+        return bao.Login(user, password);
+    }
+
     /// <summary>Calls OpenBao as KeyKnock itself, logging in again when the token is gone.</summary>
     public async Task<T> Tray<T>(Func<BaoClient, Task<T>> call)
     {
-        if (Bao.Token == null) await Bao.Login(AccessEvent.TrayUser, data.LoadSecret("tray"));
+        CheckServer();
+        if (Bao.Token == null) await Login(Bao, AccessEvent.TrayUser, data.LoadSecret("tray"));
         try { return await call(Bao); }
         catch (BaoException x) when (x.Status == 403)
         {
-            await Bao.Login(AccessEvent.TrayUser, data.LoadSecret("tray"));
+            await Login(Bao, AccessEvent.TrayUser, data.LoadSecret("tray"));
             return await call(Bao);
         }
     }

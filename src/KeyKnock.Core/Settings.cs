@@ -46,6 +46,8 @@ public sealed class DataFolder
 
     public void Create()
     {
+        // an empty folder made by somebody else has their access rights; one that holds something stays
+        if (Directory.Exists(Root) && !Directory.EnumerateFileSystemEntries(Root).Any()) Directory.Delete(Root);
         if (Directory.Exists(Root)) return;
         var rights = new DirectorySecurity();
         rights.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);

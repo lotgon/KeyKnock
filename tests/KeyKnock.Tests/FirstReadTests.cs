@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using Xunit;
 
 namespace KeyKnock.Tests;
@@ -35,6 +36,12 @@ public class CallerTests
     [InlineData("Code", @"C:\x\Code.exe", true)]
     [InlineData("nodepad", @"C:\x\nodepad.exe", false)]
     [InlineData("claude", @"C:\Users\x\claude.exe", false)]
+    [InlineData("git-remote-https", @"D:\PortableGit\mingw64\libexec\git-core\git-remote-https.exe", true)]
+    [InlineData("where", @"C:\Windows\System32\where.exe", true)]
+    [InlineData("tool", @"D:\git\project\bin\tool.exe", false)]
+    [InlineData("tool", @"D:\git\project\usr\tool.exe", false)]
+    [InlineData("tool", @"C:\Windows\Temp\tool.exe", false)]
+    [InlineData("tool", @"C:\WindowsX\tool.exe", false)]
     public void Shells_and_interpreters_only_pass_it_on(string name, string path, bool goBetween) => Assert.Equal(goBetween, CallerProgram.IsGoBetween(name, path));
 
     [Fact]
@@ -45,10 +52,31 @@ public class CallerTests
         var server = ((IPEndPoint)listener.LocalEndpoint).Port;
         using var client = new TcpClient();
         await client.ConnectAsync(IPAddress.Loopback, server);
-        var port = ((IPEndPoint)client.Client.LocalEndPoint!).Port;
-        Assert.StartsWith(Process.GetCurrentProcess().ProcessName, CallerProgram.Find(port, server).Chain);
-        Assert.Equal(Caller.Unknown, CallerProgram.Find(port, server + 1));
-        Assert.Equal(Caller.Unknown, CallerProgram.Find(0, server));
+        var end = (IPEndPoint)client.Client.LocalEndPoint!;
+        Assert.StartsWith(Process.GetCurrentProcess().ProcessName, CallerProgram.Find(end, server).Chain);
+        Assert.Equal(Caller.Unknown, CallerProgram.Find(end, server + 1));
+        Assert.Equal(Caller.Unknown, CallerProgram.Find(null, server));
+        // the same number at another address is another connection
+        Assert.Equal(Caller.Unknown, CallerProgram.Find(new(IPAddress.Parse("127.0.0.2"), end.Port), server));
+        Assert.True(CallerProgram.Listens(Environment.ProcessId, server));
+        Assert.False(CallerProgram.Listens(Environment.ProcessId, end.Port));
+        Assert.False(CallerProgram.Listens(Environment.ProcessId + 1, server));
+    }
+
+    [Fact]
+    public void The_setup_does_not_take_over_the_access_rights_of_an_empty_folder()
+    {
+        var folder = new DataFolder(Path.Combine(Path.GetTempPath(), "keyknock-test-" + Guid.NewGuid().ToString("N")));
+        Directory.CreateDirectory(folder.Root);
+        try
+        {
+            folder.Create();
+            Assert.True(new DirectoryInfo(folder.Root).GetAccessControl().AreAccessRulesProtected);
+            File.WriteAllText(Path.Combine(folder.Root, "a.txt"), "x");
+            folder.Create();
+            Assert.True(File.Exists(Path.Combine(folder.Root, "a.txt")));
+        }
+        finally { Directory.Delete(folder.Root, true); }
     }
 
     [Fact]
@@ -68,6 +96,67 @@ public class CallerTests
         Assert.False((p with { Record = "acme/*" }).Covers(e));
         Assert.False((p with { Record = "*" }).Covers(e));
         Assert.Equal(("acme/*", "alone"), (KeyKnockHost.Company("acme/jira"), KeyKnockHost.Company("alone")));
+    }
+}
+
+/// <summary>While KeyKnock's OpenBao is down, another program takes its port, says yes to everything and keeps what it was sent.</summary>
+public class ImpostorWithRealOpenBao
+{
+    [BaoFact]
+    public async Task A_password_goes_only_to_the_own_OpenBao_and_wrong_ones_lock_nobody_out()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "keyknock-test-" + Guid.NewGuid().ToString("N"));
+        var port = Setup.FreePort();
+        var settings = new Settings { Port = port, HookPort = port + 2, AnswerSeconds = 5 };
+        var data = new DataFolder(root);
+        try
+        {
+            await Setup.Run(data, settings, null, Phrase.New());
+            await using (var host = new KeyKnockHost(data, settings, StoreLocks.OpenSaved(data)!))
+            {
+                await host.Start();
+                using var client = new BaoClient(settings.Address);
+                for (var i = 0; i < 7; i++) await Assert.ThrowsAsync<BaoException>(() => client.Login(Setup.DefaultClient, "fake-wrong"));
+                await client.Login(Setup.DefaultClient, data.LoadSecret("client-default"));
+            }
+
+            var heard = new StringBuilder();
+            using var impostor = new TcpListener(IPAddress.Loopback, port);
+            impostor.Start();
+            var answering = Task.Run(async () =>
+            {
+                var buffer = new byte[65536];
+                while (true)
+                {
+                    using var connection = await impostor.AcceptTcpClientAsync();
+                    var stream = connection.GetStream();
+                    try
+                    {
+                        for (var end = new CancellationTokenSource(200); ;)
+                        {
+                            var count = await stream.ReadAsync(buffer, end.Token);
+                            if (count == 0) break;
+                            lock (heard) heard.Append(Encoding.UTF8.GetString(buffer, 0, count));
+                        }
+                    }
+                    catch (OperationCanceledException) { }
+                    try { await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"u8.ToArray()); } catch (IOException) { }
+                }
+            });
+            await using (var host = new KeyKnockHost(data, settings, StoreLocks.OpenSaved(data)!))
+            {
+                Assert.Contains("another program", (await Assert.ThrowsAsync<HttpRequestException>(() => host.Start())).Message);
+                await Assert.ThrowsAsync<HttpRequestException>(host.PageLink);
+                await Assert.ThrowsAsync<HttpRequestException>(() => host.Tray(Setup.MayChange));
+            }
+            impostor.Stop();
+            lock (heard)
+            {
+                Assert.Contains("sys/health", heard.ToString());
+                Assert.DoesNotContain("password", heard.ToString());
+            }
+        }
+        finally { await WithRealOpenBao.Delete(root); }
     }
 }
 

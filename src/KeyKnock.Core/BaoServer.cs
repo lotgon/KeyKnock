@@ -32,7 +32,15 @@ public sealed class BaoServer(DataFolder data, Settings settings, string sealKey
         try { _process?.Kill(); } catch (InvalidOperationException) { } // it has just ended
     }
 
-    /// <summary>The process that runs now, for tests.</summary>
+    /// <summary>KeyKnock must never send a password to an OpenBao it did not start. While ours is down, anybody can take its port.</summary>
+    /// <exception cref="HttpRequestException">As if there was no connection.</exception>
+    public void Check()
+    {
+        if (!CallerProgram.Listens(ProcessId, settings.Port))
+            throw new HttpRequestException($"KeyKnock's OpenBao does not answer at port {settings.Port}: it is being started, or another program has the port.");
+    }
+
+    /// <summary>The process that runs now.</summary>
     public int ProcessId => _process?.Id ?? 0;
 
     void WriteConfig()
@@ -49,6 +57,12 @@ public sealed class BaoServer(DataFolder data, Settings settings, string sealKey
               address = "127.0.0.1:{{settings.Port}}"
               tls_disable = true
               disable_unauthed_generate_root_endpoints = true
+            }
+
+            # After five wrong passwords OpenBao would refuse the right one too, for 15 minutes. The passwords are random and long,
+            # so this protects nothing, and any program could lock KeyKnock out.
+            user_lockout "userpass" {
+              disable_lockout = true
             }
 
             storage "raft" {

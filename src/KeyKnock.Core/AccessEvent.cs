@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -20,7 +21,8 @@ public sealed partial record AccessEvent(DateTimeOffset Time, AccessKind Kind, s
 
     /// <summary>OpenBao's id of the request: the same for a question, its answer and the read. For a change KeyKnock's own number.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? RequestId { get; init; }
-    [JsonIgnore] public int RemotePort { get; init; }
+    /// <summary>The client's end of the connection.</summary>
+    [JsonIgnore] public IPEndPoint? Client { get; init; }
     /// <summary>The kv mount of a record: "secrets" for the owner's records, "keyknock" for KeyKnock's own.</summary>
     [JsonIgnore] public string Mount { get; init; } = "";
 
@@ -80,12 +82,16 @@ public sealed partial record AccessEvent(DateTimeOffset Time, AccessKind Kind, s
         return new AccessEvent(DateTimeOffset.Now, kind, who.Length > 0 ? who : "?", secret, Header(request, BaoClient.ProgramHeader), Header(request, BaoClient.WhyHeader), Header(request, BaoClient.FolderHeader))
         {
             RequestId = (string?)request["id"],
-            RemotePort = (int?)request["remote_port"] ?? 0,
+            Client = ClientOf(request),
             Mount = path[..Math.Max(0, path.IndexOf('/'))],
             Path = path,
             Change = Header(request, BaoClient.ChangeHeader),
         };
     }
+
+    static IPEndPoint? ClientOf(JsonNode request) =>
+        IPAddress.TryParse((string?)request["remote_address"], out var address) && (int?)request["remote_port"] is > 0 and <= 65535 and var port
+            ? new(address, port) : null;
 
     /// <summary>A request that is about to run: OpenBao's "request" record. Null for anything else, and for one OpenBao refuses by itself.</summary>
     public static AccessEvent? Upcoming(JsonNode? audit)
@@ -100,7 +106,7 @@ public sealed partial record AccessEvent(DateTimeOffset Time, AccessKind Kind, s
         return new AccessEvent(DateTimeOffset.Now, AccessKind.Ask, who.Length > 0 ? who : "?", record, Header(request, BaoClient.ProgramHeader), Header(request, BaoClient.WhyHeader), Header(request, BaoClient.FolderHeader))
         {
             RequestId = (string?)request["id"],
-            RemotePort = (int?)request["remote_port"] ?? 0,
+            Client = ClientOf(request),
             Mount = path[..Math.Max(0, path.IndexOf('/'))],
             Path = path,
             Change = Header(request, BaoClient.ChangeHeader),

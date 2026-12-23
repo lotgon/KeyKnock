@@ -39,7 +39,7 @@ Last updated: 2026-12-23. Update this file in the same commit as the work.
 | Corner window | seen by the owner on 2026-12-21 (demo on made-up data); at the owner's wish it is now semi-transparent (opacity 0.75) |
 | Nightly backup, the phrase, the weekly restore check, `kk backup`, `kk restore` (issues 4, 5) | tests against a real OpenBao: only the phrase opens the file; a changed file, a missing folder and a backup that does not open are noticed; a restore from file and phrase alone gives back values, ask rules and clients, with a new owner password; a program that reads from the copy during the check gets no value. The windows and the `kk` commands: driven on a temporary store and seen as pictures. The schedule itself (03:00, after a night off) only as a calculation. Not used by the owner yet |
 
-`dotnet test` with `KEYKNOCK_BAO` set: 96 tests pass (2026-12-23, with files written by the Rust version).
+`dotnet test` with `KEYKNOCK_BAO` set: 104 tests pass (2026-12-23, with files written by the Rust version).
 
 ## Never verified
 

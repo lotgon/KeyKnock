@@ -593,7 +593,7 @@ public class HangingOpenBaoTests
         Assert.Fail("no OpenBao to freeze");
     }
 
-    static int ServerOf(DataFolder data) => CallerProgram.Pid(data.LoadSettings().Port);
+    static int ServerOf(DataFolder data) => CallerProgram.Listeners(data.LoadSettings().Port).SingleOrDefault();
 
     [BaoFact]
     public async Task OpenBao_that_does_not_answer_is_started_again()
