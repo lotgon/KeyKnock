@@ -7,7 +7,7 @@ Why: KeyKnock is to run on Windows, Linux and macOS, and those parts change the 
 
 - **The files stay the same.** The store, the locks, the backups and `keyknock.env` of the C# version open in the Rust version and the other way round, until
   the switch is done. Each side has test files the other one wrote (`rust/core/tests/exchange`, made-up values).
-- **The C# version (`src/`) stays in use** until the switch and gets fixes only. New features are written in Rust.
+- **The Rust version is in use on the owner's PC since 2026-12-23.** The C# version (`src/`) stays only as the way back for the first days and gets nothing new.
 - Every C# test gets its Rust counterpart. A defect found on the way is fixed in both.
 - `unsafe` code only in the small modules that talk to the operating system.
 
@@ -19,7 +19,7 @@ Why: KeyKnock is to run on Windows, Linux and macOS, and those parts change the 
 | 2 | Core: data folder and the protection of the saved key per system, OpenBao as a child process, audit hook, who asks, permissions, changes, backups, KeePass copy, recovery. The door of issue 37 (`kk` → KeyKnock → OpenBao) is part of it from the start | done 2026-12-23, see below |
 | 3 | `kk` (`rust/kk`) | done 2026-12-23, see below |
 | 4 | Tray and windows (`rust/tray`, the program is `KeyKnock.exe`) | done for Windows 2026-12-23, see below |
-| 5 | The switch on the owner's PC, after days of both on made-up data; then `src/` is removed | needs the owner |
+| 5 | The switch on the owner's PC; then `src/` is removed | switched 2026-12-23, see below; `src/` goes when it has run some days without trouble |
 | 6 | Linux and macOS as places to use it; an external OpenBao, MCP, the installer | |
 
 ## Per system
@@ -135,3 +135,9 @@ A throwaway program with eframe 0.38 and tray-icon 0.29 on Windows 11, watched f
   `ViewportCommand::Visible(false)` in the first `ui`, and only there: every command asks for the next frame, and KeyKnock would draw without end. After that `App::logic` still runs on `request_repaint` and can open the other windows with `show_viewport_deferred`.
 
 Why egui: MIT/Apache, no browser engine in a program that shows secrets' names and takes the phrase. Slint is GPL or its own licence; Tauri brings a WebView.
+
+## The switch (stage 5)
+
+2026-12-23, on the owner's store, the same data folder and ports: a backup by the C# version, a copy of its program folder beside it, KeyKnock stopped, all files but
+`bao.exe` replaced by `KeyKnock.exe` and `kk.exe`, started. It took about a second. Records, ask rules, accounts and the variables of a project are listed the same as
+before, a backup was written. Back: stop KeyKnock, put the files of the copy back, start it; the store fits both versions.

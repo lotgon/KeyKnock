@@ -10,7 +10,7 @@ $env:KEYKNOCK_BAO = "C:\path\to\bao.exe"; dotnet test
 dotnet publish src/kk -c Release -o publish; dotnet publish src/KeyKnock -c Release -o publish
 ```
 
-The Rust version, in `rust/` (Windows: `%USERPROFILE%\.cargo\bin` may be missing in PATH). GitHub runs both commands on Windows, Linux and macOS:
+The above is the older version. The one in use is the Rust version, built with `cargo build --release --locked`, in `rust/` (Windows: `%USERPROFILE%\.cargo\bin` may be missing in PATH). GitHub runs both commands on Windows, Linux and macOS:
 
 ```
 cargo test
