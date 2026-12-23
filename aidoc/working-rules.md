@@ -24,7 +24,7 @@ Never use the real data folder for a demo. Use a temporary folder and made-up va
 ```powershell
 $env:KEYKNOCK_DATA = "<temporary folder>\kkdemo"
 $env:KEYKNOCK_BAO = "C:\path\to\bao.exe"
-$env:KEYKNOCK_OWNER_PASSWORD = "made-up-owner-password"   # demo and tests only
+$env:KEYKNOCK_PHRASE = "<five made-up words>"   # demo and tests only
 publish\kk.exe setup
 publish\KeyKnock.exe          # start it in the background; it keeps running
 ```

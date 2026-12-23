@@ -2,36 +2,32 @@ using System.Diagnostics;
 
 namespace KeyKnock.Tray;
 
-/// <summary>The first start: the owner password, the recovery phrase, then the store. Does the same as "kk setup".</summary>
+/// <summary>The first start: the recovery phrase, then the store. Does the same as "kk setup".</summary>
 sealed class SetupForm : PagedForm
 {
     readonly DataFolder _data;
     readonly Settings _settings;
-    readonly TextBox _password = Hidden(), _again = Hidden();
     readonly string _phrase = Phrase.New();
 
     /// <summary>What opens the new store; null when there is none.</summary>
     public StoreKey? Key { get; private set; }
 
-    public SetupForm(DataFolder data, Icon icon) : base("KeyKnock: first setup", icon, 500)
+    public SetupForm(DataFolder data, Icon icon) : base("KeyKnock: first setup", icon, 430)
     {
         _data = data;
         _settings = data.LoadSettings();
         try { _settings.BaoPath = Setup.FindBao(_settings.BaoPath); } catch (FileNotFoundException) { _settings.BaoPath = ""; }
         Log.Info($"Setup window: bao.exe {(_settings.BaoPath.Length > 0 ? _settings.BaoPath : "not found")}");
-        ShowPasswordPage();
+        ShowFirstPage();
     }
 
-    void ShowPasswordPage()
+    void ShowFirstPage()
     {
         var y = Page("Welcome to KeyKnock");
-        y = Line("KeyKnock keeps your secrets in OpenBao on this computer and shows you every read. " +
-                 "First choose the owner password, or none.", y, 46);
-        y = Hint("KeyKnock asks for it once after every start of the computer, and it opens the OpenBao page, where you can see the values.", y + 4, 42);
-        y = Row("Owner password", _password, y + 6);
-        y = Row("Once more", _again, y);
-        y = Hint(Setup.PasswordHint, y, 42);
-        y = Hint(NoPasswordHint, y, 40);
+        y = Line("KeyKnock keeps your secrets in OpenBao on this computer and shows you every read.", y, 46);
+        y = Line("There is no password to remember. The next page shows a recovery phrase, five words to write down: they bring everything back " +
+                 "from a backup. After that KeyKnock opens by itself when you log in to Windows.", y + 6, 72);
+        y = Hint(WindowsPasswordHint, y + 6, 42);
 
         y = Hint($"Data folder:  {_data.Root}", y + 6, 22);
         if (_settings.BaoPath.Length > 0) Hint($"OpenBao:  {_settings.BaoPath}", y, 22);
@@ -49,12 +45,10 @@ sealed class SetupForm : PagedForm
         AcceptButton = BottomButton("Next", 0, 150, () =>
         {
             if (_settings.BaoPath.Length == 0) Say("Choose bao.exe first.");
-            else if (PasswordProblem(_password, _again) is { } problem) Say(problem);
-            else AskToWriteDown(_phrase, ("Create the store", "Then KeyKnock creates your store. This takes some seconds."), ShowPasswordPage, async () => await Create());
+            else AskToWriteDown(_phrase, ("Create the store", "Then KeyKnock creates your store. This takes some seconds."), ShowFirstPage, async () => await Create());
         });
         CancelButton = BottomButton("Cancel", 162, 110, Close);
         BottomButton("Restore from a backup...", PageWidth - 48 - 220, 220, Restore);
-        ActiveControl = _password;
     }
 
     void ChooseBao()
@@ -63,7 +57,7 @@ sealed class SetupForm : PagedForm
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         _settings.BaoPath = dialog.FileName;
         Log.Info("Setup window: bao.exe chosen: " + dialog.FileName);
-        ShowPasswordPage();
+        ShowFirstPage();
     }
 
     void Restore()
@@ -79,13 +73,11 @@ sealed class SetupForm : PagedForm
     async Task Create()
     {
         Log.Info("Setup window: creating the store");
-        var password = Chosen(_password);
         StoreKey? key = null;
-        await Work("Creating the store...", async () => key = await Setup.Run(_data, _settings, password, _phrase), () =>
+        await Work("Creating the store...", async () => key = await Setup.Run(_data, _settings, null, _phrase), () =>
         {
             Log.Info("Setup window: the store is created");
             Key = key;
-            _password.Text = _again.Text = "";
             ShowLastPage();
         });
     }

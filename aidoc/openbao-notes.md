@@ -32,7 +32,7 @@ unless a line says otherwise. Check again when the OpenBao version changes.
 
 ## Recovery key and `generate-root`
 
-KeyKnock does not use these any more (see "The phrase and the owner password" in `architecture.md`).
+KeyKnock does not use these any more (see "The phrase, and no owner password" in `architecture.md`).
 
 - `sys/generate-root/*` needs no login, only the recovery key, and answers 405 `unsupported operation` by default:
   the listener option `disable_unauthed_generate_root_endpoints` is `true` since OpenBao 2.5.3 (from the docs of the

@@ -1,5 +1,8 @@
 # Goals: what the owner wants
 
+The acceptance criteria (B01-B12, from the owner on 2026-12-23) and how far the product is: [review-2026-12-23.md](review-2026-12-23.md).
+New since then: a new integration **asks at its first read**, the answer can be kept, and every permission can be seen and taken back.
+
 The owner is a developer with dozens of projects on one Windows PC. Each project has its own
 `.env` file with connection passwords and tokens, and AI coding agents work in those projects.
 The owner's statements below are translated from Russian.

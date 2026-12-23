@@ -1,5 +1,9 @@
 namespace KeyKnock;
 
+/// <summary>Somebody changed the owner's password on the OpenBao page.</summary>
+public sealed class OtherPasswordException(Exception inner)
+    : Exception("OpenBao has another owner password than KeyKnock. Your recovery phrase sets it right.", inner);
+
 /// <summary>
 /// The recovery phrase and the owner password. The phrase has an account of its own in OpenBao, whose password is made
 /// from the phrase and whose only right is to write the owner's account. The audit hook lets even that through only
@@ -38,7 +42,7 @@ public sealed partial class KeyKnockHost
         try { return page + "vault/logout?wrapped_token=" + await bao.LoginOnce(Setup.OwnerUser, password, TimeSpan.FromMinutes(1)); }
         catch (BaoException x) when (x.Status == 400)
         {
-            throw new InvalidOperationException("OpenBao has another owner password than KeyKnock. Set one again in Settings, \"Password and phrase\".", x);
+            throw new OtherPasswordException(x);
         }
     }
 
@@ -81,6 +85,38 @@ public sealed partial class KeyKnockHost
             if (newPassword == null) StoreLocks.OpenByItself(data, opened.Key, password); else StoreLocks.OpenWithPasswordOnly(data);
             await bao.Send(HttpMethod.Post, "auth/token/revoke-self");
             Log.Info(newPassword == null ? "The store works without an owner password now, set with the recovery phrase" : "The owner password is new, set with the recovery phrase");
+        }
+        finally { _locking.Release(); }
+    }
+
+    /// <summary>
+    /// The first version has no owner password. A store that still has one gives it up right after it was typed at the start,
+    /// so it is typed for the last time and nobody needs the phrase for it.
+    /// </summary>
+    /// <returns>false: OpenBao has another password, changed on its page. The start does not ask any more, the phrase does the rest.</returns>
+    public async Task<bool> DropPassword(string ownerPassword)
+    {
+        await _locking.WaitAsync(_stop.Token);
+        try
+        {
+            var key = _key.Key ?? throw new InvalidOperationException("The store has no recovery phrase yet.");
+            using var bao = new BaoClient(settings.Address) { Program = "KeyKnock", Why = "no owner password any more" };
+            try { await bao.Login(Setup.OwnerUser, ownerPassword); }
+            catch (BaoException x) when (x.Status == 400)
+            {
+                StoreLocks.OpenByItself(data, key, null);
+                Log.Warn("The store opens by itself now, but OpenBao has another owner password: the recovery phrase removes it");
+                return false;
+            }
+            var password = DataFolder.NewPassword();
+            var changed = StoreLocks.Load(data) with { Password = await Task.Run(() => KeyLock.New(password, key).Lock) };
+            // no cancellation from here on, as in SetOwnerPassword
+            await Setup.WriteOwner(bao, password);
+            changed.Save(data);
+            StoreLocks.OpenByItself(data, key, password);
+            await bao.Send(HttpMethod.Post, "auth/token/revoke-self");
+            Log.Info("The store works without an owner password now");
+            return true;
         }
         finally { _locking.Release(); }
     }

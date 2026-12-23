@@ -13,7 +13,6 @@ public static partial class Setup
     /// <summary>The account of the recovery phrase, see <see cref="KeyKnockHost.RecoverOwner"/>.</summary>
     public const string PhraseUser = "phrase";
     public const int MinOwnerPassword = 6;
-    public const string PasswordHint = "At least 6 characters, letters and digits mixed at random. A word, a name, a date or only digits are quickly guessed by a thief who copied your files.";
     public const string DownloadPage = "https://github.com/openbao/openbao/releases";
 
     public static string FindBao(string? given)

@@ -25,8 +25,8 @@ sealed class PhraseForm : PagedForm
         else
         {
             y = Page("One phrase for everything");
-            y = Line("Your store was made by an older KeyKnock. Now five words on paper bring back a forgotten password, and the store itself from a backup.\n\n" +
-                     "From then on KeyKnock asks for the owner password once after every start of the computer, so copied files are of no use without it.", y, 116);
+            y = Line("Your store was made by an older KeyKnock. Now five words on paper bring back the store from a backup.\n\n" +
+                     "Type the owner password for the last time. From then on there is none, and KeyKnock opens by itself after you log in to Windows.", y, 116);
         }
         if (!_host.HasPassword) // whoever sits here can open the OpenBao page as well
         {
@@ -53,7 +53,11 @@ sealed class PhraseForm : PagedForm
     async Task Use()
     {
         var password = _host.HasPassword ? _password.Text : null;
-        await Work("Working...", () => _host.SetPhrase(password, _phrase), () =>
+        await Work("Working...", async () =>
+        {
+            await _host.SetPhrase(password, _phrase);
+            if (password != null) await _host.DropPassword(password);
+        }, () =>
         {
             _password.Text = "";
             MessageBox.Show(this, _host.Backup == null ? "Done. Next, switch on the backups." : "Done. A backup with the new phrase follows in a minute.", "KeyKnock");
