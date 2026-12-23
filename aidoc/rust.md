@@ -87,21 +87,31 @@ windows and back (a window never waits), one file for every window. `system.rs` 
 - **Do not disturb** (owner's wish, 2026-12-23: a question came up over a game). While a program fills the whole screen (a setting, on by default) or while it is
   switched on in the menu of the icon, nothing comes up and a question is refused at once. It never allows anything; what has "always" goes on. Afterwards one note
   says how many questions were refused. `SHQueryUserNotificationState` tells about the full screen; it saw the owner's game. A remote desktop or a browser in
-  full screen counts too, therefore the setting.
+  full screen counts too, therefore the setting. A question or a note that is on the screen when it begins goes away within a second; the question counts as refused.
 - A question does not take the keyboard focus. Its buttons that allow something work only after 0.7 seconds: a click meant for what lay under the window does nothing.
+  The time starts again whenever another question closes, so the second click of a double click can not answer the one below.
 - The seconds left are counted down in the question.
 - Notes of KeyKnock itself (the backup failed, backups are off) come in the corner window, not as balloons of Windows.
 - A new phrase, the readable copy and "another owner password" are pages of the settings, not windows of their own.
 - Light and dark, as the system is set.
+- After a mistake in a window KeyKnock ends and says so; the C# version went on.
+- A question that is higher than the screen scrolls.
 - One KeyKnock for a data folder (`running.lock`), not for a Windows user. Two versions at the same time stop at the port.
 - A store that still has an owner password opens with the recovery phrase only.
 
 Tested (`rust/tray/src/tests.rs`): the windows without a screen, read and pressed as a screen reader does it, with a real OpenBao behind the setup and the settings.
 Seen as pictures, light and dark. The program itself on made-up data: icon, corner, a question about a change, history; no focus taken, no CPU time when idle, 90 MB.
 Not tried: a click on the menu of the icon by hand, the file dialogs, other display scalings, the first start of the program itself, "Do not disturb" in the running
-program. Linux and macOS only compile: placing the windows, autostart and the full screen are for stage 6.
+program, a mistake (panic) in a window. Linux and macOS only compile: placing the windows, autostart and the full screen are for stage 6.
 
-Known: egui draws with OpenGL 2 or newer. Without it (some remote desktops and virtual machines) KeyKnock says so and does not start.
+For stage 6, found by reading eframe:
+
+- **macOS: an idle KeyKnock would show no question.** The hidden main window counts as covered, and eframe then runs `logic` but opens no windows. Try
+  `ViewportCommand::RequestPaintWhileHidden`. Wayland may do the same.
+- Linux without a tray (plain GNOME): the settings open at the start, but once they are closed there is no menu and no Exit.
+
+Known: egui keeps the typed text of a field for Ctrl+Z, also after the window is closed; `look::forget` takes it away for every field, but freed memory is not wiped.
+eframe does not run a minimized window, so windows that KeyKnock waits for can not be minimized. egui draws with OpenGL 2 or newer. Without it (some remote desktops and virtual machines) KeyKnock says so and does not start.
 
 ### What was learned about egui
 

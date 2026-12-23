@@ -46,7 +46,7 @@ and permissions, the door, changes, attacks around it, a frozen OpenBao, backups
 closing in the middle of the work. One store was used by both versions in turn: made by C#, opened and changed by Rust, opened again by C#, and each restored a backup
 of the other. `kk`: 9 more tests, three of them run it as a program of its own against a real KeyKnock and OpenBao (every command, exit codes, masked output, import, setup and
 restore). By hand on Windows: the first setup with typed words that do not show, Ctrl+C while typing, output that is not UTF-8,
-`kk run` without any console, the window of Git Bash. The tray and the windows (`rust/tray`): 15 tests, the windows drawn without a screen and seen as pictures, light
+`kk run` without any console, the window of Git Bash. The tray and the windows (`rust/tray`): 18 tests, the windows drawn without a screen and seen as pictures, light
 and dark; the program itself on made-up data. "Do not disturb" is new and only in this version. What was not tried is listed in [rust.md](rust.md).
 
 ## Never verified

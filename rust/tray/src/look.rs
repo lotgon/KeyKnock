@@ -1,7 +1,7 @@
 //! How the windows look, and the pieces they are made of.
 
 use crate::texts::Tone;
-use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId, Key, Label, Panel, Response, RichText, TextEdit, TextStyle, Ui};
+use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId, Key, Label, Panel, Response, RichText, TextEdit, text_edit::TextEditState, TextStyle, Ui};
 use std::sync::Arc;
 
 const BOLD: &str = "bold";
@@ -81,7 +81,16 @@ pub fn field(ui: &mut Ui, name: &str, text: &mut String, width: f32) -> (Respons
     let label = label.inner;
     let edit = ui.add(TextEdit::singleline(text).desired_width(width).margin(egui::vec2(8.0, 6.0))).labelled_by(label.id);
     let entered = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+    forget(ui, &edit);
     (edit, entered)
+}
+
+/// egui remembers what a text field had in it, also after its window is closed, and Ctrl+Z brings it back. Not with a phrase.
+pub fn forget(ui: &Ui, edit: &Response) {
+    if let Some(mut state) = TextEditState::load(ui.ctx(), edit.id) {
+        state.clear_undoer();
+        state.store(ui.ctx(), edit.id);
+    }
 }
 
 /// The bottom of a window: a line about the work, and buttons, the first one at the right edge. Gives back which was pressed.

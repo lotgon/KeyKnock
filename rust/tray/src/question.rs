@@ -9,6 +9,15 @@ use std::time::{Duration, Instant};
 /// A window that comes up under the mouse must not take a click that was meant for something else.
 const TOO_SOON: Duration = Duration::from_millis(700);
 
+fn last_closed() -> egui::Id {
+    egui::Id::unique("a question was closed")
+}
+
+/// Another question may lie under one that closes. The second click of a double click must not answer it.
+pub fn closed(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(last_closed(), Instant::now()));
+}
+
 /// The time a question has been on the screen.
 struct Clock {
     seconds: u64,
@@ -16,29 +25,32 @@ struct Clock {
 }
 
 impl Clock {
-    /// How long it has been there, and the seconds left. Draws the window again when one of them matters.
+    /// How long nothing has changed for the owner's mouse, and the seconds left. Draws the window again when one of them matters.
     fn tick(&mut self, ui: &Ui) -> (Duration, u64) {
         if self.shown.is_none() {
             ui.ctx().send_viewport_cmd(ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
         }
         let shown = self.shown.get_or_insert_with(Instant::now).elapsed();
-        ui.ctx().request_repaint_after(if shown < TOO_SOON { TOO_SOON - shown } else { Duration::from_millis(500) });
-        (shown, Duration::from_secs(self.seconds).saturating_sub(shown).as_millis().div_ceil(1000) as u64)
+        let closed: Option<Instant> = ui.ctx().data(|d| d.get_temp(last_closed()));
+        let calm = closed.map_or(shown, |c| shown.min(c.elapsed()));
+        ui.ctx().request_repaint_after(if calm < TOO_SOON { TOO_SOON - calm } else { Duration::from_millis(500) });
+        (calm, Duration::from_secs(self.seconds).saturating_sub(shown).as_millis().div_ceil(1000) as u64)
     }
 }
 
 /// Two buttons in a row. The first one says no: it has the focus, so that a stray Enter or Space allows nothing, and Esc
 /// presses it too.
-fn choices<T: Copy>(ui: &mut Ui, choices: &[(String, T)], shown: Duration) -> Option<T> {
+fn choices<T: Copy>(ui: &mut Ui, choices: &[(String, T)], calm: Duration) -> Option<T> {
     let mut chosen = None;
     let width = (ui.available_width() - 20.0) / 2.0;
     Grid::new("choices").num_columns(2).spacing([20.0, 10.0]).show(ui, |ui| {
         for (i, (text, choice)) in choices.iter().enumerate() {
-            let button = ui.add_enabled(i == 0 || shown >= TOO_SOON, Button::new(text).truncate().min_size(egui::vec2(width, 40.0)));
+            let may = i == 0 || calm >= TOO_SOON;
+            let button = ui.add_enabled(may, Button::new(text).truncate().min_size(egui::vec2(width, 40.0)));
             if i == 0 && ui.memory(|m| m.focused().is_none()) {
                 button.request_focus();
             }
-            if button.clicked() || i == 0 && ui.input(|input| input.key_pressed(Key::Escape)) {
+            if may && button.clicked() || i == 0 && ui.input(|input| input.key_pressed(Key::Escape)) {
                 chosen = chosen.or(Some(*choice));
             }
             if i % 2 == 1 {
@@ -89,7 +101,7 @@ impl Ask {
 
 impl Window for Ask {
     fn show(&mut self, ui: &mut Ui) -> bool {
-        let (shown, left) = self.clock.tick(ui);
+        let (calm, left) = self.clock.tick(ui);
         let Some(question) = &self.question else { return false };
         if left == 0 || question.reply.is_closed() {
             return false; // no answer, or it needs none any more
@@ -115,7 +127,7 @@ impl Window for Ask {
             look::problem(ui, format!("KeyKnock can not see which program is behind {app}. A permission holds for everything that is started through it."));
         }
         ui.add_space(4.0);
-        let chosen = choices(ui, &self.choices, shown);
+        let chosen = choices(ui, &self.choices, calm);
         ui.add_space(4.0);
         let about = if e.app.is_empty() {
             "KeyKnock does not know which program this is, so it can be allowed only once.".into()
@@ -131,6 +143,7 @@ impl Window for Ask {
         match chosen {
             None => true,
             Some(answer) => {
+                closed(ui.ctx());
                 self.question.take().expect("not answered yet").reply.send(answer);
                 false
             }
@@ -155,7 +168,7 @@ impl AskChange {
 
 impl Window for AskChange {
     fn show(&mut self, ui: &mut Ui) -> bool {
-        let (shown, left) = self.clock.tick(ui);
+        let (calm, left) = self.clock.tick(ui);
         let Some(question) = &self.question else { return false };
         if left == 0 || question.reply.is_closed() {
             return false;
@@ -182,12 +195,13 @@ impl Window for AskChange {
         }
         ui.add_space(4.0);
         let allow = if lines.len() == 1 { "Allow" } else { "Allow all of these" };
-        let chosen = choices(ui, &[("Deny".into(), false), (allow.into(), true)], shown);
+        let chosen = choices(ui, &[("Deny".into(), false), (allow.into(), true)], calm);
         ui.add_space(4.0);
         look::hint(ui, format!("KeyKnock then does exactly this, once. Values are not shown. No answer in {left} s means no."));
         match chosen {
             None => true,
             Some(answer) => {
+                closed(ui.ctx());
                 self.question.take().expect("not answered yet").reply.send(answer);
                 false
             }

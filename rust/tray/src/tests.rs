@@ -337,3 +337,50 @@ async fn the_history_can_be_filtered() {
     assert!(screen.has("curl.exe"));
     host.stop().await;
 }
+
+#[test]
+fn the_second_click_of_a_double_click_answers_nothing() {
+    let ask = || {
+        let (reply, answer) = Reply::new();
+        (Ask::new(ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], every_time: false, may_remember: true, reply }, 60), answer)
+    };
+    let (below, mut answer) = ask();
+    let mut screen = Screen::new(below);
+    std::thread::sleep(A_WHILE);
+    screen.steps();
+    crate::question::closed(&screen.0.ctx); // the one that lay over it
+    screen.press("Allow once");
+    assert_eq!(Err(TryRecvError::Empty), answer.try_recv());
+    std::thread::sleep(A_WHILE);
+    screen.steps();
+    screen.press("Allow once");
+    assert_eq!(Ok(Answer::Once), answer.try_recv());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_typed_phrase_does_not_come_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut screen = Screen::new(UnlockWindow::new(link(), DataFolder::new(folder.path().join("store")).unwrap(), Settings::default()));
+    screen.fill("Recovery phrase", "five made up words here");
+    let undo = |screen: &mut Screen| {
+        std::thread::sleep(Duration::from_millis(1100)); // egui keeps a text that has not changed for a second
+        screen.0.run_steps(90);
+        screen.0.key_combination_modifiers(egui::Modifiers::COMMAND, &[Key::Z]);
+        screen.steps();
+        screen.0.get_by_role_and_label(egui::Role::TextInput, "Recovery phrase").value().unwrap_or_default()
+    };
+    screen.fill("Recovery phrase", "x");
+    assert_eq!("x", undo(&mut screen));
+}
+
+#[test]
+fn a_game_takes_the_questions_off_the_screen() {
+    let (reply, mut answer) = Reply::new();
+    let question = ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], every_time: false, may_remember: true, reply };
+    let mut windows = crate::windows::Windows::default();
+    windows.ask("a question", "tool.exe, acme/jira".into(), Box::new(Ask::new(question, 60)));
+    assert!(windows.has_questions());
+    assert_eq!(["tool.exe, acme/jira"], *windows.refuse_questions());
+    assert!(!windows.has_questions());
+    assert_eq!(Err(TryRecvError::Closed), answer.try_recv());
+}

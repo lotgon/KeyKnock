@@ -123,7 +123,7 @@ mod near_clock {
         }
 
         fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-            let argb = picture(self.look).chunks_exact(4).flat_map(|p| [p[3], p[0], p[1], p[2]]).collect();
+            let argb = picture(self.look).as_chunks::<4>().0.iter().flat_map(|p| [p[3], p[0], p[1], p[2]]).collect();
             vec![ksni::Icon { width: SIZE as i32, height: SIZE as i32, data: argb }]
         }
 
@@ -151,7 +151,8 @@ mod near_clock {
     impl Tray {
         pub fn new(link: &Link) -> Option<Tray> {
             let item = Item { link: link.clone(), look: Look::Usual, text: "KeyKnock".into() };
-            let made = link.runtime.block_on(item.spawn());
+            // the desktop may still be starting: the icon comes when it is ready
+            let made = link.runtime.block_on(item.assume_sni_available(true).spawn());
             made.inspect_err(|x| log::error("There is no icon near the clock", x)).ok().map(|handle| Tray(handle, link.runtime.clone()))
         }
 

@@ -102,8 +102,14 @@ impl Corner {
         self.rows(|rows| rows.add(What::Note(text.into()), 30));
     }
 
-    pub fn clear(&self) {
-        self.rows(|rows| rows.0.clear());
+    /// Takes everything off the screen and gives back the notes.
+    pub fn clear(&self) -> Vec<String> {
+        let rows = self.rows(|rows| std::mem::take(&mut rows.0));
+        rows.into_iter().filter_map(|r| if let What::Note(text) = r.what { Some(text) } else { None }).collect()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows(|rows| rows.0.is_empty())
     }
 
     fn rows<T>(&self, act: impl FnOnce(&mut Rows) -> T) -> T {

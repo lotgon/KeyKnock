@@ -31,9 +31,14 @@ use std::time::Duration;
 use windows::{Kind, Windows};
 
 fn main() {
-    if let Err(x) = run() {
-        log::error("KeyKnock stopped", &*x);
-        message(&format!("KeyKnock stopped: {x}"));
+    // a mistake must not look like a silent exit; the log has it already
+    match std::panic::catch_unwind(run) {
+        Ok(Ok(())) => {}
+        Ok(Err(x)) => {
+            log::error("KeyKnock stopped", &*x);
+            message(&format!("KeyKnock stopped: {x}"));
+        }
+        Err(_) => message("KeyKnock stopped because of a mistake in it. Nobody gets a secret until you start it again. Details are in KeyKnock's log."),
     }
 }
 
@@ -96,7 +101,6 @@ struct App {
     wanted: Wanted,
     /// The main window; eframe shows it after its first frame.
     is_hidden: bool,
-    has_failed: bool,
 }
 
 impl App {
@@ -117,7 +121,6 @@ impl App {
             news: Arc::default(),
             wanted: Wanted::default(),
             is_hidden: false,
-            has_failed: false,
         };
         if let Err(x) = app.begin() {
             app.failed(&x);
@@ -142,17 +145,17 @@ impl App {
         self.tray = Tray::new(&self.link);
         self.link.runtime.spawn(system::show_icon_near_clock());
         self.link.runtime.spawn(async move {
-            let started = Host::start(&data, &settings, key, Arc::new(link.clone())).await;
-            link.send(Msg::Started(started));
+            let ui = Arc::new(link.clone());
+            let started = tokio::spawn(async move { Host::start(&data, &settings, key, ui).await }).await;
+            link.send(Msg::Started(started.unwrap_or_else(|x| Err(Error::State(format!("this is a mistake in KeyKnock: {x}"))))));
         });
         Ok(())
     }
 
     fn failed(&mut self, x: &Error) {
         log::error("KeyKnock could not start", x);
-        self.has_failed = true;
         let text = format!("{x}\n\nDetails are in {}", self.data.app_log_file().display());
-        self.windows.show(&self.link.ctx, Kind::Message, "KeyKnock", [520.0, 200.0], || {
+        self.windows.show(&self.link.ctx, Kind::Failed, "KeyKnock", [520.0, 200.0], || {
             Box::new(Message { title: "KeyKnock could not start".into(), text, act: None, close: "Exit" })
         });
     }
@@ -203,10 +206,10 @@ impl App {
                 }
             }
             // the reply is dropped with the question: no answer
-            Msg::Ask(question) if self.quiet.is_on() => self.miss(&question.event, &question.records.join(", ")),
-            Msg::Change(question) if self.quiet.is_on() => self.miss(&question.event, "a change"),
-            Msg::Ask(question) => self.windows.ask(&question::Ask::title(&question), Box::new(question::Ask::new(question, self.answer_seconds()))),
-            Msg::Change(question) => self.windows.ask(&question::AskChange::title(&question), Box::new(question::AskChange::new(question, self.answer_seconds()))),
+            Msg::Ask(question) if self.quiet.is_on() => self.miss(about(&question.event, &question.records.join(", "))),
+            Msg::Change(question) if self.quiet.is_on() => self.miss(about(&question.event, "a change")),
+            Msg::Ask(question) => self.windows.ask(&question::Ask::title(&question), about(&question.event, &question.records.join(", ")), Box::new(question::Ask::new(question, self.answer_seconds()))),
+            Msg::Change(question) => self.windows.ask(&question::AskChange::title(&question), about(&question.event, "a change"), Box::new(question::AskChange::new(question, self.answer_seconds()))),
             Msg::OtherPassword => {
                 self.wanted.password();
                 self.show_settings();
@@ -220,9 +223,9 @@ impl App {
         }
     }
 
-    fn miss(&mut self, e: &AccessEvent, what: &str) {
-        log::info(&format!("Do not disturb: a question of {} was not shown", texts::app_name(&e.app)));
-        self.quiet.miss(format!("{}, {what}", texts::app_name(&e.app)));
+    fn miss(&mut self, about: String) {
+        log::info(&format!("Do not disturb: refused without the owner: {about}"));
+        self.quiet.miss(about);
     }
 
     /// The first question can come before the news that everything runs.
@@ -317,11 +320,14 @@ impl App {
                     self.stop();
                 }
             }
-            // it said why KeyKnock does not run; otherwise the owner stays
-            Kind::Message if self.has_failed => self.stop(),
+            Kind::Failed => self.stop(),
             _ => {}
         }
     }
+}
+
+fn about(e: &AccessEvent, what: &str) -> String {
+    format!("{}, {what}", texts::app_name(&e.app))
 }
 
 impl eframe::App for App {
@@ -330,15 +336,26 @@ impl eframe::App for App {
         while let Ok(message) = self.messages.try_recv() {
             self.take(message);
         }
+        let is_quiet = self.quiet.is_on();
+        if is_quiet {
+            for about in self.windows.refuse_questions() {
+                self.miss(about);
+            }
+            for text in self.corner.clear() {
+                self.quiet.note(&text);
+            }
+        }
         for kind in self.windows.draw(ctx) {
             self.closed(kind);
             ctx.request_repaint_of(ViewportId::ROOT);
         }
-        if !self.quiet.is_on() {
+        if !is_quiet {
             self.quiet.over().iter().for_each(|text| self.corner.note(text));
             self.corner.draw(ctx);
-        } else if self.quiet.is_waiting() {
-            ctx.request_repaint_after_for(Duration::from_secs(3), ViewportId::ROOT); // is it over?
+        }
+        // has a game begun over what is on the screen, or is it over?
+        if if is_quiet { self.quiet.is_waiting() } else { self.windows.has_questions() || !self.corner.is_empty() } {
+            ctx.request_repaint_after_for(Duration::from_secs(1), ViewportId::ROOT);
         }
     }
 

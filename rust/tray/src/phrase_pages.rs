@@ -67,6 +67,7 @@ impl PhrasePages {
             if self.typed.is_empty() && !edit.lost_focus() && ui.memory(|m| m.focused().is_none()) {
                 edit.request_focus();
             }
+            look::forget(ui, &edit);
             look::hint(ui, about);
             edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
         });
