@@ -99,7 +99,7 @@ owner password  --Argon2id--> /          \-> backups
 - **`keys\lock.bin`** (`StoreLocks`, also under DPAPI): the random store key locked twice, with the phrase and with the owner
   password, and the seal key encrypted with the store key. One file, replaced as a whole. The seal key lies nowhere else, so copied
   files open only with the Windows password **and** the owner password; a backup opens only with the phrase.
-- Argon2id takes 256 MB, 3 passes, about 0.7 seconds. The phrase and the password are stored nowhere.
+- Argon2id takes 256 MB, 3 passes, about 0.7 seconds. The password is stored nowhere, the phrase only for the readable copy (see Backups).
 - **Start:** `UnlockForm` asks for the owner password; OpenBao does not run before that. `KeyKnockHost` gets the opened `StoreKey`,
   which stays in memory.
 - **Forgotten password:** `RecoverForm`, from the settings or from `UnlockForm` (then OpenBao runs for a moment, `RecoverLocked`).
@@ -131,13 +131,14 @@ The page "Backups" of `SettingsForm`: a folder.
 - **Check:** once a week, and at the next backup after a failed check, the file is restored into `restore-check\` with an OpenBao on a free
   port, and all record and field names from before the snapshot must be there. The copy holds every secret, so it reports to the
   live hook with a secret of its own, and the hook lets only names through (`MayCopy`). About 14 seconds, most of it OpenBao waiting.
-- **Readable copy** (`ReadableCopy.cs`, off until the owner switches it on with the owner password): `keyknock-<id>-readable-<date>-<time>.7z`
-  with `secrets.txt`, all values as plain text. It is made from the restored copy, so with it every backup is checked and every value is
-  read once; the hook lets values out of the restored copy only to KeyKnock's own process with a mark of this one run. The live store
-  sees no reads and asks no questions. The installed `7z.exe` makes the archive (from Program Files only, never from PATH) and gets the
-  password and the text through its input, so neither is in a file or on a command line. It is read back with 7-Zip and compared before
-  it goes to the folder. The archive password lies in `backup.json`, encrypted with the store key; a new phrase moves it to the new key,
-  a restore on another computer does not bring it back. When only this copy fails, the backup itself counts, and the icon turns orange.
+- **Readable copy** (`ReadableCopy.cs`, off until the owner switches it on with the phrase): `keyknock-<id>-readable-<date>-<time>.7z`
+  with `secrets.txt`, all values as plain text; the password of the archive is the recovery phrase (as `Phrase.Normalize` writes it).
+  It is made from the restored copy, so with it every backup is checked and every value is read once; the hook lets values out of the
+  restored copy only to KeyKnock's own process with a mark of this one run. The live store sees no reads and asks no questions.
+  The installed `7z.exe` makes the archive (from Program Files only, never from PATH) and gets the phrase and the text through its
+  input, so neither is in a file or on a command line. It is read back with 7-Zip and compared before it goes to the folder.
+  7-Zip needs the words themselves, so while the copy is on, the phrase lies in `backup.json`, encrypted with the store key; a new phrase
+  replaces it, a restore on another computer does not bring it back. When only this copy fails, the backup itself counts, and the icon turns orange.
 - **Restore** (`kk restore`, or the button in the setup window): only where there is no store; takes the phrase and a new owner password, and the same ports as before.
 
 ## Data folder
@@ -194,7 +195,7 @@ The window that follows points to the taskbar settings and to the backups. Then 
 | `src/KeyKnock.Core/Locks.cs`, `words.txt` | Argon2id, the phrase and its words, `StoreLocks`, `StoreKey`, AES |
 | `src/KeyKnock.Core/BackupFile.cs` | the backup file |
 | `src/KeyKnock.Core/Backups.cs` | schedule, writing, check, thinning out, restore |
-| `src/KeyKnock.Core/ReadableCopy.cs` | the text and the password of the readable copy, and how 7-Zip is run |
+| `src/KeyKnock.Core/ReadableCopy.cs` | the text and the phrase of the readable copy, and how 7-Zip is run |
 | `src/KeyKnock.Core/AccessEvent.cs` | audit record → `AccessEvent`; `AccessKind`: Read, NotFound, Ask, AskChange, Allowed, AllowedByGrant, Denied, NoAnswer, Refused, Write, Delete, LoginFailed, Admin, Backup, BackupFailed |
 | `src/KeyKnock.Core/History.cs` | append and read `history.jsonl` |
 | `src/KeyKnock.Core/Setup.cs` | first setup, clients (`default` and restricted ones), records, field names, ask rules, `SecretRef` (`company/service#field`, default field `value`) |
@@ -209,7 +210,7 @@ The window that follows points to the taskbar settings and to the backups. Then 
 | `src/KeyKnock/SetupForm.cs` | the first setup window: owner password, phrase |
 | `src/KeyKnock/UnlockForm.cs`, `PhraseForm.cs` | the owner password at the start; a new phrase, also for an older store |
 | `src/KeyKnock/RecoverForm.cs` | the window for the phrase and a new owner password |
-| `src/KeyKnock/ReadableForm.cs` | switches on the readable copy: owner password, archive password |
+| `src/KeyKnock/ReadableForm.cs` | switches on the readable copy: the phrase |
 | `src/KeyKnock/RestoreForm.cs` | the store from a backup instead of the first setup |
 | `src/kk/Program.cs` | the `kk` commands |
 | `tests/KeyKnock.Tests/Tests.cs` | unit tests and four test classes against a real OpenBao |

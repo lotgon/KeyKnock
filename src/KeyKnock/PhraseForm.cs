@@ -32,7 +32,7 @@ sealed class PhraseForm : PagedForm
         AcceptButton = BottomButton("Next", 0, 150, async () =>
         {
             var (password, right) = (_password.Text, false);
-            await Work("Checking...", async () => right = await _host.IsOwner(password, "new recovery phrase"), () =>
+            await Work("Checking...", async () => right = await _host.IsOwner(password), () =>
             {
                 if (!right) Say("Wrong owner password.");
                 else AskToWriteDown(_phrase, ("Use this phrase", "It replaces the recovery key or phrase you had before."), ShowPasswordPage, async () => await Use());

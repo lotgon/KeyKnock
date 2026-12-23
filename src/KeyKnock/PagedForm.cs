@@ -94,7 +94,7 @@ class PagedForm : Form
         catch (Exception x)
         {
             var expected = x is WrongPhraseException or WrongPasswordException or ArgumentException;
-            if (!expected) Log.Error($"{Text}: failed", x);
+            if (expected) Log.Info($"{Text}: refused, {x.Message}"); else Log.Error($"{Text}: failed", x);
             if (IsDisposed) return;
             Busy(false);
             Say(expected ? x.Message : $"It failed: {x.Message}\nDetails are in {Log.File}");
@@ -122,7 +122,7 @@ class PagedForm : Form
             Location = new Point(_left, y + 6), Size = new Size(PageWidth - 48, 56), UseMnemonic = false,
         });
         y = Line("They bring everything back: when you forget the owner password, and from a backup when this computer is lost.", y + 78, 46);
-        Hint("Whoever has the words and your files has your secrets. KeyKnock does not keep the words and can not show them again.", y + 4, 40);
+        Hint("Whoever has the words and your files has your secrets. KeyKnock can not show the words again.", y + 4, 40);
         // no AcceptButton: a stray Enter must not skip the words
         BottomButton("I wrote it down", 0, 170, () => AskToType(phrase, last, () => AskToWriteDown(phrase, last, back, done), done));
         CancelButton = BottomButton("Back", 182, 110, back);

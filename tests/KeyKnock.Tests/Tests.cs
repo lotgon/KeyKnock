@@ -377,17 +377,13 @@ public class ReadableCopyTests
     }
 
     [Fact]
-    public void Password_is_kept_only_for_the_store_key()
+    public void Phrase_is_kept_only_for_the_store_key()
     {
         byte[] key = [.. Enumerable.Repeat((byte)1, 32)], other = [.. Enumerable.Repeat((byte)2, 32)];
-        var copy = ReadableCopy.New("made-up-archive-password", key);
-        Assert.Equal("made-up-archive-password", copy.OpenPassword(key));
-        Assert.Throws<InvalidDataException>(() => copy.OpenPassword(other));
-        var moved = copy.Move(key, other);
-        Assert.Equal("made-up-archive-password", moved.OpenPassword(other));
-        Assert.Throws<InvalidDataException>(() => moved.OpenPassword(key));
-        Assert.DoesNotContain("made-up", System.Text.Json.JsonSerializer.Serialize(copy));
-        foreach (var bad in new[] { "short", "eleven-char", " made-up-archive-password", "made-up\npassword-123" }) Assert.Throws<ArgumentException>(() => ReadableCopy.CheckPassword(bad));
+        var copy = ReadableCopy.New(" One two,  THREE", key);
+        Assert.Equal("one two three", copy.Open(key)); // what the owner types into 7-Zip
+        Assert.Throws<InvalidDataException>(() => copy.Open(other));
+        Assert.DoesNotContain("two", System.Text.Json.JsonSerializer.Serialize(copy));
     }
 
     [SevenZipFact]
@@ -414,36 +410,34 @@ public class ReadableCopyWithRealOpenBao
     [BaoFact]
     public Task Every_backup_brings_a_copy_that_opens_without_KeyKnock() => WithStore(async (host, data, owner, target, phrase, text) =>
     {
-        await Assert.ThrowsAsync<InvalidOperationException>(() => host.SwitchOnReadable(WithRealOpenBao.OwnerPassword, password)); // backups first
+        await Assert.ThrowsAsync<InvalidOperationException>(() => host.SwitchOnReadable(phrase)); // backups first
         await host.SwitchOnBackups(target);
         Assert.Empty(Copies(target));
-        await Assert.ThrowsAsync<WrongPasswordException>(() => host.SwitchOnReadable("wrong-password", password));
-        await Assert.ThrowsAsync<ArgumentException>(() => host.SwitchOnReadable(WithRealOpenBao.OwnerPassword, WithRealOpenBao.OwnerPassword));
-        await Assert.ThrowsAsync<ArgumentException>(() => host.SwitchOnReadable(WithRealOpenBao.OwnerPassword, phrase.ToUpperInvariant()));
+        foreach (var wrong in new[] { Phrase.New(), WithRealOpenBao.OwnerPassword, "" }) await Assert.ThrowsAsync<WrongPhraseException>(() => host.SwitchOnReadable(wrong));
         Assert.Null(host.Backup!.Readable);
         Assert.Empty(Copies(target));
 
-        // a record with a question is in it too, and nobody is asked: the owner password was the answer
+        // a record with a question is in it too, and nobody is asked: the phrase was the answer
         using var peek = new CancellationTokenSource();
         var stolen = Task.Run(() => BackupWithRealOpenBao.ReadCopy(data, peek.Token, "acme/jira#password"));
-        await host.SwitchOnReadable(WithRealOpenBao.OwnerPassword, password);
+        await host.SwitchOnReadable(" " + phrase.ToUpperInvariant());
         peek.Cancel();
         Assert.Equal(["500"], await stolen);
-        var first = await text(Assert.Single(Copies(target)));
+        var first = await text(Assert.Single(Copies(target)), phrase);
         Assert.Contains("\nacme/jira#password=fake-jira-pass\n", first);
         Assert.Contains("\nacme/prod-db#key=<<<\nfake-line-1\nfake-line-2\n>>>\n", first);
 
-        // nothing readable stays behind, and no value or password is in the files KeyKnock writes
+        // nothing readable stays behind, and no value or phrase is in the files KeyKnock writes
         Assert.False(File.Exists(Path.Combine(data.Root, "readable.7z")));
         Assert.False(Directory.Exists(Path.Combine(data.Root, "restore-check")));
         foreach (var name in new[] { "backup.json", "history.jsonl" })
-            foreach (var secret in new[] { "fake-", password }) Assert.DoesNotContain(secret, File.ReadAllText(Path.Combine(data.Root, name)));
+            foreach (var secret in new[] { "fake-", phrase }) Assert.DoesNotContain(secret, File.ReadAllText(Path.Combine(data.Root, name)));
 
         // the next backup has the new value; one copy a day stays
         await WithRealOpenBao.WriteWhenReady(owner, "acme/jira#password", "fake-second-pass");
         await Task.Delay(1100);
         await host.BackupNow();
-        Assert.Contains("=fake-second-pass\n", await text(Assert.Single(Copies(target))));
+        Assert.Contains("=fake-second-pass\n", await text(Assert.Single(Copies(target)), phrase));
 
         // the copy fails: shown, but the backup itself counts
         var state = host.Backup;
@@ -460,10 +454,8 @@ public class ReadableCopyWithRealOpenBao
 
     internal static string[] Copies(string folder) => [.. Directory.GetFiles(folder, "*.7z").Order()];
 
-    internal const string password = "made-up-archive-password";
-
     /// <summary>A store with two records, one of which is asked about.</summary>
-    internal static async Task WithStore(Func<KeyKnockHost, DataFolder, BaoClient, string, string, Func<string, Task<string>>, Task> test)
+    internal static async Task WithStore(Func<KeyKnockHost, DataFolder, BaoClient, string, string, Func<string, string, Task<string>>, Task> test)
     {
         if (SevenZip.Find() is not { } exe) return;
         var root = Path.Combine(Path.GetTempPath(), "keyknock-test-" + Guid.NewGuid().ToString("N"));
@@ -482,7 +474,7 @@ public class ReadableCopyWithRealOpenBao
             await WithRealOpenBao.WriteWhenReady(owner, "acme/prod-db#key", "fake-line-1\nfake-line-2");
             await Setup.WriteAskRules(owner, ["acme/prod-*"]);
             await test(host, data, owner, Directory.CreateDirectory(Path.Combine(root, "target")).FullName, phrase,
-                async file => Encoding.UTF8.GetString(await SevenZip.Read(exe, file, password, default)));
+                async (file, words) => Encoding.UTF8.GetString(await SevenZip.Read(exe, file, words, default)));
         }
         finally { await WithRealOpenBao.Delete(root); }
     }
@@ -491,18 +483,23 @@ public class ReadableCopyWithRealOpenBao
 public class MovedReadableCopyWithRealOpenBao
 {
     [BaoFact]
-    public Task The_archive_password_stays_with_another_folder_and_a_new_phrase() => ReadableCopyWithRealOpenBao.WithStore(async (host, data, _, target, _, text) =>
+    public Task The_copy_goes_on_in_another_folder_and_with_a_new_phrase() => ReadableCopyWithRealOpenBao.WithStore(async (host, _, _, target, phrase, text) =>
     {
         await host.SwitchOnBackups(target);
-        await host.SwitchOnReadable(WithRealOpenBao.OwnerPassword, ReadableCopyWithRealOpenBao.password);
+        await host.SwitchOnReadable(phrase);
         var second = Directory.CreateDirectory(Path.Combine(target, "second")).FullName;
-        // the password stays with another folder and with a new phrase
         await host.SwitchOnBackups(second);
-        Assert.Contains("=fake-jira-pass\n", await text(Assert.Single(ReadableCopyWithRealOpenBao.Copies(second))));
-        await host.SetPhrase(WithRealOpenBao.OwnerPassword, Phrase.New());
-        await Task.Delay(1100);
+        var old = Assert.Single(ReadableCopyWithRealOpenBao.Copies(second));
+        Assert.Contains("=fake-jira-pass\n", await text(old, phrase));
+
+        // the new phrase opens the new archive, the old one still opens the old archive
+        var newPhrase = Phrase.New();
+        await host.SetPhrase(WithRealOpenBao.OwnerPassword, newPhrase);
         await host.BackupNow();
-        Assert.Contains("=fake-jira-pass\n", await text(Assert.Single(ReadableCopyWithRealOpenBao.Copies(second))));
+        var made = Assert.Single(ReadableCopyWithRealOpenBao.Copies(second), f => f != old);
+        Assert.Contains("=fake-jira-pass\n", await text(made, newPhrase));
+        await Assert.ThrowsAsync<IOException>(() => text(made, phrase));
+        Assert.Contains("=fake-jira-pass\n", await text(old, phrase));
     });
 }
 
@@ -968,8 +965,8 @@ public class PhraseWithRealOpenBao
                 await Assert.ThrowsAsync<InvalidOperationException>(() => host.RecoverOwner(first, NewPassword));
 
                 // the update: from now on no file on the disk opens the store by itself
-                Assert.False(await host.IsOwner("wrong-password", "test"));
-                Assert.True(await host.IsOwner(OldPassword, "test"));
+                Assert.False(await host.IsOwner("wrong-password"));
+                Assert.True(await host.IsOwner(OldPassword));
                 await Assert.ThrowsAsync<BaoException>(() => host.SetPhrase("wrong-password", second));
                 Assert.True(data.HasSecret("seal"));
                 await host.SetPhrase(OldPassword, second);

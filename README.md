@@ -115,7 +115,7 @@ kk run --why "weekly report" -- python report.py   # the program gets the variab
 ## Backups
 
 Open **Settings...** in the menu of the key icon, then **Backups**, and choose a folder that survives this computer (a cloud drive, a network share).
-Only the recovery phrase opens the backups, and KeyKnock does not keep it. From then on:
+Only the recovery phrase opens the backups. From then on:
 
 - a backup is made every night, or after the next start when the PC was off;
 - once a week KeyKnock restores the newest one into a temporary place and checks that every record is there;
@@ -127,8 +127,8 @@ letters and digits as the password, not a word, a name or a date.
 
 **A copy that opens without KeyKnock.** KeyKnock is young, so you may not want to depend on it alone. On the same page switch on the
 readable copy: next to every backup KeyKnock then puts a 7z archive with all secrets as plain text, one line for a field. It opens with
-[7-Zip](https://www.7-zip.org/) and a password you choose for it (7-Zip has to be installed). Whoever has this password and the file has
-everything, and 7-Zip slows guessing down less than KeyKnock does: take a long one, at least four random words, and keep it on paper.
+[7-Zip](https://www.7-zip.org/) (which has to be installed) and the same recovery phrase: small letters, one space between the words.
+7-Zip slows guessing down less than KeyKnock does, and KeyKnock then keeps the phrase, encrypted, to make the archive every night.
 
 **On a new computer:** install as above, and in the first window choose **Restore from a backup...** (or `kk restore <file>`).
 You need the newest `.kkbackup` file and the phrase, and you choose a new owner password. `kk backup` makes a backup now, `kk status` shows the last one.
