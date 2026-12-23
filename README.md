@@ -125,6 +125,11 @@ The files on the computer open with the owner password or the phrase, the backup
 with 256 MB of memory: under a second for you, but a thief who copied the files pays it for every guess. So take six or more random
 letters and digits as the password, not a word, a name or a date.
 
+**A copy that opens without KeyKnock.** KeyKnock is young, so you may not want to depend on it alone. On the same page switch on the
+readable copy: next to every backup KeyKnock then puts a 7z archive with all secrets as plain text, one line for a field. It opens with
+[7-Zip](https://www.7-zip.org/) and a password you choose for it (7-Zip has to be installed). Whoever has this password and the file has
+everything, and 7-Zip slows guessing down less than KeyKnock does: take a long one, at least four random words, and keep it on paper.
+
 **On a new computer:** install as above, and in the first window choose **Restore from a backup...** (or `kk restore <file>`).
 You need the newest `.kkbackup` file and the phrase, and you choose a new owner password. `kk backup` makes a backup now, `kk status` shows the last one.
 

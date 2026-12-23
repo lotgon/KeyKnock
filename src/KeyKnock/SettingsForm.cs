@@ -13,7 +13,7 @@ sealed class SettingsForm : PagedForm
     readonly Font _chosen;
     Form? _window; // the phrase or the new password, opened from here
 
-    public SettingsForm(KeyKnockHost host, Icon icon) : base("KeyKnock: settings", icon, 400, ListWidth + 24)
+    public SettingsForm(KeyKnockHost host, Icon icon) : base("KeyKnock: settings", icon, 510, ListWidth + 24)
     {
         (_host, _icon) = (host, icon);
         MinimizeBox = true;
@@ -102,8 +102,9 @@ sealed class SettingsForm : PagedForm
             using var dialog = new FolderBrowserDialog { Description = "Folder for the backups", UseDescriptionForTitle = true, InitialDirectory = _folder.Text };
             if (dialog.ShowDialog(this) == DialogResult.OK) _folder.Text = dialog.SelectedPath;
         });
-        Hint("Your recovery phrase opens the backups, nothing else does. KeyKnock restores the first one, and then one a week, into a temporary place to see that it works.\n\n" +
-             "On a new computer: install KeyKnock and choose \"Restore from a backup...\" in its first window.", y + 54, 84);
+        y = Hint("Only your recovery phrase opens these backups. KeyKnock restores the first one, and then at least one a week, into a temporary place to see that it works. " +
+             "On a new computer: install KeyKnock and choose \"Restore from a backup...\" in its first window.", y + 50, 62);
+        if (_host.Backup != null) ShowReadable(y + 8);
 
         _use = BottomButton(_host.Backup == null ? "Switch on backups" : "Use this folder", 0, 190, async () =>
         {
@@ -117,6 +118,20 @@ sealed class SettingsForm : PagedForm
         });
         _now = _host.Backup == null ? null : BottomButton("Back up now", 0, 150, async () => await Work("Saving...", () => _host.BackupNow(), ShowBackups));
         ShowFolderButton();
+    }
+
+    void ShowReadable(int y)
+    {
+        var on = _host.Backup?.Readable != null;
+        y = Line("A copy that opens without KeyKnock" + (on ? ": on" : ": off"), y, 26, _chosen);
+        y = Line(on ? "Next to every backup there is a 7z archive with all secrets as plain text. It opens with 7-Zip and the archive password."
+            : "All secrets as plain text in a 7z archive with its own password. It opens with 7-Zip, so a mistake in KeyKnock can not take them away.", y, 46);
+        ButtonAt(on ? "New password..." : "Switch on...", 0, y + 2, 150, () => Open(() => new ReadableForm(_host, _icon), ShowBackups));
+        if (on) ButtonAt("Switch off", 162, y + 2, 110, async () => await Work("Working...", _host.SwitchOffReadable, () =>
+        {
+            ShowBackups();
+            Say("No more readable copies. The files made until now are still in the folder.", problem: false);
+        }));
     }
 
     Button? _use, _now;
@@ -137,7 +152,7 @@ sealed class SettingsForm : PagedForm
         if (_host.HasPhrase)
         {
             y = Line("KeyKnock asks for it once after every start of the computer. A new one needs your recovery phrase, also when you forgot the old one.", y, 46);
-            ButtonAt("New password...", 0, y + 4, 220, () => Open(() => new RecoverForm(_host.RecoverOwner, _icon)));
+            ButtonAt("New password...", 0, y + 4, 220, () => Open(() => new RecoverForm(_host.RecoverOwner, _icon), ShowPassword));
             y += 56;
         }
         else
@@ -149,10 +164,11 @@ sealed class SettingsForm : PagedForm
         ButtonAt(_host.HasPhrase ? "New phrase..." : "Make a recovery phrase...", 0, y + 4, 220, MakePhrase);
     }
 
-    public void MakePhrase() => Open(() => new PhraseForm(_host, _icon));
+    public void MakePhrase() => Open(() => new PhraseForm(_host, _icon), ShowPassword);
 
     /// <summary>One window at a time, and not a modal one: a question about a secret must stay answerable.</summary>
-    void Open(Func<Form> make)
+    /// <param name="after">The page to show again when it is closed.</param>
+    void Open(Func<Form> make, Action after)
     {
         if (_window is not { IsDisposed: false })
         {
@@ -164,7 +180,7 @@ sealed class SettingsForm : PagedForm
             {
                 if (IsDisposed || Disposing) return;
                 if (_host.HasPhrase && !had) ShowBackups(); // the next step
-                else ShowPassword();
+                else after();
             };
             _window.Show(this);
         }

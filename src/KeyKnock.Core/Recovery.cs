@@ -71,10 +71,10 @@ public sealed partial class KeyKnockHost
         return key;
     }
 
-    /// <summary>Whether this is the owner password, before the owner writes down a new phrase.</summary>
-    public async Task<bool> IsOwner(string password)
+    /// <summary>Whether this is the owner password, before something only the owner may do.</summary>
+    public async Task<bool> IsOwner(string password, string why)
     {
-        using var bao = new BaoClient(settings.Address) { Program = "KeyKnock", Why = "new recovery phrase" };
+        using var bao = new BaoClient(settings.Address) { Program = "KeyKnock", Why = why };
         try { await bao.Login(Setup.OwnerUser, password); } catch (BaoException x) when (x.Status == 400) { return false; }
         await bao.Send(HttpMethod.Post, "auth/token/revoke-self");
         return true;
@@ -95,6 +95,7 @@ public sealed partial class KeyKnockHost
                 using var owner = new BaoClient(settings.Address) { Program = "KeyKnock", Why = "new recovery phrase" };
                 await owner.Login(Setup.OwnerUser, ownerPassword);
                 var (locks, key, account) = await Task.Run(() => Setup.NewLocks(phrase, ownerPassword, _key.Seal));
+                var copy = Backup?.Readable?.Move(BackupKey, key.Key!);
                 await Setup.Update(owner, data);
                 await Setup.WritePhraseUser(owner, account);
                 locks.Save(data);
@@ -103,7 +104,7 @@ public sealed partial class KeyKnockHost
                 await owner.Send(HttpMethod.Post, "auth/token/revoke-self");
                 await CheckVersion();
                 // the next one is due at once
-                if (Backup is { } state) Set(state with { Last = null, LastFile = null, Checked = null, Error = null });
+                if (Backup is { } state) Set(state with { Last = null, LastFile = null, Checked = null, Error = null, Readable = copy });
                 Log.Info("The store has a new recovery phrase");
             }
             finally { _backing.Release(); }
