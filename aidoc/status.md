@@ -13,6 +13,7 @@ Last updated: 2026-12-23. Update this file in the same commit as the work.
 | Update of a store made by an older KeyKnock: works as before until it gets a phrase, then no file opens it by itself | test on a store put back into the older form; the window driven by a test program. The owner made the phrase for the real store on 2026-12-23: `seal.bin` is gone, reads go on |
 | The phrase and the owner password: the start needs the password; the phrase sets a new one, while KeyKnock runs and while it is locked; wrong words change nothing; the account of the phrase is refused outside a recovery | test against a real OpenBao 2.7.4. All windows (setup, start, forgotten password, phrase, backups, restore) driven by a test program on temporary stores and seen as pictures; the owner made the phrase in its window. Killing KeyKnock between the two writes of a new password was not tried |
 | `KeyKnock.exe` started on a store with a phrase: OpenBao does not run before the password, a wrong password opens nothing, the right one starts OpenBao | the program itself on a temporary store, on a hidden desktop (2026-12-22) |
+| Readable copy: every value in a 7z archive with every backup, wrong passwords, another folder, a new phrase, a failure of the copy alone | tests against a real OpenBao and 7-Zip 24.08; the window driven by a test program; the archive opened by hand with 7-Zip. Not used by the owner yet |
 | Settings window: the three pages, switching on backups, back up now, another folder, a new phrase for an older store, a question window that stays enabled meanwhile | driven by a test program on temporary stores and seen as pictures (2026-12-23); "Start KeyKnock with Windows" was not clicked, and only 100% display scaling was looked at |
 | Setup window on the first start of `KeyKnock.exe` (password twice, phrase, typing it, then the tray) | driven by a test program on a temporary store, up to "Start KeyKnock" |
 | `kk setup`: store (one `secrets` mount), users, `default` account, policies, phrase, root token revoked | test against a real OpenBao 2.7.4; manual run on made-up data |
@@ -34,7 +35,7 @@ Last updated: 2026-12-23. Update this file in the same commit as the work.
 | Corner window | seen by the owner on 2026-12-21 (demo on made-up data); at the owner's wish it is now semi-transparent (opacity 0.75) |
 | Nightly backup, the phrase, the weekly restore check, `kk backup`, `kk restore` (issues 4, 5) | tests against a real OpenBao: only the phrase opens the file; a changed file, a missing folder and a backup that does not open are noticed; a restore from file and phrase alone gives back values, ask rules and clients, with a new owner password; a program that reads from the copy during the check gets no value. The windows and the `kk` commands: driven on a temporary store and seen as pictures. The schedule itself (03:00, after a night off) only as a calculation. Not used by the owner yet |
 
-`dotnet test` with `KEYKNOCK_BAO` set: 71 tests pass (2026-12-22, phrase).
+`dotnet test` with `KEYKNOCK_BAO` set: 76 tests pass (2026-12-23, readable copy).
 
 ## Never verified
 
