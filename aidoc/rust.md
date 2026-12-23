@@ -101,11 +101,15 @@ windows and back (a window never waits), one file for every window. `system.rs` 
 
 Tested (`rust/tray/src/tests.rs`): the windows without a screen, read and pressed as a screen reader does it, with a real OpenBao behind the setup and the settings.
 Seen as pictures, light and dark. The program itself on made-up data: icon, corner, a question about a change, history; no focus taken, no CPU time when idle, 90 MB.
-Not tried: a click on the menu of the icon by hand, the file dialogs, other display scalings, the first start of the program itself, "Do not disturb" in the running
-program, a mistake (panic) in a window. Linux and macOS only compile: placing the windows, autostart and the full screen are for stage 6.
+"Do not disturb" in the running program: chosen in the menu a question was refused after 0.5 s without a window; with another program in full screen an open question
+went away and the next one was refused at once; afterwards a note came. The menu was driven by messages, not by hand.
+Not tried: a real click on the icon (do the settings then come to the front?), Exit to the end, the file dialogs, other display scalings, the first start of the
+program itself, a mistake (panic) in a window. Linux and macOS only compile: placing the windows, autostart and the full screen are for stage 6.
 
-For stage 6, found by reading eframe:
+For stage 6, found by reading eframe, and one trap found by the checks on GitHub:
 
+- **Trap:** the library of the icon (ksni) switches zbus to tokio for the whole program, and then the library of the keyring panics on a thread of tokio. The core asks
+  the keyring on a thread of its own.
 - **macOS: an idle KeyKnock would show no question.** The hidden main window counts as covered, and eframe then runs `logic` but opens no windows. Try
   `ViewportCommand::RequestPaintWhileHidden`. Wayland may do the same.
 - Linux without a tray (plain GNOME): the settings open at the start, but once they are closed there is no menu and no Exit.
