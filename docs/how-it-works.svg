@@ -55,8 +55,8 @@
     <text class="s" x="656" y="306">sees every request first</text>
     <rect x="652" y="320" width="206" height="114" rx="6" fill="#ffffff" stroke="#9FE1CB"/>
     <text class="s" x="662" y="342">Corner window for every read</text>
-    <text class="s" x="662" y="364">Question for marked secrets:</text>
-    <text class="s" x="662" y="382">Deny, Allow once, for 1 hour</text>
+    <text class="s" x="662" y="364">Question at the first read:</text>
+    <text class="s" x="662" y="382">Deny, once, 1 hour, always</text>
     <text class="s" x="662" y="404">History: who, what, when</text>
     <text class="s" x="662" y="424" font-weight="600">No record, no secret</text>
   </g>

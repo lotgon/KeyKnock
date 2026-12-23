@@ -101,7 +101,7 @@ kk run --why "weekly report" --only JIRA_PASSWORD -- python report.py
 ```
 
 - `kk vars` lists every variable: the record it comes from, set up on this computer or missing,
-  asks or not, and its comment. Never a value.
+  asks every time or not, and its comment. Never a value.
 - `kk run` checks all variables first. When one is missing it starts nothing and prints the
   `kk set` command for each missing one.
 - The program gets the plain lines and the secrets as environment variables, exactly as it did with
@@ -135,7 +135,7 @@ Many programs load `.env` at start (docker compose, dotenv libraries). Environme
 are already set win over the file in nearly all of them, so starting the program with `kk run`
 works without code changes once the `.env` is gone. For a service that starts on its own (at boot,
 from a scheduler), put `kk run -- <its command>` into its start command. A service that must start
-while you are away cannot use a record that asks.
+while you are away needs "Always allow" at its first run with you there, and cannot use a record that asks every time.
 
 ## An AI agent
 
@@ -148,9 +148,10 @@ kk client set agent --read acme/gitlab,acme/jira-viewer
 $env:KEYKNOCK_CLIENT = "agent"      # in the environment the agent runs in; or kk run --as agent
 ```
 
-A record that asks waits for your click: Deny, Allow once, this record for 1 hour, or everything of
-that company (`acme/*`) for 1 hour. The 1-hour permissions are per account, live in memory only and
-can be cancelled from the tray menu.
+The first read of a record by a program waits for your click: Deny, Allow once, for 1 hour, or always. A record with an
+ask rule waits every time: Deny, Allow once, this record for 1 hour, or everything of that company (`acme/*`) for 1 hour.
+A permission is for one program; the list is under Settings > Permissions, where you can take each one back.
+The 1-hour ones end when KeyKnock is closed.
 
 ## Good habits
 

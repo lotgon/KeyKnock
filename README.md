@@ -6,8 +6,10 @@ KeyKnock is a small Windows tray app on top of [OpenBao](https://openbao.org), t
 OpenBao keeps the secrets and checks the rights. KeyKnock makes every access visible on your own computer:
 
 - **A small window in the corner** for every read: which secret, which program, from which folder, when.
-- **A question window** for the secrets you mark as important: Deny, Allow once, Allow this secret for
-  1 hour, Allow everything of that company for 1 hour.
+- **A question window** when a program reads a secret for the first time: Deny, Allow once, for 1 hour, or always.
+  A permission is for one program and one secret, and you can take it back. Secrets you mark as important ask every time.
+- **Who really asks:** KeyKnock looks up the process, its parents and its signature (`kk < bash < claude.exe`,
+  signed by Anthropic). A name that a program gives itself is shown only as what it says.
 - **A history** of every request, with a filter. No values in it, ever.
 - **One place instead of `.env` files.** A secret belongs to a service of a company (`acme/jira-viewer`),
   not to a project: the Jira that fifteen projects use is stored once. A project commits a
@@ -25,7 +27,7 @@ OpenBao keeps the secrets and checks the rights. KeyKnock makes every access vis
 
 1. `kk run -- program` reads `keyknock.env` in the project folder. The file has names and places, no values, and lives in git.
 2. For every secret it asks OpenBao, the store on your own PC.
-3. OpenBao asks KeyKnock before it answers. KeyKnock shows a corner window, asks you when the secret is marked so, and writes the history.
+3. OpenBao asks KeyKnock before it answers. KeyKnock shows a corner window, asks you when this program has no permission for the secret, and writes the history.
 4. Only then the value goes back.
 5. The program starts with the values in its environment.
 6. The program's output passes through `kk`, which replaces the exact values with `***`. So you, or the AI agent that ran the command, see the output without them. This is a courtesy, not a guarantee: see [What it does not do](#what-it-does-not-do).
@@ -76,7 +78,7 @@ Needs Windows 10 or 11 and the [.NET 10 SDK](https://dotnet.microsoft.com/downlo
 ```powershell
 kk set acme/jira-viewer#password     # asks for the value, hidden; also #url, #user
 kk set acme/gitlab                   # a secret with one value (field "value")
-kk ask add acme/jira-admin           # this one asks you on every read; patterns work: */prod-*
+kk ask add acme/jira-admin           # this one asks you every time, not only the first; patterns work: */prod-*
 kk list                              # records and field names, no values
 ```
 
@@ -98,8 +100,10 @@ kk run --why "weekly report" -- python report.py   # the program gets the variab
 
 - A variable that has no record on this computer starts nothing: `kk run` lists what is missing with
   the `kk set` command for each. This is how a new team member learns what to enter.
+- The first time a program needs these secrets, one window asks about all of them. "Always" is remembered for this program;
+  see and take back permissions under Settings > Permissions.
 - Everything that runs through `kk` uses one account, `default`; the corner window and the history
-  tell the projects apart by program and folder. For an AI agent you can make a restricted client
+  show the program that started it and the folder. For an AI agent you can make a restricted client
   with a short list: `kk client set agent --read acme/gitlab,acme/jira-viewer`, used with `--as agent`
   or `KEYKNOCK_CLIENT=agent` in the agent's environment.
 - Adding or changing records, rules and clients needs no password: KeyKnock shows a window with the

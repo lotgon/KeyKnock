@@ -5,13 +5,21 @@ using System.Text.RegularExpressions;
 namespace KeyKnock;
 
 [JsonConverter(typeof(JsonStringEnumConverter<AccessKind>))]
-public enum AccessKind { Read, NotFound, Ask, AskChange, Allowed, AllowedByGrant, Denied, NoAnswer, Refused, Write, Delete, LoginFailed, Admin, Backup, BackupFailed }
+public enum AccessKind { Read, NotFound, Ask, AskChange, Allowed, AllowedByGrant, Denied, NoAnswer, Refused, Write, Delete, LoginFailed, Admin, Backup, BackupFailed, TakenBack }
 
 /// <summary>One line of the history. It never holds a secret value.</summary>
+/// <param name="Program">What the program says it is, or what kk is going to start. Not checked, see <see cref="App"/>.</param>
 public sealed partial record AccessEvent(DateTimeOffset Time, AccessKind Kind, string Who, string Secret, string Program = "", string Why = "", string Folder = "")
 {
-    /// <summary>OpenBao's id of the request: the same in its "before" and "after" records.</summary>
-    [JsonIgnore] public string? RequestId { get; init; }
+    /// <summary>The program that asks, as KeyKnock sees it: <see cref="Caller.App"/>. Empty: unknown.</summary>
+    public string App { get; init; } = "";
+    /// <summary>The processes it came through: <see cref="Caller.Chain"/>.</summary>
+    public string Chain { get; init; } = "";
+    /// <summary>See <see cref="Caller.GoBetween"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool GoBetween { get; init; }
+
+    /// <summary>OpenBao's id of the request: the same for a question, its answer and the read. For a change KeyKnock's own number.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? RequestId { get; init; }
     [JsonIgnore] public int RemotePort { get; init; }
     /// <summary>The kv mount of a record: "secrets" for the owner's records, "keyknock" for KeyKnock's own.</summary>
     [JsonIgnore] public string Mount { get; init; } = "";
@@ -24,6 +32,11 @@ public sealed partial record AccessEvent(DateTimeOffset Time, AccessKind Kind, s
 
     /// <summary>For a permission "for an hour": when it ends.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DateTimeOffset? Until { get; init; }
+
+    /// <summary>Allowed from now on, see <see cref="Permission"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Always { get; init; }
+
+    public AccessEvent By(Caller caller) => this with { App = caller.App, Chain = caller.Chain, GoBetween = caller.GoBetween };
 
     public const string TrayUser = "keyknock";
 

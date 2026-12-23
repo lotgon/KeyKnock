@@ -116,6 +116,8 @@ public sealed partial class KeyKnockHost
             StoreLocks.OpenByItself(data, key, password);
             await bao.Send(HttpMethod.Post, "auth/token/revoke-self");
             Log.Info("The store works without an owner password now");
+            await CheckVersion(); // an older store: now KeyKnock can give its account the rights it lacks
+            await TryReloadAsk();
             return true;
         }
         finally { _locking.Release(); }

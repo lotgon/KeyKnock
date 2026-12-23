@@ -26,7 +26,7 @@ and OpenBao refuses a request when no audit device accepted the record. So:
 | Stage | What KeyKnock does | Effect |
 |---|---|---|
 | `request`, anything but a read of secret values, a login or a few harmless look-ups (`Gate.cs`), by somebody other than the owner | answers 403 and records `Refused`, unless it is KeyKnock's own write for an allowed change | the default is no: a path KeyKnock does not know is refused, even when a policy allows it |
-| `request`, a read of `secrets/data/<record>` where the record matches an ask rule, by somebody other than the owner | checks the 1-hour permissions; otherwise writes `Ask` to the history, shows the question window and **holds the HTTP answer**; then answers 200 (allowed) or 403 | the owner decides before the value leaves OpenBao; works for every client, not only `kk` |
+| `request`, a read of `secrets/data/<record>` by somebody other than the owner | passes when this program has a permission for this record (see "Who asks, and permissions"; under an ask rule only a 1-hour one counts); otherwise writes `Ask` to the history, shows the question window and **holds the HTTP answer**; then answers 200 (allowed) or 403 | the owner decides before the value leaves OpenBao; works for every client, not only `kk` |
 | `response` | turns the record into an `AccessEvent`, writes it to the history file (flushed to disk), shows the corner window, answers 200 | no record, no secret: an exception here is a 500, and OpenBao then refuses the request |
 
 Details that matter (`KeyKnockHost.cs`):
@@ -39,9 +39,6 @@ Details that matter (`KeyKnockHost.cs`):
 - Decisions are cached by `request.id`, because OpenBao may send the records of one request more
   than once. The error `response` record of a refused request is skipped (the refusal is already
   in the history).
-- 1-hour permissions live in memory only, keyed `client|acme/jira-admin` or `client|acme/*` (every
-  record of that company). They are per account, vanish when KeyKnock exits, and can be cancelled
-  from the tray menu.
 - Ask rules are the record `keyknock/data/ask` in OpenBao (field `patterns`: record names or patterns
   with `*`, such as `acme/jira-admin`, `*/prod-*`). No program may write it; `kk ask` goes through the
   change window. The tray reads the rules at start,
@@ -56,12 +53,39 @@ Details that matter (`KeyKnockHost.cs`):
   "internal error" (HTTP 500).
 - The owner (user `owner`) is never asked. A request OpenBao refuses by itself (no rights, bad
   token) never opens a question.
-- The program name comes from the header `X-KeyKnock-Program` when the client sends it, otherwise
-  from the process that owns the client's TCP port (`CallerProgram.cs`). The reason comes from
-  `X-KeyKnock-Why`, the working folder from `X-KeyKnock-Folder` (`kk` sends its current folder: with
-  one shared account it tells the projects apart). These headers and `X-KeyKnock-Change` are enabled for auditing at setup.
+- `X-KeyKnock-Program` (what `kk` is going to start), `X-KeyKnock-Why` and `X-KeyKnock-Folder` are what the client says; windows and history
+  show them only as that. These headers and `X-KeyKnock-Change` are enabled for auditing at setup.
 - Records live in the one kv mount `secrets`; events and the history name them without it
   (`acme/jira-viewer`).
+
+## Who asks, and permissions (`CallerProgram.cs`, `Permissions.cs`)
+
+**Who asks** is what KeyKnock sees, not what the client says. The TCP port of the request leads to a process, that one to its parents
+(a parent must have started before its child, because Windows reuses numbers). `Chain` is all of them, such as `kk < node < bash < claude`,
+up to Explorer or a service. `App` is the nearest one that is not a go-between: `kk`, shells, interpreters, and everything in the Windows and Git folders
+as well as terminals and editors, only run something for somebody else. When there are only go-betweens (a scheduled task with PowerShell, a command typed in a terminal), the outermost one is taken and
+the window says in red that a permission holds for everything started through it.
+
+`App` is `claude.exe (signed by Anthropic, PBC)` for a file with a valid Authenticode signature inside, because the path of a program that updates
+itself changes with every version; otherwise the full path. The file name alone is never enough. Unknown process, or a file KeyKnock may not
+look at: `App` is empty, and only "once" is offered.
+
+**Limit:** a program of the same Windows user can start `claude.exe`, or run inside it, and is then taken for it. This is order, not a wall.
+
+**Permissions** (`Permission`: account, `App`, record, since, until):
+
+- The first read of a record by a program asks: Deny, once, one hour, always. Under an ask rule: Deny, once, one hour for the record or for `company/*`;
+  a lasting permission does not count there.
+- Lasting ones are the record `keyknock/data/permissions` in OpenBao; no program may read or write it. Those for an hour are in memory only. All are listed under Settings >
+  Permissions, where one can be taken back; the next read asks again. The owner can also edit the record on the OpenBao page: it is read again at once.
+- **One question for many records:** reads of one process that follow each other within 0.3 seconds (1.5 at most in all) share a window and an answer, so `kk run` reads all its records at once.
+  When an answer covers another open question, that window closes by itself.
+- An answer that can not be saved holds once, with a message. "Take back" holds at once: the permission leaves the memory before OpenBao gets the new list.
+  When OpenBao does not take that list, KeyKnock goes on ignoring the old entry and tries again at every reload, until it is closed.
+- A lasting permission names one record exactly. A read of a name with `*` in it is refused without a question: in rules and hour permissions that is a pattern.
+- A store made before this: at the start KeyKnock logs in with the random owner password it keeps and gives its own account the right to write the record
+  (`CheckMayRemember`). When the owner still has a password of their own, that happens after they type it; until then "always" is not offered.
+- History: question, answer and read have the same `RequestId`.
 
 ## Changes: a click instead of the owner password (`Changes.cs`)
 
@@ -162,7 +186,7 @@ Administrators, SYSTEM.
 | `clients.json` | client name → list of records it may read (`default` → `*`) |
 | `keys\lock.bin`, `keys\tray.bin`, `keys\client-<name>.bin`, `keys\open.bin` | the locks of the store (see above), password of the tray user, password of each client; encrypted with DPAPI for the Windows user. `seal.bin` only in a store without a phrase |
 | `backup.json` | backup folder, last backup, last check, last error. No key |
-| `history.jsonl` | one JSON line per event: Time, Kind, Who, Secret (the record), Program, Why, Folder, Until. Never a value |
+| `history.jsonl` | one JSON line per event: Time, Kind, Who (account), Secret (the record), App and Chain (seen by KeyKnock), Program, Why, Folder (what the client says), RequestId, Until, Always. Never a value. Lines before 2026-12-23 have no App: their Program may be either |
 | `openbao.hcl`, the raft data folder, `openbao-server.log` | OpenBao's own files. The config has no keys in it |
 
 `KEYKNOCK_PHRASE` exists for `kk setup` and `kk restore` in scripts and tests only. A login on the OpenBao page lives one hour.
@@ -196,7 +220,9 @@ The window that follows points to the taskbar settings and to the backups. Then 
 | `src/KeyKnock.Core/Settings.cs` | `Settings` (start-up settings, the pattern match of ask rules), `DataFolder` (paths, ACL, DPAPI secrets) |
 | `src/KeyKnock.Core/BaoServer.cs` | writes `openbao.hcl`, runs and restarts `bao.exe` |
 | `src/KeyKnock.Core/BaoClient.cs` | small HTTP client for OpenBao; timeout 5 minutes because a read can wait for the owner |
-| `src/KeyKnock.Core/KeyKnockHost.cs` | the audit hook, questions, 1-hour permissions |
+| `src/KeyKnock.Core/KeyKnockHost.cs` | the audit hook |
+| `src/KeyKnock.Core/Permissions.cs` | questions about reads, what they were answered, lasting permissions in OpenBao |
+| `src/KeyKnock.Core/CallerProgram.cs` | connection → process → its parents and signer |
 | `src/KeyKnock.Core/Gate.cs` | which requests pass, which are reads of values, and that everything else is for the owner only |
 | `src/KeyKnock.Core/Changes.cs` | changes of records, rules and clients: checking, the question, carrying out |
 | `src/KeyKnock.Core/Recovery.cs` | gives up the owner password, a new phrase, the link to the OpenBao page |
@@ -210,7 +236,6 @@ The window that follows points to the taskbar settings and to the backups. Then 
 | `src/KeyKnock.Core/Setup.cs` | first setup, clients (`default` and restricted ones), records, field names, ask rules, `SecretRef` (`company/service#field`, default field `value`) |
 | `src/KeyKnock.Core/EnvFile.cs` | `.env` and `keyknock.env` parsing with comments, line-preserving rewrite for import, "looks like a secret" rule, `OutputMask` |
 | `src/KeyKnock.Core/Project.cs` | checks the variables of a project against the store without reading values (`VarState`) |
-| `src/KeyKnock.Core/CallerProgram.cs` | process name by local TCP port |
 | `src/KeyKnock/Program.cs` | tray icon and menu: History, OpenBao page, Cancel the 1-hour permissions, Settings, Exit |
 | `src/KeyKnock/SettingsForm.cs` | the settings: General (start with Windows, the icon), Backups (status, folder, back up now), Recovery phrase. It opens on the page that needs the owner. The windows it opens are not modal, so a question about a secret stays answerable |
 | `src/KeyKnock/Windows.cs` | texts, `CornerForm`, `AskForm`, `HistoryForm` |

@@ -10,10 +10,6 @@ using Microsoft.Extensions.Logging;
 
 namespace KeyKnock;
 
-/// <summary>The owner's answer in the question window.</summary>
-/// <remarks>CompanyForAnHour: every record under the same first part of the name, such as acme/*.</remarks>
-public enum Answer { NoAnswer, Deny, Once, SecretForAnHour, CompanyForAnHour }
-
 /// <summary>
 /// Runs OpenBao and answers its audit device. OpenBao reports every request before it runs and every
 /// answer before it is sent, and refuses the request when the report is not accepted. So a read that
@@ -22,14 +18,13 @@ public enum Answer { NoAnswer, Deny, Once, SecretForAnHour, CompanyForAnHour }
 public sealed partial class KeyKnockHost(DataFolder data, Settings settings, StoreKey? key = null) : IAsyncDisposable
 {
     const string HookHeader = "X-KeyKnock-Hook";
-    public static readonly TimeSpan GrantTime = TimeSpan.FromHours(1);
 
     // A new secret for every run: only the OpenBao we started can report to us.
     readonly string _hookSecret = DataFolder.NewPassword();
     // request id → the decision about it; OpenBao may report one request more than once
     readonly ConcurrentDictionary<string, Lazy<Task<AccessKind>>> _asked = new();
-    // "client|acme/jira-admin" or "client|acme/*" → until when the owner allowed it. Kept in memory only.
-    readonly ConcurrentDictionary<string, DateTimeOffset> _grants = new();
+    // request id → who sent it, from the record before a read to the one after it
+    readonly ConcurrentDictionary<string, Caller> _callers = new();
     // "client/acme/jira-admin" → the last refusal, for the client's error message
     readonly ConcurrentDictionary<string, (AccessKind Kind, DateTimeOffset Time)> _refusals = new();
     // The ask rules as last read from OpenBao; null while they are unknown, and then every read asks.
@@ -49,8 +44,8 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings, Sto
     public event Action<AccessEvent>? Event;
     public event Action<string>? Problem;
 
-    /// <summary>Asks the owner. Without it every question stays unanswered.</summary>
-    public Func<AccessEvent, Task<Answer>>? Ask { get; set; }
+    /// <summary>Asks the owner about reads. Without it every question stays unanswered.</summary>
+    public Func<ReadQuestion, Task<Answer>>? Ask { get; set; }
 
     public async Task Start(CancellationToken ct = default)
     {
@@ -76,7 +71,7 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings, Sto
         if (health == 200 && data.IsSetUp)
         {
             for (var attempt = 1; ; attempt++)
-                try { await TryReloadAsk(); await CheckVersion(); break; }
+                try { await CheckVersion(); await TryReloadAsk(); break; }
                 catch (HttpRequestException) when (attempt < 3) { await Bao.WaitFor([200], TimeSpan.FromSeconds(60), ct); } // it hung and was started again
             if (NeedsUpdate) Log.Warn("The store was made by an older KeyKnock: changes need the update, reads work");
         }
@@ -168,6 +163,7 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings, Sto
         {
             var now = await Tray(bao => Setup.ReadAskRules(bao));
             var before = _ask;
+            await ReloadPermissions();
             _ask = now;
             if (before == null || !before.SequenceEqual(now)) Log.Info($"Ask rules: {(now.Count == 0 ? "none" : string.Join(", ", now))}");
             if (before != null)
@@ -179,12 +175,6 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings, Sto
         }
         finally { _reloading.Release(); }
     }
-
-    /// <summary>Permissions "for an hour" that are still valid.</summary>
-    public IReadOnlyList<(string Client, string Secret, DateTimeOffset Until)> Grants() =>
-        [.. _grants.Where(g => g.Value > DateTimeOffset.Now).Select(g => (g.Key.Split('|')[0], g.Key.Split('|')[1], g.Value))];
-
-    public void ForgetGrants() => _grants.Clear();
 
     async Task<IResult> Audit(HttpRequest request)
     {
@@ -212,12 +202,18 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings, Sto
                 {
                     Verdict.OwnerOnly => !IsOwnChange(upcoming) && !IsRecovery(upcoming),
                     Verdict.Root => data.IsSetUp,
+                    // "acme/*" is a pattern in rules and permissions, and no window should show such a name as one record
+                    Verdict.Read => upcoming.Secret.Any(c => c == '*' || char.IsControl(c)),
                     _ => false,
                 };
-                if (!refuse && !(upcoming.Verdict == Verdict.Read && await NeedsOwner(upcoming))) continue;
+                if (!refuse && upcoming.Verdict != Verdict.Read) continue;
+                if (_callers.Count > 2000) _callers.Clear();
+                upcoming = upcoming.By(_callers.GetOrAdd(upcoming.RequestId ?? "", _ => CallerProgram.Find(upcoming.RemotePort, settings.Port)));
+                var everyTime = !refuse && await AsksEveryTime(upcoming);
+                if (!refuse && !everyTime && IsAlways(upcoming)) continue;
                 if (_asked.Count > 2000) _asked.Clear();
-                var kind = await _asked.GetOrAdd(upcoming.RequestId ?? "", _ => new(() => refuse ? Task.FromResult(Refuse(upcoming)) : Decide(upcoming))).Value;
-                if (kind is not (AccessKind.Allowed or AccessKind.AllowedByGrant)) return Results.StatusCode(403);
+                var kind = await _asked.GetOrAdd(upcoming.RequestId ?? "", _ => new(() => refuse ? Task.FromResult(Refuse(upcoming)) : Decide(upcoming, everyTime))).Value;
+                if (kind is not (AccessKind.Allowed or AccessKind.AllowedByGrant)) { _callers.TryRemove(upcoming.RequestId ?? "", out _); return Results.StatusCode(403); }
                 continue;
             }
 
@@ -227,8 +223,12 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings, Sto
                 continue; // the refusal is in the history already
             if (IsRecovery(e)) e = e with { Who = RecoveryPhrase };
             // a write by KeyKnock itself is shown as a change by the account that asked for it
-            if (e.Change.Length > 0 && _running.TryGetValue(e.Change, out var running)) e = e with { Who = running.Who };
-            if (e.Program.Length == 0) e = e with { Program = CallerProgram.Name(e.RemotePort) };
+            if (e.Change.Length > 0 && _running.TryGetValue(e.Change, out var running))
+            {
+                if (e.Path == Setup.PermissionsPath && e.Kind == AccessKind.Write) continue; // the answer of the owner is the line about it
+                e = e with { Who = running.Order.Who, RequestId = running.Order.RequestId, App = running.Order.App, Chain = running.Order.Chain, GoBetween = running.Order.GoBetween };
+            }
+            else e = e.By(_callers.TryRemove(e.RequestId ?? "", out var caller) ? caller : CallerProgram.Find(e.RemotePort, settings.Port));
             // An exception here becomes a 500 for OpenBao, and OpenBao then refuses the request.
             History.Add(e);
             Publish(e);
@@ -248,39 +248,15 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings, Sto
 
     AccessKind Refuse(AccessEvent e)
     {
-        if (e.Program.Length == 0) e = e with { Program = CallerProgram.Name(e.RemotePort) };
-        Log.Warn($"Refused: {e.Who} on {e.Path}, program {e.Program}");
+        Log.Warn($"Refused: {e.Who} on {e.Path}, program {e.App}, {e.Chain}");
         return Record(e with { Kind = AccessKind.Refused });
     }
 
-    // The gate let the owner through already; everybody else is asked about the records that ask.
-    async Task<bool> NeedsOwner(AccessEvent e)
+    // The gate let the owner through already.
+    async Task<bool> AsksEveryTime(AccessEvent e)
     {
         if (_reload is { } reload) await reload;
         return _ask is not { } rules || rules.Any(p => Settings.Matches(p, e.Secret));
-    }
-
-    static string CompanyKey(AccessEvent e) => $"{e.Who}|{e.Secret[..(e.Secret.IndexOf('/') + 1)]}*";
-
-    /// <summary>Records the question and the answer. An exception means no answer could be recorded, so: no.</summary>
-    async Task<AccessKind> Decide(AccessEvent request)
-    {
-        if (request.Program.Length == 0) request = request with { Program = CallerProgram.Name(request.RemotePort) };
-        var granted = new[] { $"{request.Who}|{request.Secret}", CompanyKey(request) }.Max(k => _grants.GetValueOrDefault(k));
-        if (granted > DateTimeOffset.Now) return Record(request with { Kind = AccessKind.AllowedByGrant, Until = granted });
-
-        Record(request);
-        var answer = Answer.NoAnswer;
-        try { if (Ask != null) answer = await Ask(request).WaitAsync(TimeSpan.FromSeconds(settings.AnswerSeconds + 5)); }
-        catch (TimeoutException) { }
-        catch (Exception x) { Log.Error("The question window failed", x); Problem?.Invoke("The question window failed: " + x.Message); }
-
-        var now = DateTimeOffset.Now;
-        DateTimeOffset? until = answer is Answer.SecretForAnHour or Answer.CompanyForAnHour ? now + GrantTime : null;
-        if (until != null) _grants[answer == Answer.CompanyForAnHour ? CompanyKey(request) : $"{request.Who}|{request.Secret}"] = until.Value;
-        var kind = answer switch { Answer.NoAnswer => AccessKind.NoAnswer, Answer.Deny => AccessKind.Denied, _ => AccessKind.Allowed };
-        if (kind != AccessKind.Allowed) _refusals[$"{request.Who}/{request.Secret}"] = (kind, now);
-        return Record(request with { Time = now, Kind = kind, Until = until });
     }
 
     AccessKind Record(AccessEvent e)

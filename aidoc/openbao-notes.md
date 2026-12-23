@@ -86,20 +86,19 @@ KeyKnock does not use these any more (see "The phrase, and no owner password" in
   404 when there is no record. A policy needs `read` on `<mount>/subkeys/<path>` for it. The audit
   record has path `<mount>/subkeys/...`; KeyKnock does not show a successful one.
 
-## Deleting a mount can hang
+## OpenBao can hang when its database file grows (Windows)
 
-- `DELETE sys/mounts/<name>` of a kv v2 mount sometimes never answers (the client gave up after
-  5 minutes; nothing about it in the server log). Seen in a loop of create + delete on the 13th
-  cycle with nothing else going on, and at the end of the integration test. Waiting until the new
-  mount takes writes did not help. Whether the audit hook plays a part was not checked.
-- KeyKnock never deletes a mount (all records are in `secrets`), and the test does not do it any more.
-
-## A start can hang, rarely
-
-- Seen once (2026-12-23), in the test that starts a store right after a restore: `sys/health` says 200, but logins and even
-  `sys/seal-status`, which is not audited, never answer. So a lock inside OpenBao is stuck, not KeyKnock's hook. Nothing in its log.
-- 264 starts in a row, each with a login (half of them with a wrapped one), did not show it again. The cause is not known.
-- KeyKnock notices it by `sys/seal-status` and starts OpenBao again (`WatchAnswers` in `KeyKnockHost.cs`).
+- **What it looks like:** a write never answers, then no login and not even `sys/seal-status`; nothing in the log.
+- **Cause** (2026-12-23, OpenBao 2.7.4, stacks taken through `sys/pprof/goroutine` during the hang): the database (bbolt) has to map its file again when
+  it outgrows the mapping. For that it waits until no read transaction is open, and everybody else waits for it. A read transaction was still open that no running
+  request belonged to, so it waited forever. Which part of OpenBao leaves it open was not found.
+- **Why on Windows:** by the comment in OpenBao's code it maps 100 GB at once on 64-bit systems and never has to do it again; here the mapping was seen to start small and
+  double (the hang was at 128 KB), so a small store passes such a point often.
+- **What KeyKnock does:** it starts OpenBao with `BAO_RAFT_INITIAL_MMAP_SIZE` = 64 MB (`BaoServer.cs`). The files take that size on the disk at once.
+  The test of the first read hung at the same step 5 times out of 5 without it, and 0 of 3 with it. A store over 64 MB could hang again.
+- Two older hangs may have the same cause, not proven: `DELETE sys/mounts/<name>` of a kv v2 mount that never answered (seen in a loop of create + delete on the 13th
+  cycle), and one start right after a restore (264 more starts did not show it again). KeyKnock still deletes no mount.
+- `WatchAnswers` in `KeyKnockHost.cs` stays: it notices a hang by `sys/seal-status` and starts OpenBao again.
 
 ## Other facts
 

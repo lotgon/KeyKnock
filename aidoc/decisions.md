@@ -37,7 +37,9 @@ Do not reopen these without a new fact. When a decision changes, edit the line a
 | `kk import` reuses a value that is already stored | The owner's `.env` files overlap |
 | `kk run` puts secrets into the environment and masks them in the output | Programs keep working as with `.env`; an AI agent that reads the output does not see the value |
 | No command prints a secret | Nothing "leaks by convenience". The owner can see values in the OpenBao UI |
-| 1-hour permissions are per account and in memory only | The owner asked for the two "for an hour" buttons; a restart must not leave permissions behind |
+| The first read of a record by a program asks; the answer can be "always" (issue 29) | The owner's criteria B06-B08 (2026-12-23). For one program and one record, kept in OpenBao; for an hour in memory only. Marked records (ask rules) go on asking every time |
+| A program is known by its file name and signer, without a signature by its path | A name from the client is a claim; the path of a program that updates itself changes with every version, and the owner would be asked again after each update |
+| No learning period for a store in use: it simply asks, but one question for all records a run needs | A period in which everything passes would be remembered as "allowed" without anybody having decided it. The projects in use have few records, so there are few questions |
 | Default answer time 60 s | A hold of 70 s was tested; longer was not |
 | Name KeyKnock, public repository, MIT licence | The owner's choice |
 | Tasks are GitHub issues; knowledge for the AI is in `aidoc/` | The owner starts a new chat with only an issue number |
