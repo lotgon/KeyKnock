@@ -1,0 +1,320 @@
+//! Changes of records, ask rules and clients. No account of a program may write to the store, so a program asks KeyKnock,
+//! KeyKnock shows the owner the list and carries it out itself. The list is therefore not a claim of the program. KeyKnock
+//! marks its own requests with a number known only to this process, and the audit hook refuses a write without it, also one
+//! made with KeyKnock's own account.
+
+use crate::gate::{RULES_PATH, TRAY_USER};
+use crate::setup::{self, Fields};
+use crate::{AccessEvent, AccessKind, BaoClient, Caller, Error, Host, Order, Reply, Result, SecretRef, data_folder::new_password, log, matches};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
+use std::fmt;
+use zeroize::Zeroizing;
+
+/// One change a program asks for.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Change {
+    /// `secret`: such as "acme/jira-viewer#password".
+    Set { secret: String, value: Zeroizing<String> },
+    AskAdd(String),
+    AskRemove(String),
+    ClientSet { name: String, read: Vec<String> },
+    ClientRemove(String),
+}
+
+/// Without the value, so that no message or log can show it.
+impl fmt::Debug for Change {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Change::Set { secret, .. } => write!(f, "Set {secret}"),
+            Change::AskAdd(pattern) => write!(f, "AskAdd {pattern}"),
+            Change::AskRemove(pattern) => write!(f, "AskRemove {pattern}"),
+            Change::ClientSet { name, .. } => write!(f, "ClientSet {name}"),
+            Change::ClientRemove(name) => write!(f, "ClientRemove {name}"),
+        }
+    }
+}
+
+/// A line of the question window: what is going to happen, without values.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangeLine {
+    pub action: String,
+    pub what: String,
+    /// It gives somebody more, or makes KeyKnock ask less.
+    pub weakens: bool,
+}
+
+/// What the owner is asked. KeyKnock itself does exactly these lines after the answer "yes".
+#[derive(Debug)]
+pub struct ChangeQuestion {
+    pub event: AccessEvent,
+    pub lines: Vec<ChangeLine>,
+    pub reply: Reply<bool>,
+}
+
+/// A request KeyKnock makes for somebody.
+pub(crate) struct Running {
+    pub order: AccessEvent,
+    pub paths: HashSet<String>,
+}
+
+/// A number of a request in [`Host::running`].
+pub(crate) struct Run<'h>(&'h Host, String);
+
+impl Run<'_> {
+    pub(crate) async fn end(self, mut bao: BaoClient) {
+        drop(self);
+        bao.logout().await;
+    }
+}
+
+impl Drop for Run<'_> {
+    fn drop(&mut self) {
+        self.0.running.lock().unwrap().remove(&self.1);
+    }
+}
+
+struct Step {
+    name: String,
+    lines: Vec<ChangeLine>,
+    paths: Vec<String>,
+    act: Act,
+}
+
+enum Act {
+    /// `known`: the fields there were when the owner was asked; `None`: a new record.
+    Fields { record: String, fields: BTreeMap<String, Zeroizing<String>>, known: Option<Vec<String>> },
+    /// `true`: add. Not the whole list: the owner may change it on the OpenBao page while the question is open.
+    Rules(Vec<(bool, String)>),
+    SetClient { name: String, read: Vec<String> },
+    RemoveClient(String),
+}
+
+fn line(action: impl Into<String>, what: impl Into<String>) -> ChangeLine {
+    ChangeLine { action: action.into(), what: what.into(), weakens: false }
+}
+
+fn weaker(action: impl Into<String>, what: impl Into<String>) -> ChangeLine {
+    ChangeLine { weakens: true, ..line(action, what) }
+}
+
+/// What came of an order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChangeOutcome {
+    /// The names of what was changed. Empty: there was nothing to change, and nobody was asked.
+    Done(Vec<String>),
+    /// Denied or no answer. Nothing was changed.
+    Refused(AccessKind),
+}
+
+impl Host {
+    /// Asks the owner and does it. Without a yes nothing changes. Held by the caller: `changing`.
+    pub(crate) async fn carry_out(&self, order: &Order, changes: Vec<Change>, caller: &Caller) -> Result<ChangeOutcome> {
+        if changes.is_empty() {
+            return Err(Error::BadInput("no changes".into()));
+        }
+        let steps = self.plan(changes).await?;
+        if steps.is_empty() {
+            return Ok(ChangeOutcome::Done(vec![]));
+        }
+        let names: Vec<_> = steps.iter().map(|s| &*s.name).collect();
+        let e = order.event(AccessKind::AskChange, &names.join(", ")).by(caller);
+        // what weakens the protection comes first: it must not hide at the end of a long list
+        let mut lines: Vec<_> = steps.iter().flat_map(|s| s.lines.clone()).collect();
+        lines.sort_by_key(|l| !l.weakens);
+
+        self.record(e.clone())?;
+        let (reply, replied) = Reply::new();
+        self.ui.ask_change(ChangeQuestion { event: e.clone(), lines, reply });
+        let kind = match tokio::time::timeout(self.answer_time(), replied).await {
+            Ok(Ok(true)) => AccessKind::Allowed,
+            Ok(Ok(false)) => AccessKind::Denied,
+            Ok(Err(_)) | Err(_) => AccessKind::NoAnswer,
+        };
+        if self.record(e.clone().now(kind))? != AccessKind::Allowed {
+            return Ok(ChangeOutcome::Refused(kind));
+        }
+
+        let _writing = self.writing.lock().await;
+        let paths: Vec<_> = steps.iter().flat_map(|s| s.paths.clone()).collect();
+        let mut done = vec![];
+        let (bao, run) = self.begin_own(&e, paths).await?;
+        let mut failed = None;
+        for step in steps {
+            if let Err(x) = self.act(&bao, &step.act).await {
+                failed = Some(x);
+                break;
+            }
+            done.push(step.name);
+        }
+        run.end(bao).await;
+        if let Some(x) = failed {
+            let before = if done.is_empty() { "nothing".into() } else { done.join(", ") };
+            log::error(&format!("A change failed after: {before}"), &x);
+            return Err(Error::State(format!("{x}\nDone before that: {before}")));
+        }
+        Ok(ChangeOutcome::Done(done))
+    }
+
+    async fn act(&self, bao: &BaoClient, act: &Act) -> Result<()> {
+        match act {
+            Act::Fields { record, fields, known } => {
+                // what the window called new must not replace anything
+                let made = match (setup::fields(bao, record).await?, known) {
+                    (Fields::Names(_), None) => Some(record.clone()),
+                    (Fields::Names(now), Some(known)) => fields.keys().find(|f| now.contains(f) && !known.contains(f)).map(|f| format!("{record}#{f}")),
+                    _ => None,
+                };
+                if let Some(made) = made {
+                    return Err(Error::State(format!("somebody made {made} meanwhile, so {record} was not written")));
+                }
+                setup::write_fields(bao, record, fields, known.is_none()).await
+            }
+            Act::Rules(wanted) => {
+                let mut rules = setup::read_ask_rules(bao).await?;
+                for (add, pattern) in wanted {
+                    rules.retain(|r| r != pattern);
+                    if *add {
+                        rules.push(pattern.clone());
+                    }
+                }
+                setup::write_ask_rules(bao, &rules).await
+            }
+            Act::SetClient { name, read } => setup::write_client(bao, &self.data, name, read).await,
+            Act::RemoveClient(name) => setup::remove_client(bao, &self.data, name).await,
+        }
+    }
+
+    /// A login of KeyKnock's own account that may write. The hook lets exactly these paths through, until [`Run::end`].
+    pub(crate) async fn begin_own(&self, order: &AccessEvent, paths: impl IntoIterator<Item = String>) -> Result<(BaoClient, Run<'_>)> {
+        let mut bao = BaoClient::for_order(self.settings.address(), order);
+        self.login(&mut bao, TRAY_USER, &self.data.load_secret("tray")?).await?;
+        let run = self.mark(&mut bao, order, paths);
+        Ok((bao, run))
+    }
+
+    /// Until the result is dropped, the hook knows the requests of this client to these paths as allowed ones.
+    pub(crate) fn mark(&self, bao: &mut BaoClient, order: &AccessEvent, paths: impl IntoIterator<Item = String>) -> Run<'_> {
+        let number = new_password();
+        bao.change = number.to_string();
+        self.running.lock().unwrap().insert(number.to_string(), Running { order: order.clone(), paths: paths.into_iter().collect() });
+        Run(self, number.to_string())
+    }
+
+    /// Checks the changes and says what each will do now. Changes that change nothing are left out.
+    async fn plan(&self, changes: Vec<Change>) -> Result<Vec<Step>> {
+        let mut records: Vec<(String, BTreeMap<String, Zeroizing<String>>)> = vec![];
+        let mut rules = vec![];
+        let mut clients = vec![];
+        for change in changes {
+            match change {
+                Change::Set { secret, value } => {
+                    let secret: SecretRef = secret.parse()?;
+                    if value.is_empty() {
+                        return Err(Error::BadInput(format!("empty value for {secret}")));
+                    }
+                    // the fields of one record are one write
+                    let at = records.iter().position(|r| r.0 == secret.name).unwrap_or_else(|| {
+                        records.push((secret.name.clone(), BTreeMap::new()));
+                        records.len() - 1
+                    });
+                    if records[at].1.insert(secret.field.clone(), value).is_some() {
+                        return Err(Error::BadInput(format!("two values for {secret}")));
+                    }
+                }
+                Change::AskAdd(pattern) => rules.push((true, pattern)),
+                Change::AskRemove(pattern) => rules.push((false, pattern)),
+                Change::ClientSet { name, read } => clients.push((name, Some(setup::check_reads(&read)?))),
+                Change::ClientRemove(name) => clients.push((name, None)),
+            }
+        }
+        for (_, pattern) in &rules {
+            setup::check_ask_pattern(pattern)?;
+        }
+        for (name, _) in &clients {
+            setup::check_client_name(name)?;
+        }
+
+        let mut steps = vec![];
+        for (record, fields) in records {
+            let existing = match self.tray(|bao| { let record = record.clone(); async move { setup::fields(&bao, &record).await } }).await? {
+                Fields::Names(names) => Some(names),
+                Fields::Missing => None,
+                Fields::NotAllowed => return Err(Error::State(format!("OpenBao does not let KeyKnock look at {record}"))),
+            };
+            let action = |field| match &existing {
+                None => "new record",
+                Some(names) if names.contains(field) => "replace",
+                Some(_) => "new field",
+            };
+            steps.push(Step {
+                lines: fields.keys().map(|f| line(action(f), format!("{record}#{f}"))).collect(),
+                paths: vec![format!("secrets/data/{record}")],
+                name: record.clone(),
+                act: Act::Fields { known: existing.map(|names| names.into_iter().collect()), record, fields },
+            });
+        }
+        steps.extend(self.plan_rules(rules).await?);
+        for (name, read) in clients {
+            steps.push(self.plan_client(name, read).await?);
+        }
+        Ok(steps)
+    }
+
+    async fn plan_rules(&self, wanted: Vec<(bool, String)>) -> Result<Option<Step>> {
+        if wanted.is_empty() {
+            return Ok(None);
+        }
+        let mut rules = self.tray(|bao| async move { setup::read_ask_rules(&bao).await }).await?;
+        let mut lines = vec![];
+        let changes = wanted.clone();
+        for (add, pattern) in wanted {
+            match (add, rules.iter().position(|r| *r == pattern)) {
+                (true, Some(_)) => {}
+                (true, None) => {
+                    lines.push(line("ask me about", &pattern));
+                    rules.push(pattern);
+                }
+                (false, Some(at)) => {
+                    rules.remove(at);
+                    lines.push(weaker("STOP asking me about", pattern));
+                }
+                (false, None) => {
+                    let known = if rules.is_empty() { "none".into() } else { rules.join(", ") };
+                    return Err(Error::BadInput(format!("no rule '{pattern}'; the rules are: {known}")));
+                }
+            }
+        }
+        let step = Step { name: "ask rules".into(), lines, paths: vec![RULES_PATH.into()], act: Act::Rules(changes) };
+        Ok(if step.lines.is_empty() { None } else { Some(step) })
+    }
+
+    /// `read`: `None` removes the client.
+    async fn plan_client(&self, name: String, read: Option<Vec<String>>) -> Result<Step> {
+        // what the client may read now, from OpenBao's own policy
+        let before = self.tray(|bao| { let name = name.clone(); async move { setup::client_reads(&bao, &name).await } }).await?;
+        let lines = match (&before, &read) {
+            (None, None) => return Err(Error::BadInput(format!("no client '{name}'"))),
+            (Some(_), None) => vec![line("remove the client", &name)],
+            // one line for every entry, so that none is cut off
+            (None, Some(read)) => read.iter().map(|r| line(format!("new client {name} may read"), r)).collect(),
+            (Some(before), Some(read)) => {
+                let more: Vec<_> = read.iter().filter(|r| !before.iter().any(|b| matches(b, r))).collect();
+                if more.is_empty() {
+                    read.iter().map(|r| line(format!("client {name} may read only"), r)).collect()
+                } else {
+                    more.into_iter().map(|r| weaker(format!("client {name} may read MORE"), r)).collect()
+                }
+            }
+        };
+        Ok(Step {
+            lines,
+            paths: vec![setup::client_policy(&name), setup::client_user(&name)],
+            name: format!("client {name}"),
+            act: match read {
+                Some(read) => Act::SetClient { name, read },
+                None => Act::RemoveClient(name),
+            },
+        })
+    }
+}

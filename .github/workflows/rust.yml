@@ -7,15 +7,40 @@ permissions:
   contents: read
 jobs:
   test:
+    name: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        include:
+          - { os: windows-latest, file: windows_amd64.zip, sum: 4d3b5085cc53e2323ff665d2146ed2920957abaec5150a7e641ca5153e768b96 }
+          - { os: ubuntu-latest, file: linux_amd64.tar.gz, sum: 07da74902ea02b35acf06dd5e446e02fd8dd982f82ca06a0ae6c4e27a38d0cd4 }
+          - { os: macos-latest, file: darwin_arm64.tar.gz, sum: b6eeaff4e61f884b497ce7eaf5324e9689747b93f5138dac9f53fdc915859791 }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     defaults:
       run:
+        shell: bash
         working-directory: rust
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test --locked
+      # the sums are those of the files in OpenBao's release 2.7.4
+      - name: OpenBao
+        run: |
+          mkdir "$RUNNER_TEMP/bao" && cd "$RUNNER_TEMP/bao"
+          curl -fsSL -o "${{ matrix.file }}" "https://github.com/openbao/openbao/releases/download/v2.7.4/openbao_2.7.4_${{ matrix.file }}"
+          echo "${{ matrix.sum }}  ${{ matrix.file }}" > sum
+          if command -v sha256sum; then sha256sum -c sum; else shasum -a 256 -c sum; fi
+          case "${{ matrix.file }}" in *.zip) 7z x -bd "${{ matrix.file }}" ;; *) tar xzf "${{ matrix.file }}" ;; esac
+          program="$PWD/bao"
+          if [ "$RUNNER_OS" = Windows ]; then program="$(cygpath -m "$PWD/bao.exe")"; fi
+          echo "KEYKNOCK_BAO=$program" >> "$GITHUB_ENV"
       - run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Test
+        if: runner.os != 'Linux'
+        run: cargo test --locked --no-fail-fast
+      # the saved key lies in the keyring of the desktop, so there has to be one
+      - name: Test with a keyring
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q gnome-keyring dbus
+          dbus-run-session -- bash -c 'echo -n test | gnome-keyring-daemon --unlock --components=secrets && cargo test --locked --no-fail-fast'

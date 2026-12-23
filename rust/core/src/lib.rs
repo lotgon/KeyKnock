@@ -2,35 +2,108 @@
 
 mod access_event;
 mod backup_file;
+mod backups;
+mod bao_client;
+mod bao_server;
+mod caller;
+mod changes;
 mod crypto;
+mod data_folder;
+mod door;
 mod env_file;
 mod gate;
 mod history;
+mod host;
+mod keepass_file;
 mod locks;
+pub mod log;
 mod output_mask;
 mod permission;
+mod questions;
+mod readable_copy;
 mod record;
+mod recovery;
+pub mod setup;
+mod system;
 
-pub use access_event::{AccessEvent, AccessKind, Upcoming, one_line};
+pub use access_event::{AccessEvent, AccessKind, Reported, one_line};
 pub use backup_file::{BackupContent, BackupFile};
+pub use backups::BackupState;
+pub use bao_client::BaoClient;
+pub use bao_server::BaoServer;
+pub use caller::Caller;
+pub use changes::{Change, ChangeLine, ChangeOutcome, ChangeQuestion};
+pub use data_folder::{DataFolder, Settings};
+pub use door::{Door, Order, ReadOutcome, VarCheck, VarState};
 pub use env_file::{EnvLine, looks_secret, parse_env, parse_env_line, rewrite_env};
 pub use gate::{Verdict, judge};
 pub use history::History;
+pub use host::{Host, Reply, Ui};
+pub use keepass_file::{Entry as KeePassEntry, read as read_keepass_file, write as write_keepass_file};
 pub use locks::{KeyLock, StoreKey, StoreLocks, phrase};
 pub use output_mask::OutputMask;
 pub use permission::{Permission, company};
+pub use questions::{Answer, ReadQuestion};
+pub use readable_copy::ReadableCopy;
 pub use record::{SecretRef, matches};
 
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+/// The messages are for the owner and hold no secret value.
+#[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]
 pub enum Error {
     #[error("These are not the words of the recovery phrase.")]
     WrongPhrase,
     #[error("Wrong owner password.")]
     WrongPassword,
+    /// Somebody changed the owner's password on the OpenBao page.
+    #[error("OpenBao has another owner password than KeyKnock. Your recovery phrase sets it right.")]
+    OtherPassword,
     #[error("{0}")]
     Damaged(&'static str),
     #[error("bad record name '{0}': use company/service or company/service#field, in lower case, such as acme/jira-viewer#password")]
     BadRecordName(String),
+    /// What was asked for makes no sense. Nothing was done.
+    #[error("{0}")]
+    BadInput(String),
+    /// It can not be done now.
+    #[error("{0}")]
+    State(String),
+    #[error("{0}")]
+    File(String),
+    /// OpenBao answered with an error.
+    #[error("{message}")]
+    Bao { status: u16, message: String },
+    #[error("no answer: {0}")]
+    Connection(String),
+}
+
+impl Error {
+    pub(crate) fn status(&self) -> Option<u16> {
+        if let Error::Bao { status, .. } = self { Some(*status) } else { None }
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(x: std::io::Error) -> Error {
+        Error::File(x.to_string())
+    }
+}
+
+impl From<reqwest::Error> for Error {
+    fn from(x: reqwest::Error) -> Error {
+        // the last cause says what happened: "connection refused"
+        let mut cause: &dyn std::error::Error = &x;
+        while let Some(next) = cause.source() {
+            cause = next;
+        }
+        Error::Connection(cause.to_string())
+    }
+}
+
+/// A task beside the caller failed, which is a mistake in KeyKnock.
+impl From<tokio::task::JoinError> for Error {
+    fn from(x: tokio::task::JoinError) -> Error {
+        Error::State(x.to_string())
+    }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

@@ -111,3 +111,5 @@ KeyKnock does not use these any more (see "The phrase, and no owner password" in
 - OpenBao's web UI at `http://127.0.0.1:8200/ui` works; the owner logs in with user `owner`.
 - A file audit device was used in early experiments; with a refused read the record has
   `error` set and no value.
+- After five wrong passwords for an account OpenBao refuses the right one too, with 403, for 15 minutes (`userpass`, on by default; seen in a test with 2.7.4). `user_lockout "userpass"`
+  with `disable_lockout = true` in the configuration switches it off.

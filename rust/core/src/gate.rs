@@ -9,6 +9,7 @@ pub const OWNER_USER: &str = "owner";
 pub const TRAY_USER: &str = "keyknock";
 /// The kv mount of KeyKnock's own records.
 pub const RULES_MOUNT: &str = "keyknock";
+pub const RULES_PATH: &str = "keyknock/data/ask";
 pub const PERMISSIONS_PATH: &str = "keyknock/data/permissions";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

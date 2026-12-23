@@ -16,7 +16,7 @@ Why: KeyKnock is to run on Windows, Linux and macOS, and those parts change the 
 | Stage | What | State |
 |---|---|---|
 | 1 | Without the system: phrase, locks, encryption, backup file, record names, `.env` files, output mask (`rust/core`) | done 2026-12-23 |
-| 2 | Core: data folder and the protection of the saved key per system, OpenBao as a child process, audit hook, who asks, permissions, changes, backups, KeePass copy, recovery. The door of issue 37 (`kk` → KeyKnock → OpenBao) is part of it from the start | begun: audit records, the gate, history, permissions as such (`access_event`, `gate`, `history`, `permission`) |
+| 2 | Core: data folder and the protection of the saved key per system, OpenBao as a child process, audit hook, who asks, permissions, changes, backups, KeePass copy, recovery. The door of issue 37 (`kk` → KeyKnock → OpenBao) is part of it from the start | done 2026-12-23, see below |
 | 3 | `kk` | |
 | 4 | Tray and windows | tried, see below |
 | 5 | The switch on the owner's PC, after days of both on made-up data; then `src/` is removed | needs the owner |
@@ -27,11 +27,37 @@ Why: KeyKnock is to run on Windows, Linux and macOS, and those parts change the 
 | | Windows | Linux | macOS |
 |---|---|---|---|
 | Saved key | DPAPI (as today) | Secret Service (GNOME Keyring, KWallet) | Keychain |
-| Who asks | TCP table, parent processes, Authenticode | `/proc` | `libproc`, code signature |
-| End OpenBao with KeyKnock | job object | `PR_SET_PDEATHSIG` | to be found |
+| Who asks | TCP table, parent processes, Authenticode | `/proc`; a program is known by its path | `libproc`; by its path, the code signature is still to come |
+| End OpenBao with KeyKnock | job object | a small `/bin/sh` that waits for the end of a pipe, and then ends OpenBao | the same |
 | Tray | `tray-icon` | `tray-icon` needs GTK; `ksni` does not | `tray-icon` |
 
-Only the Windows column for the tray was tried. The rest is the plan, not a result.
+On Linux and macOS the keyring holds one key for a data folder, and the files in `keys/` are encrypted with it. The first four rows are written and tested, the
+tray only on Windows.
+
+## The core (stage 2)
+
+What is different from the C# version, on purpose:
+
+- **The door** (`door.rs`). `kk` sends what it wants to KeyKnock itself: read, check, list, change, backup. KeyKnock holds the login of the account, looks who asks,
+  asks the owner once for everything the command needs, and only then reads. It does not depend on the audit hook, so it will work for an OpenBao somebody else runs
+  (issue 37). The hook stays as the second lock for programs that go straight to our own OpenBao. A read through the door carries a number that only this process
+  knows, and the hook lets exactly that read through without asking again.
+- **Both sides of the door prove themselves.** A new key at every start (`keys/door.bin`). `kk` sends a random text first and goes on only when the answer was made with
+  that key: while KeyKnock is closed, anybody can take its port.
+- **A password goes only to our own OpenBao.** Before every login KeyKnock checks that the process it started, and no other one, listens at 127.0.0.1 with this port.
+  Listeners at other addresses (0.0.0.0 too) do not count: the system prefers the exact address.
+- No login is left behind: the door logs out whatever came of a request, and a login of a client lives an hour at most.
+- Closing waits for a change the owner has allowed, a new phrase and a backup.
+- **Who asks** is found by both ends of the connection with their addresses: another program can use the same port number at 127.0.0.2.
+- **No owner password** and no store without a phrase. A store of the C# version whose owner still has a password opens with the recovery phrase, once.
+- OpenBao's lockout after five wrong passwords is off: any program could shut KeyKnock out for 15 minutes, and the passwords are random.
+- At most 50 records in a question, 5 questions of one program and 20 of all at a time; the rest is refused.
+- An answer changes only what the window showed: rules are added to the list as it is then, and a record or field made meanwhile is not replaced.
+
+Found by three independent reviews of this code on 2026-12-23. What the C# version had too is fixed there as well.
+
+Known and left: a program with the path, size and time of a signed one passes for it until KeyKnock restarts (Windows); a data folder that was not empty before the setup
+keeps its access rights (Windows); many failed logins make the history grow; nothing limits the number of connections.
 
 ## Windows: egui (eframe), tried on 2026-12-23
 

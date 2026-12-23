@@ -1,9 +1,10 @@
 use crate::gate::{RULES_MOUNT, TRAY_USER};
-use crate::{SecretRef, Verdict, judge};
+use crate::{Caller, SecretRef, Verdict, judge};
 use chrono::{DateTime, FixedOffset, Local};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::net::{IpAddr, SocketAddrV4};
 use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,18 +64,15 @@ pub struct AccessEvent {
     pub always: bool,
 }
 
-/// A request that is about to run.
+/// What OpenBao reported about a request.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Upcoming {
+pub struct Reported {
     pub event: AccessEvent,
-    /// What it needs.
-    pub verdict: Verdict,
-    /// The kv mount of a record: "secrets" for the owner's records, "keyknock" for KeyKnock's own.
-    pub mount: String,
     pub path: String,
-    /// The number KeyKnock gave to its own write.
+    /// The number KeyKnock gave to its own request.
     pub change: String,
-    pub remote_port: u16,
+    /// The client's end of the connection. `None`: not told, or not an address of this computer's kind.
+    pub client: Option<SocketAddrV4>,
 }
 
 static LOGIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^auth/[^/]+/login/(.+)$").unwrap());
@@ -103,8 +101,26 @@ impl AccessEvent {
         }
     }
 
-    /// Turns an OpenBao audit record into a history line, or `None` when there is nothing to show.
-    pub fn from_audit(audit: &Value) -> Option<AccessEvent> {
+    pub(crate) fn by(self, caller: &Caller) -> AccessEvent {
+        AccessEvent { app: caller.app.clone(), chain: caller.chain.clone(), go_between: caller.go_between, ..self }
+    }
+
+    pub(crate) fn now(self, kind: AccessKind) -> AccessEvent {
+        AccessEvent { time: Local::now().fixed_offset(), kind, ..self }
+    }
+}
+
+fn client(request: &Value) -> Option<SocketAddrV4> {
+    let port = request["remote_port"].as_u64()?.try_into().ok()?;
+    match text(&request["remote_address"]).parse::<IpAddr>().ok()?.to_canonical() {
+        IpAddr::V4(ip) => Some(SocketAddrV4::new(ip, port)),
+        IpAddr::V6(_) => None,
+    }
+}
+
+impl Reported {
+    /// What happened: OpenBao's "response" record as a history line, or `None` when there is nothing to show.
+    pub fn done(audit: &Value) -> Option<Reported> {
         if audit["type"] != "response" || !audit["request"].is_object() {
             return None;
         }
@@ -145,24 +161,28 @@ impl AccessEvent {
             }
             (if failed { AccessKind::Refused } else { AccessKind::Admin }, who, path.to_owned())
         };
-        Some(AccessEvent::of_request(kind, who, &secret, request))
+        Some(Reported::new(kind, who, &secret, request))
     }
 
-    fn of_request(kind: AccessKind, who: &str, secret: &str, request: &Value) -> AccessEvent {
+    fn new(kind: AccessKind, who: &str, secret: &str, request: &Value) -> Reported {
         let header = |name: &str| one_line(&percent_encoding::percent_decode_str(text(&request["headers"][name][0])).decode_utf8_lossy());
-        AccessEvent {
-            program: header("x-keyknock-program"),
-            why: header("x-keyknock-why"),
-            folder: header("x-keyknock-folder"),
-            request_id: request["id"].as_str().map(str::to_owned),
-            ..AccessEvent::new(kind, if who.is_empty() { "?" } else { who }, secret)
+        Reported {
+            event: AccessEvent {
+                program: header("x-keyknock-program"),
+                why: header("x-keyknock-why"),
+                folder: header("x-keyknock-folder"),
+                request_id: request["id"].as_str().map(str::to_owned),
+                ..AccessEvent::new(kind, if who.is_empty() { "?" } else { who }, secret)
+            },
+            path: text(&request["path"]).into(),
+            change: header("x-keyknock-change"),
+            client: client(request),
         }
     }
-}
 
-impl Upcoming {
-    /// OpenBao's "request" record. `None` for anything else, and for a request that OpenBao refuses by itself.
-    pub fn from_audit(audit: &Value) -> Option<Upcoming> {
+    /// A request that is about to run, and what it needs: OpenBao's "request" record. `None` for anything else, and for a
+    /// request that OpenBao refuses by itself.
+    pub fn upcoming(audit: &Value) -> Option<(Reported, Verdict)> {
         let request = &audit["request"];
         // No rights or a bad token: not worth a question.
         if audit["type"] != "request" || !request.is_object() || !text(&audit["error"]).is_empty() {
@@ -174,14 +194,7 @@ impl Upcoming {
             Some((SecretRef::MOUNT, _, record)) => record,
             _ => path.to_owned(),
         };
-        Some(Upcoming {
-            event: AccessEvent::of_request(AccessKind::Ask, account(name), &record, request),
-            verdict: judge(name, text(&request["operation"]), path),
-            mount: path.split_once('/').map_or("", |(mount, _)| mount).into(),
-            path: path.into(),
-            change: one_line(text(&request["headers"]["x-keyknock-change"][0])),
-            remote_port: request["remote_port"].as_u64().and_then(|p| p.try_into().ok()).unwrap_or(0),
-        })
+        Some((Reported::new(AccessKind::Ask, account(name), &record, request), judge(name, text(&request["operation"]), path)))
     }
 }
 

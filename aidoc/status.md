@@ -41,6 +41,11 @@ Last updated: 2026-12-23. Update this file in the same commit as the work.
 
 `dotnet test` with `KEYKNOCK_BAO` set: 106 tests pass (2026-12-23, with files written by the Rust version).
 
+**The Rust core** (`rust/core`, not in use yet, see [rust.md](rust.md)): 42 tests pass with `KEYKNOCK_BAO` set (Windows, 2026-12-23), 13 of them with a real OpenBao: first read
+and permissions, the door, changes, attacks around it, a frozen OpenBao, backups and their check, the KeePass copy (read by the `keepass` crate too), the phrase,
+closing in the middle of the work. One store was used by both versions in turn: made by C#, opened and changed by Rust, opened again by C#, and each restored a backup
+of the other. No window and no `kk` in Rust yet.
+
 ## Never verified
 
 - **Nobody has clicked a button in the question window.** The window was on screen (found by

@@ -1,0 +1,405 @@
+//! First setup, and the records and accounts of KeyKnock in OpenBao.
+
+use crate::bao_client::{CHANGE_HEADER, FOLDER_HEADER, PROGRAM_HEADER, WHY_HEADER};
+use crate::data_folder::new_password;
+pub use crate::gate::{OWNER_USER, PERMISSIONS_PATH, RULES_PATH};
+use crate::gate::{RULES_MOUNT, TRAY_USER};
+use crate::{BaoClient, DataFolder, Error, Host, KeyLock, Permission, Result, SecretRef, Settings, StoreKey, StoreLocks, Ui, crypto, phrase};
+use chrono::DateTime;
+use regex::Regex;
+use reqwest::Method;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::net::{Ipv4Addr, TcpListener};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock};
+use zeroize::Zeroizing;
+
+/// The account of the recovery phrase, see `recovery.rs`.
+pub const PHRASE_USER: &str = "phrase";
+pub(crate) const OWNER_PATH: &str = "auth/userpass/users/owner";
+/// The account of everything that comes through the door and names no other one. It may read every record.
+pub const DEFAULT_CLIENT: &str = "default";
+const DOWNLOAD_PAGE: &str = "https://github.com/openbao/openbao/releases";
+
+pub(crate) struct Silent;
+impl Ui for Silent {}
+
+pub fn find_bao(given: Option<&Path>) -> Result<PathBuf> {
+    let name = if cfg!(windows) { "bao.exe" } else { "bao" };
+    let mut places: Vec<PathBuf> = given.map(Path::to_owned).into_iter().collect();
+    places.extend(std::env::var_os("KEYKNOCK_BAO").map(PathBuf::from));
+    places.extend(std::env::current_exe().ok().map(|exe| exe.with_file_name(name)));
+    places.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).map(|folder| folder.join(name)));
+    match places.iter().find(|p| p.is_file()) {
+        Some(found) => Ok(std::path::absolute(found)?),
+        None => Err(Error::State(format!("{name} not found. Download OpenBao from {DOWNLOAD_PAGE}, check its signature and put {name} next to KeyKnock."))),
+    }
+}
+
+/// Locks for a new store key, the opened store, and the password of OpenBao's account of the phrase.
+pub(crate) async fn new_locks(phrase: &str, owner_password: &str, seal: &str) -> Result<(StoreLocks, StoreKey, Zeroizing<String>)> {
+    let (phrase, owner_password, seal) = (Zeroizing::new(phrase.to_owned()), Zeroizing::new(owner_password.to_owned()), Zeroizing::new(seal.to_owned()));
+    // Argon2id takes most of a second for each lock
+    tokio::task::spawn_blocking(move || {
+        let key = Zeroizing::new(crypto::random());
+        let (lock, account): (KeyLock, _) = phrase::lock(&phrase, &key)?;
+        Ok((StoreLocks::new(lock, &owner_password, &key, &seal)?, StoreKey { key, seal }, account))
+    })
+    .await?
+}
+
+/// Creates the store. The owner must have written down the phrase before; it is all the owner has.
+pub async fn run(data: &DataFolder, settings: &Settings, phrase: &str) -> Result<()> {
+    if data.is_set_up() {
+        return Err(Error::State(format!("KeyKnock is already set up in {}", data.root().display())));
+    }
+    if data.bao_data().exists() {
+        return Err(Error::State(format!("{} holds an unfinished setup. Move that folder away and run the setup again.", data.root().display())));
+    }
+    let settings = Settings { bao_path: find_bao(Some(&settings.bao_path))?, ..settings.clone() };
+    check_ports(&settings)?;
+    data.create()?;
+    data.save_settings(&settings)?;
+    let owner_password = new_password();
+    let (locks, key, account) = new_locks(phrase, &owner_password, &new_password()).await?;
+    data.save_locks(&locks)?;
+    data.save_open(&key.key, &owner_password)?;
+
+    let host = Host::start(data, &settings, key, Arc::new(Silent)).await?;
+    let filled = fill(&settings, data, &owner_password, &account).await;
+    host.stop().await;
+    data.save_secret("tray", &filled?) // last: it marks a finished setup
+}
+
+/// Makes a store from a backup file and its recovery phrase, in a data folder that has none yet. Nightly backups go on into
+/// the folder of the file.
+pub async fn restore(data: &DataFolder, bao: Option<&Path>, file: &Path, phrase: &str) -> Result<()> {
+    crate::backups::restore(data, bao, file, phrase).await
+}
+
+/// Everything a new OpenBao needs. Returns the password of KeyKnock's own account.
+async fn fill(settings: &Settings, data: &DataFolder, owner_password: &str, account: &str) -> Result<Zeroizing<String>> {
+    let mut bao = BaoClient::new(settings.address());
+    if bao.health().await != 501 {
+        return Err(Error::State("this OpenBao is already initialized".into()));
+    }
+    init(&mut bao).await?;
+    bao.post("sys/auth/userpass", json!({ "type": "userpass" })).await?;
+    for mount in [SecretRef::MOUNT, RULES_MOUNT] {
+        bao.post(&format!("sys/mounts/{mount}"), json!({ "type": "kv", "options": { "version": "2" } })).await?;
+    }
+    show_headers(&bao).await?;
+    tray_policy(&bao).await?;
+    policy(&bao, "keyknock-owner", r#"path "*" { capabilities = ["create", "read", "update", "patch", "delete", "list", "sudo"] }"#).await?;
+    let tray_password = new_password();
+    bao.post(&format!("auth/userpass/users/{TRAY_USER}"), json!({ "password": *tray_password, "token_policies": ["keyknock-tray"] })).await?;
+    write_owner(&bao, owner_password).await?;
+    write_phrase_user(&bao, account).await?;
+    // Everything that runs through kk uses this account, so a project needs no setup in the store.
+    write_client(&bao, data, DEFAULT_CLIENT, &["*".into()]).await?;
+    bao.logout().await;
+    Ok(tray_password)
+}
+
+/// The client gets the root token. OpenBao's own recovery key is dropped: the recovery phrase does its work, and nobody can
+/// make a root token later.
+pub(crate) async fn init(bao: &mut BaoClient) -> Result<()> {
+    let init = bao.must(Method::PUT, "sys/init", Some(&json!({ "recovery_shares": 1, "recovery_threshold": 1 }))).await?;
+    bao.token = Some(Zeroizing::new(init["root_token"].as_str().ok_or(Error::State("OpenBao returned no root token".into()))?.into()));
+    bao.wait_for(&[200]).await
+}
+
+/// The owner's account with this password. A login lives one hour.
+pub(crate) async fn write_owner(bao: &BaoClient, password: &str) -> Result<()> {
+    let user = json!({ "password": password, "token_policies": ["keyknock-owner"], "token_ttl": "1h", "token_max_ttl": "1h" });
+    bao.post(OWNER_PATH, user).await.map(drop)
+}
+
+/// The account of the recovery phrase: it may write the owner's account and nothing else.
+pub(crate) async fn write_phrase_user(owner: &BaoClient, password: &str) -> Result<()> {
+    policy(owner, "keyknock-phrase", &format!(r#"path "{OWNER_PATH}" {{ capabilities = ["create", "update"] }}"#)).await?;
+    let user = json!({ "password": password, "token_policies": ["keyknock-phrase"], "token_ttl": "5m", "token_max_ttl": "5m" });
+    owner.post(&format!("auth/userpass/users/{PHRASE_USER}"), user).await.map(drop)
+}
+
+/// These headers are shown in the history as they are, the rest stays out of the audit records.
+async fn show_headers(bao: &BaoClient) -> Result<()> {
+    for header in [WHY_HEADER, PROGRAM_HEADER, FOLDER_HEADER, CHANGE_HEADER] {
+        bao.post(&format!("sys/config/auditing/request-headers/{header}"), json!({ "hmac": false })).await?;
+    }
+    Ok(())
+}
+
+/// KeyKnock's own account carries out the changes the owner allowed. It can write but not read a value, and the hook refuses
+/// its writes unless they belong to an allowed change.
+async fn tray_policy(bao: &BaoClient) -> Result<()> {
+    let text = format!(
+        r#"
+path "sys/storage/raft/snapshot" {{ capabilities = ["read"] }}
+path "{RULES_PATH}" {{ capabilities = ["create", "read", "update"] }}
+path "{PERMISSIONS_PATH}" {{ capabilities = ["create", "read", "update"] }}
+path "secrets/data/*" {{ capabilities = ["create", "update", "patch"] }}
+path "secrets/subkeys/*" {{ capabilities = ["read"] }}
+path "sys/policies/acl/client-*" {{ capabilities = ["create", "read", "update", "delete"] }}
+path "auth/userpass/users/*" {{ capabilities = ["create", "update", "delete"] }}
+path "{OWNER_PATH}" {{ capabilities = ["deny"] }}
+path "auth/userpass/users/{PHRASE_USER}" {{ capabilities = ["deny"] }}
+path "auth/userpass/users/{TRAY_USER}" {{ capabilities = ["deny"] }}
+"#
+    );
+    policy(bao, "keyknock-tray", &text).await
+}
+
+/// Whether KeyKnock's account has all the rights of [`tray_policy`]. Not in a store made before 2026-12-23.
+pub(crate) async fn is_current(tray: &BaoClient) -> Result<bool> {
+    let rights = [("secrets/data/x", "patch"), (PERMISSIONS_PATH, "update")];
+    let answer = tray.post("sys/capabilities-self", json!({ "paths": rights.map(|r| r.0) })).await?;
+    Ok(rights.iter().all(|(path, right)| list(&answer["data"][path]).any(|c| c == *right)))
+}
+
+/// Brings a store made by an older KeyKnock up to date.
+pub(crate) async fn update(owner: &BaoClient) -> Result<()> {
+    show_headers(owner).await?;
+    policy(owner, "client-default", &client_policy_text(DEFAULT_CLIENT, &["*".into()])).await?;
+    tray_policy(owner).await // last: `is_current` looks at it
+}
+
+async fn policy(bao: &BaoClient, name: &str, text: &str) -> Result<()> {
+    bao.must(Method::PUT, &format!("sys/policies/acl/{name}"), Some(&json!({ "policy": text }))).await.map(drop)
+}
+
+fn list(value: &Value) -> impl Iterator<Item = &str> {
+    value.as_array().into_iter().flatten().filter_map(Value::as_str)
+}
+
+// ---- clients ---------------------------------------------------------------------------------
+
+static CLIENT_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[a-z0-9][a-z0-9-]{0,40}$").unwrap());
+static READ_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\*|[a-z0-9][a-z0-9_.-]*(/[a-z0-9][a-z0-9_.-]*)*(/\*|\*)?)$").unwrap());
+static ASK_PATTERN: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[a-z0-9_.*-]+(/[a-z0-9_.*-]+)*$").unwrap());
+static POLICY_READ: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m)^path "secrets/data/([^"]+)""#).unwrap());
+
+pub(crate) fn client_policy(name: &str) -> String {
+    format!("sys/policies/acl/client-{name}")
+}
+
+pub(crate) fn client_user(name: &str) -> String {
+    format!("auth/userpass/users/{name}")
+}
+
+/// The saved password of a client.
+pub fn client_secret(name: &str) -> String {
+    format!("client-{name}")
+}
+
+/// Client name → what it may read. A copy for display; OpenBao enforces its own policy.
+pub fn clients(data: &DataFolder) -> Result<BTreeMap<String, Vec<String>>> {
+    Ok(data.load_json("clients.json")?.unwrap_or_default())
+}
+
+pub(crate) fn save_clients(data: &DataFolder, all: &BTreeMap<String, Vec<String>>) -> Result<()> {
+    data.save_json("clients.json", all)
+}
+
+pub(crate) async fn write_client(owner: &BaoClient, data: &DataFolder, name: &str, read: &[String]) -> Result<()> {
+    let password = new_password();
+    policy(owner, &format!("client-{name}"), &client_policy_text(name, read)).await?;
+    owner.post(&client_user(name), json!({ "password": *password, "token_policies": [format!("client-{name}")], "token_ttl": "1h", "token_max_ttl": "1h" })).await?;
+    data.save_secret(&client_secret(name), &password)?;
+    let mut all = clients(data)?;
+    all.insert(name.into(), read.into());
+    save_clients(data, &all)
+}
+
+pub(crate) async fn remove_client(owner: &BaoClient, data: &DataFolder, name: &str) -> Result<()> {
+    owner.must(Method::DELETE, &client_user(name), None).await?;
+    owner.must(Method::DELETE, &client_policy(name), None).await?;
+    data.delete_secret(&client_secret(name))?;
+    let mut all = clients(data)?;
+    all.remove(name);
+    save_clients(data, &all)
+}
+
+/// Each entry is a record name, or a prefix ending with * ("acme/*", "acme/jira-*").
+pub(crate) fn check_reads(read: &[String]) -> Result<Vec<String>> {
+    let mut paths: Vec<_> = read.iter().map(|p| p.trim().to_owned()).filter(|p| !p.is_empty()).collect();
+    paths.sort();
+    paths.dedup();
+    if paths.is_empty() {
+        return Err(Error::BadInput("a client needs at least one record it may read".into()));
+    }
+    match paths.iter().find(|p| !READ_PATH.is_match(p)) {
+        Some(bad) => Err(Error::BadInput(format!("bad record '{bad}': use company/service, or a prefix ending with * such as acme/*"))),
+        None => Ok(paths),
+    }
+}
+
+fn client_policy_text(name: &str, paths: &[String]) -> String {
+    let mut lines = vec![];
+    for path in paths {
+        // subkeys: the names of the fields without their values, so that KeyKnock can say what is missing before anything is read
+        for kind in ["data", "subkeys"] {
+            lines.push(format!(r#"path "secrets/{kind}/{path}" {{ capabilities = ["read"] }}"#));
+        }
+    }
+    if name == DEFAULT_CLIENT {
+        lines.push(r#"path "secrets/metadata/*" { capabilities = ["list"] }"#.into());
+    }
+    lines.push(format!(r#"path "{RULES_PATH}" {{ capabilities = ["read"] }}"#));
+    lines.join("\n")
+}
+
+/// What a client may read according to OpenBao, or `None` when there is no such client.
+pub(crate) async fn client_reads(bao: &BaoClient, name: &str) -> Result<Option<Vec<String>>> {
+    let path = client_policy(name);
+    match bao.send(Method::GET, &path, None).await? {
+        (404, _) => Ok(None),
+        (status @ 300.., _) => Err(Error::Bao { status, message: format!("rights of client {name}: {status}") }),
+        (_, body) => Ok(Some(POLICY_READ.captures_iter(body["data"]["policy"].as_str().unwrap_or_default()).map(|c| c[1].to_owned()).collect())),
+    }
+}
+
+pub(crate) fn check_client_name(name: &str) -> Result<()> {
+    if !CLIENT_NAME.is_match(name) || [OWNER_USER, PHRASE_USER, TRAY_USER, DEFAULT_CLIENT].contains(&name) {
+        return Err(Error::BadInput(format!("bad client name '{name}': use lower case letters, digits and '-'; owner, phrase, keyknock and default are taken")));
+    }
+    Ok(())
+}
+
+// ---- ask rules and permissions -----------------------------------------------------------------
+
+/// The content of a record of KeyKnock itself; `null` when it was never written.
+async fn own_record(bao: &BaoClient, path: &str) -> Result<Value> {
+    let (status, mut body) = bao.send(Method::GET, path, None).await?;
+    // 404 without an error is "nothing yet"; with one it is a store without the keyknock mount
+    if status == 404 && body["errors"].as_array().is_none_or(Vec::is_empty) {
+        return Ok(Value::Null);
+    }
+    if status >= 300 {
+        return Err(Error::Bao { status, message: format!("reading {path}: {status}") });
+    }
+    Ok(body["data"]["data"].take())
+}
+
+/// The ask rules: records the owner must allow on every read. Empty when none were set.
+pub async fn read_ask_rules(bao: &BaoClient) -> Result<Vec<String>> {
+    Ok(list(&own_record(bao, RULES_PATH).await?["patterns"]).filter(|p| !p.is_empty()).map(str::to_owned).collect())
+}
+
+pub(crate) fn check_ask_pattern(pattern: &str) -> Result<()> {
+    if ASK_PATTERN.is_match(pattern) {
+        return Ok(());
+    }
+    Err(Error::BadInput(format!("bad pattern '{pattern}': use a record name, * stands for any text: acme/jira-admin, acme/prod-*, */prod-*")))
+}
+
+/// Replaces the ask rules.
+pub async fn write_ask_rules(bao: &BaoClient, patterns: &[String]) -> Result<()> {
+    bao.post(RULES_PATH, json!({ "data": { "patterns": patterns } })).await.map(drop)
+}
+
+pub async fn read_permissions(bao: &BaoClient) -> Result<Vec<Permission>> {
+    let saved = own_record(bao, PERMISSIONS_PATH).await?;
+    // the owner can edit it by hand: an entry that is not complete allows nothing
+    let text = |p: &Value, name: &str| p[name].as_str().filter(|t| !t.is_empty()).map(str::to_owned);
+    let permission = |p: &Value| {
+        let since = p["since"].as_str().and_then(|s| DateTime::parse_from_rfc3339(s).ok());
+        let since = since.unwrap_or_default();
+        Some(Permission { who: text(p, "account")?, app: text(p, "program")?, record: text(p, "record")?, since, until: None })
+    };
+    Ok(saved["permissions"].as_array().into_iter().flatten().filter_map(permission).collect())
+}
+
+/// Replaces the lasting permissions; those for an hour are left out.
+pub async fn write_permissions(bao: &BaoClient, all: &[Permission]) -> Result<()> {
+    let lasting = all.iter().filter(|p| p.until.is_none());
+    let entries: Vec<_> = lasting.map(|p| json!({ "account": p.who, "program": p.app, "record": p.record, "since": p.since.to_rfc3339() })).collect();
+    bao.post(PERMISSIONS_PATH, json!({ "data": { "permissions": entries } })).await.map(drop)
+}
+
+// ---- secrets -----------------------------------------------------------------------------------
+
+/// Names of all records, such as "acme/jira-viewer".
+pub async fn list_secrets(bao: &BaoClient) -> Result<Vec<String>> {
+    let mut names = vec![];
+    let mut folders = vec![String::new()];
+    while let Some(folder) = folders.pop() {
+        let (status, body) = bao.send(Method::from_bytes(b"LIST").expect("a method"), &format!("secrets/metadata/{folder}"), None).await?;
+        match status {
+            404 => continue,
+            300.. => return Err(Error::Bao { status, message: format!("LIST {folder}: {status}") }),
+            _ => {}
+        }
+        for key in list(&body["data"]["keys"]) {
+            let to = if key.ends_with('/') { &mut folders } else { &mut names };
+            to.push(format!("{folder}{key}"));
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// What there is of a record, without a value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fields {
+    Names(Vec<String>),
+    /// There is no such record.
+    Missing,
+    /// OpenBao does not let this account see it.
+    NotAllowed,
+}
+
+pub async fn fields(bao: &BaoClient, record: &str) -> Result<Fields> {
+    let (status, body) = bao.send(Method::GET, &format!("secrets/subkeys/{record}"), None).await?;
+    match status {
+        403 => Ok(Fields::NotAllowed),
+        404 => Ok(Fields::Missing),
+        300.. => Err(Error::Bao { status, message: format!("fields of {record}: {status}") }),
+        _ => Ok(Fields::Names(body["data"]["subkeys"].as_object().map(|f| f.keys().cloned().collect()).unwrap_or_default())),
+    }
+}
+
+/// All fields of one record, or `None` when there is no such record.
+pub async fn read_secret(bao: &BaoClient, record: &str) -> Result<Option<BTreeMap<String, Zeroizing<String>>>> {
+    let (status, body) = bao.send(Method::GET, &format!("secrets/data/{record}"), None).await?;
+    match status {
+        404 => Ok(None),
+        300.. => Err(Error::Bao { status, message: format!("GET {record}: {status}") }),
+        _ => {
+            let text = |v: &Value| Zeroizing::new(v.as_str().map_or_else(|| if v.is_null() { String::new() } else { v.to_string() }, str::to_owned));
+            Ok(body["data"]["data"].as_object().map(|f| f.iter().map(|(name, value)| (name.clone(), text(value))).collect()))
+        }
+    }
+}
+
+/// Sets fields of a record and keeps its other fields, without reading any value.
+pub async fn write_fields(bao: &BaoClient, record: &str, fields: &BTreeMap<String, Zeroizing<String>>, is_new: bool) -> Result<()> {
+    let method = if is_new { Method::POST } else { Method::PATCH };
+    let fields: BTreeMap<_, _> = fields.iter().map(|(name, value)| (name, value.as_str())).collect();
+    bao.must(method, &format!("secrets/data/{record}"), Some(&json!({ "data": fields }))).await.map(drop)
+}
+
+// ---- ports -------------------------------------------------------------------------------------
+
+/// A port that is free together with the next two (OpenBao uses the next one, KeyKnock the one after).
+pub fn free_port() -> u16 {
+    loop {
+        let port = 21000 + u16::from_le_bytes(crypto::random()) % 9000 * 3;
+        if (port..port + 3).all(is_free) {
+            return port;
+        }
+    }
+}
+
+fn is_free(port: u16) -> bool {
+    TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
+}
+
+/// KeyKnock must never talk to an OpenBao it did not start.
+pub fn check_ports(settings: &Settings) -> Result<()> {
+    match [settings.port, settings.port + 1, settings.hook_port].into_iter().find(|&p| !is_free(p)) {
+        Some(port) => Err(Error::State(format!("Port {port} is in use: KeyKnock or another OpenBao is running. Nothing was changed."))),
+        None => Ok(()),
+    }
+}
