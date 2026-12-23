@@ -89,41 +89,39 @@ OpenBao token of their own login in `X-KeyKnock-Token`. KeyKnock:
 - A store made before 2026-12-22 lacks these rights. The tray finds out at start (`sys/capabilities-self`) and shows
   `PhraseForm`, which updates the store too. Until then reads work and changes answer 409.
 
-## The phrase and the owner password (`Locks.cs`, `Recovery.cs`)
+## The phrase, and no owner password (`Locks.cs`, `Recovery.cs`)
 
-As in a crypto wallet: five random words on paper bring everything back, a short password is for every day.
+Five random words on paper bring everything back. In the first version there is no owner password (owner, 2026-12-23): KeyKnock opens
+by itself after the Windows login. The code for a password stays in `KeyKnock.Core`, tested, because it may come back; no window and no
+command sets one.
 
 ```text
-recovery phrase --Argon2id--> \
-                                store key --> seal key --> OpenBao's data
-owner password  --Argon2id--> /          \-> backups
+recovery phrase  --Argon2id--> \
+                                 store key --> seal key --> OpenBao's data
+random password  --Argon2id--> /          \-> backups
+      made by KeyKnock; keys\open.bin holds it and the store key, under DPAPI
 ```
 
-- **`keys\lock.bin`** (`StoreLocks`, also under DPAPI): the random store key locked twice, with the phrase and with the owner
-  password, and the seal key encrypted with the store key. One file, replaced as a whole. The seal key lies nowhere else, so copied
-  files open only with the Windows password **and** the owner password; a backup opens only with the phrase.
-- Argon2id takes 256 MB, 3 passes, about 0.7 seconds. The password is stored nowhere, the phrase only for the readable copy (see Backups).
-- **Start:** `UnlockForm` asks for the owner password; OpenBao does not run before that. `KeyKnockHost` gets the opened `StoreKey`,
-  which stays in memory.
-- **Without a password** (Settings > Password and phrase, or both fields left empty at setup and restore): the owner has only the phrase.
-  KeyKnock makes a random owner password and keeps it with the store key in `keys\open.bin`, under DPAPI only (`StoreLocks.OpenSaved`,
-  `RecoverOwner(phrase, null)`). A new phrase replaces the store key in it. It is never in a backup.
-  The tray menu then opens the page with a link that logs in (`PageLink`): OpenBao wraps the login (`X-Vault-Wrap-TTL`) and its page
+- **`keys\lock.bin`** (`StoreLocks`, also under DPAPI): the random store key locked twice, with the phrase and with the password of
+  OpenBao's user `owner`, and the seal key encrypted with the store key. One file, replaced as a whole. A backup opens only with the phrase.
+- **`keys\open.bin`**: the store key and the random owner password. `StoreLocks.OpenSaved` opens the store with it at the start. Never in a
+  backup. So copied files are as safe as the Windows password, and a program of the same Windows user can read everything, past the questions.
+- Argon2id takes 256 MB, 3 passes, about 0.7 seconds. The phrase is stored only for the readable copy (see Backups).
+- **The OpenBao page** opens with a link that logs in (`PageLink`): OpenBao wraps the login (`X-Vault-Wrap-TTL`) and its page
   unwraps `?wrapped_token=`, once and within a minute, so the address in the browser history is of no use later.
   The address is the page's `logout`: it drops an old login first and then takes the link. On `auth` an expired login wins, "Not authorized".
-  A program of the same Windows user can read `open.bin` and with it everything, past the questions; it could also decrypt the seal key.
-  When the file does not open the store, `UnlockForm` comes, and the phrase sets a password or none again.
-- **Forgotten password:** `RecoverForm`, from the settings or from `UnlockForm` (then OpenBao runs for a moment, `RecoverLocked`).
+- **A store that still has an owner password:** `UnlockForm` asks for it at the next start, for the last time. When OpenBao runs, `DropPassword`
+  logs in with it, writes a random one and saves `open.bin`. If OpenBao has another password (changed on its page), the start stops asking,
+  and the settings offer to remove it with the phrase.
+- **With the phrase** (`RecoverForm`; forgotten, or changed on the page): `RecoverOwner(phrase, null)`, from `UnlockForm` `RecoverLocked`, for which OpenBao runs for a moment.
   The phrase also gives the password of OpenBao's user `phrase`, whose only right is to write the user `owner`. The hook refuses even
   that unless a recovery runs and the connection belongs to KeyKnock's own process. OpenBao gets the new password first, then
-  `lock.bin`. If KeyKnock is killed in between, the page wants the new password and the start the old one: do it again.
-  The history gets one line by `recovery phrase`: `Admin`, or `LoginFailed` for wrong words.
-- **New phrase, and the update of an older store:** `PhraseForm` asks for the owner password, shows new words, lets the owner type them;
+  `lock.bin`. If KeyKnock is killed in between, do it again. The history gets one line by `recovery phrase`: `Admin`, or `LoginFailed` for wrong words.
+- **New phrase, and the update of an older store:** `PhraseForm` shows new words (an older store first wants its owner password, for the last time), lets the owner type them;
   `SetPhrase` makes a new store key and locks, and the next backup is due at once. Until an older store has a phrase it works as before
   (seal key in `keys\seal.bin`, start without a password) and can not make backups.
 - **The seal key stays the same** through all of this. Whoever has an older copy of the data folder with `seal.bin`, or an older backup
   with its phrase, can open the present data files too. Such copies have to be deleted.
-- A password changed on the OpenBao page is not known to `lock.bin`: the start keeps the old one until a recovery or a new phrase.
 - Owner logins that are open while the password changes stay valid until their hour ends.
 
 ## Backups (`BackupFile.cs`, `Backups.cs`)
@@ -150,7 +148,7 @@ The page "Backups" of `SettingsForm`: a folder.
   input, so neither is in a file or on a command line. It is read back with 7-Zip and compared before it goes to the folder.
   7-Zip needs the words themselves, so while the copy is on, the phrase lies in `backup.json`, encrypted with the store key; a new phrase
   replaces it, a restore on another computer does not bring it back. When only this copy fails, the backup itself counts, and the icon turns orange.
-- **Restore** (`kk restore`, or the button in the setup window): only where there is no store; takes the phrase and a new owner password, and the same ports as before.
+- **Restore** (`kk restore`, or the button in the setup window): only where there is no store; takes the phrase, and the same ports as before.
 
 ## Data folder
 
@@ -167,13 +165,12 @@ Administrators, SYSTEM.
 | `history.jsonl` | one JSON line per event: Time, Kind, Who, Secret (the record), Program, Why, Folder, Until. Never a value |
 | `openbao.hcl`, the raft data folder, `openbao-server.log` | OpenBao's own files. The config has no keys in it |
 
-A password the owner chose is stored nowhere. It is typed at setup, on the OpenBao page (a login lives one hour),
-at every start of KeyKnock, and for a new phrase; `KEYKNOCK_OWNER_PASSWORD` and `KEYKNOCK_PHRASE` exist for `kk setup` and `kk restore` in scripts and tests only.
+`KEYKNOCK_PHRASE` exists for `kk setup` and `kk restore` in scripts and tests only. A login on the OpenBao page lives one hour.
 
 ## OpenBao setup (`Setup.cs`, done by the setup window or `kk setup`)
 
-The first start of `KeyKnock.exe` without a store opens `SetupForm`: the owner password twice (6+
-characters), the path of `bao.exe` (or a button to choose it), then the phrase, typed again from the note, then `Setup.Run`.
+The first start of `KeyKnock.exe` without a store opens `SetupForm`: the path of `bao.exe` (or a button to choose it),
+then the phrase, typed again from the note, then `Setup.Run`.
 The window that follows points to the taskbar settings and to the backups. Then the tray starts as usual.
 
 - Single node raft storage, listener on 127.0.0.1, UI on, `seal "static"` with the key from the
@@ -202,7 +199,7 @@ The window that follows points to the taskbar settings and to the backups. Then 
 | `src/KeyKnock.Core/KeyKnockHost.cs` | the audit hook, questions, 1-hour permissions |
 | `src/KeyKnock.Core/Gate.cs` | which requests pass, which are reads of values, and that everything else is for the owner only |
 | `src/KeyKnock.Core/Changes.cs` | changes of records, rules and clients: checking, the question, carrying out |
-| `src/KeyKnock.Core/Recovery.cs` | a new owner password (or none) with the phrase, a new phrase, the link to the OpenBao page |
+| `src/KeyKnock.Core/Recovery.cs` | gives up the owner password, a new phrase, the link to the OpenBao page |
 | `src/KeyKnock.Core/Locks.cs`, `words.txt` | Argon2id, the phrase and its words, `StoreLocks`, `StoreKey`, AES |
 | `src/KeyKnock.Core/BackupFile.cs` | the backup file |
 | `src/KeyKnock.Core/Backups.cs` | schedule, writing, check, thinning out, restore |
@@ -214,13 +211,13 @@ The window that follows points to the taskbar settings and to the backups. Then 
 | `src/KeyKnock.Core/Project.cs` | checks the variables of a project against the store without reading values (`VarState`) |
 | `src/KeyKnock.Core/CallerProgram.cs` | process name by local TCP port |
 | `src/KeyKnock/Program.cs` | tray icon and menu: History, OpenBao page, Cancel the 1-hour permissions, Settings, Exit |
-| `src/KeyKnock/SettingsForm.cs` | the settings: General (start with Windows, the icon), Backups (status, folder, back up now), Password and phrase. It opens on the page that needs the owner. The windows it opens are not modal, so a question about a secret stays answerable |
+| `src/KeyKnock/SettingsForm.cs` | the settings: General (start with Windows, the icon), Backups (status, folder, back up now), Recovery phrase. It opens on the page that needs the owner. The windows it opens are not modal, so a question about a secret stays answerable |
 | `src/KeyKnock/Windows.cs` | texts, `CornerForm`, `AskForm`, `HistoryForm` |
 | `src/KeyKnock/ChangeForm.cs` | the window that asks about changes |
 | `src/KeyKnock/PagedForm.cs` | base of the windows below: pages, rows, slow work, writing down the phrase |
-| `src/KeyKnock/SetupForm.cs` | the first setup window: owner password, phrase |
-| `src/KeyKnock/UnlockForm.cs`, `PhraseForm.cs` | the owner password at the start; a new phrase, also for an older store |
-| `src/KeyKnock/RecoverForm.cs` | the window for the phrase and a new owner password, or none |
+| `src/KeyKnock/SetupForm.cs` | the first setup window: the phrase |
+| `src/KeyKnock/UnlockForm.cs`, `PhraseForm.cs` | the owner password of an older store, for the last time; a new phrase, also for an older store |
+| `src/KeyKnock/RecoverForm.cs` | the window where the phrase removes an owner password |
 | `src/KeyKnock/ReadableForm.cs` | switches on the readable copy: the phrase |
 | `src/KeyKnock/RestoreForm.cs` | the store from a backup instead of the first setup |
 | `src/kk/Program.cs` | the `kk` commands |

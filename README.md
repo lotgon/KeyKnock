@@ -65,9 +65,8 @@ Needs Windows 10 or 11 and the [.NET 10 SDK](https://dotnet.microsoft.com/downlo
    dotnet publish src/kk -c Release -o publish; dotnet publish src/KeyKnock -c Release -o publish
    ```
 3. Put `bao.exe` into `publish\` and start `publish\KeyKnock.exe`. The first time it opens the setup
-   window: choose the owner password (or none, see [Backups](#backups)), then write down the **recovery phrase**, five words, on paper.
-   (`kk setup` does the same in a terminal.) KeyKnock asks for the password, if there is one, once after every start of
-   the computer. The phrase brings everything back: a forgotten password, or the whole store from a backup.
+   window: write down the **recovery phrase**, five words, on paper. (`kk setup` does the same in a terminal.)
+   It brings the whole store back from a backup. There is no password: KeyKnock opens by itself after you log in to Windows.
 4. A key icon appears near the clock; "Start KeyKnock with Windows" is in its menu under "Settings...". Windows 11 may hide it: in
    Settings > Personalization > Taskbar > Other system tray icons, switch KeyKnock on (the setup window
    has a button for that page).
@@ -107,7 +106,7 @@ kk run --why "weekly report" -- python report.py   # the program gets the variab
   list of changes (names, never values) and makes them after you click Allow. `--why "<text>"` tells
   you there what it is for. No program has the right to write to the store itself.
 - There is deliberately no command that prints a secret. You can see values on the OpenBao page (tray
-  menu), which wants the owner password if there is one.
+  menu), which opens without a login.
 
 **Moving a project from `.env`, and working as a team:** [docs/from-env-files.md](docs/from-env-files.md).
 **Text for an AI agent's instructions** (`CLAUDE.md`, `AGENTS.md`): [docs/for-ai-agents.md](docs/for-ai-agents.md).
@@ -121,13 +120,10 @@ Only the recovery phrase opens the backups. From then on:
 - once a week KeyKnock restores the newest one into a temporary place and checks that every record is there;
 - the icon turns orange when a backup failed or is older than two days.
 
-The files on the computer open with the owner password or the phrase, the backups with the phrase only. Both go through Argon2id
-with 256 MB of memory: under a second for you, but a thief who copied the files pays it for every guess. So take six or more random
-letters and digits as the password, not a word, a name or a date.
-
-**Without a password.** If your Windows password is long and random, you can keep the phrase only: **Settings...**, **Password and phrase**,
-**Work without a password...** (or leave the password empty in the first window). KeyKnock then opens by itself after you log in to
-Windows, and its menu opens the OpenBao page without a login. Copied files are as safe as your Windows password.
+The phrase goes through Argon2id with 256 MB of memory: under a second for you, but a thief who copied a backup pays it for every guess.
+The files on the computer are encrypted for your Windows account, so copied files are as safe as your Windows password: it should be
+long and random, not only a PIN. Programs that run under your Windows account are not kept out: KeyKnock shows and orders what they
+read, it is not a wall against malware.
 
 **A copy that opens without KeyKnock.** KeyKnock is young, so you may not want to depend on it alone. On the same page switch on the
 readable copy: next to every backup KeyKnock then puts a 7z archive with all secrets as plain text, one line for a field. It opens with
@@ -135,7 +131,7 @@ readable copy: next to every backup KeyKnock then puts a 7z archive with all sec
 7-Zip slows guessing down less than KeyKnock does, and KeyKnock then keeps the phrase, encrypted, to make the archive every night.
 
 **On a new computer:** install as above, and in the first window choose **Restore from a backup...** (or `kk restore <file>`).
-You need the newest `.kkbackup` file and the phrase, and you choose a new owner password or none. `kk backup` makes a backup now, `kk status` shows the last one.
+You need the newest `.kkbackup` file and the phrase. `kk backup` makes a backup now, `kk status` shows the last one.
 
 ## Tests
 

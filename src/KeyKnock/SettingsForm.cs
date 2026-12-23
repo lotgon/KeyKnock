@@ -21,9 +21,9 @@ sealed class SettingsForm : PagedForm
         _folder.Text = host.Backup?.Folder;
         _folder.TextChanged += (_, _) => ShowFolderButton();
         _list.SetBounds(0, 0, ListWidth, ClientSize.Height);
-        _pages = [Entry("General", 0, ShowGeneral), Entry("Backups", 1, ShowBackups), Entry("Password and phrase", 2, ShowPassword)];
+        _pages = [Entry("General", 0, ShowGeneral), Entry("Backups", 1, ShowBackups), Entry("Recovery phrase", 2, ShowPhrase)];
         // the page that needs the owner comes first
-        if (!host.HasPhrase) ShowPassword();
+        if (!host.HasPhrase) ShowPhrase();
         else if (BackupsNeedOwner) ShowBackups();
         else ShowGeneral();
     }
@@ -145,29 +145,23 @@ sealed class SettingsForm : PagedForm
         if (_now != null) _now.Left = _use.Visible ? _use.Left - 12 - _now.Width : _use.Right - _now.Width;
     }
 
-    void ShowPassword()
+    void ShowPhrase()
     {
-        var y = Show(2, "Password and phrase");
-        y = Line("Owner password", y, 26, _chosen);
-        if (_host.HasPhrase)
-        {
-            var has = _host.HasPassword;
-            y = Line(!has ? "There is none. KeyKnock opens by itself after you log in to Windows, and its menu opens the OpenBao page without a login."
-                : (_host.AsksAtStart ? "KeyKnock asks for it when it starts, and it" : "It") + " opens the OpenBao page. A new one needs your recovery phrase, also when you forgot the old one.", y, 46);
-            ButtonAt(has ? "New password..." : "Use a password...", 0, y + 4, 220, () => Open(() => new RecoverForm(_host.RecoverOwner, _icon), ShowPassword));
-            if (has) ButtonAt("Work without a password...", 232, y + 4, 220, () => Open(() => new RecoverForm(_host.RecoverOwner, _icon, remove: true), ShowPassword));
-            y += 56;
-        }
-        else
-            y = Line("It opens the OpenBao page. Once there is a recovery phrase, KeyKnock also asks for it after every start of the computer.", y, 56);
-        y = Line("Recovery phrase", y, 26, _chosen);
+        var y = Show(2, "Recovery phrase");
         y = Line(_host.HasPhrase
             ? "Five words on paper bring everything back. Make new ones when you lost them, or when somebody has seen them."
             : "There is none yet. Five words on paper bring back all secrets, also when this computer is lost.", y, 46);
         ButtonAt(_host.HasPhrase ? "New phrase..." : "Make a recovery phrase...", 0, y + 4, 220, MakePhrase);
+        if (!_host.HasPhrase || !_host.HasPassword) return;
+        y = Line("Your store still has an owner password", y + 62, 26, _chosen);
+        y = Line("KeyKnock works without one now. The recovery phrase removes it.", y, 28);
+        ButtonAt("Remove the password...", 0, y + 4, 220, RemovePassword);
     }
 
-    public void MakePhrase() => Open(() => new PhraseForm(_host, _icon), ShowPassword);
+    public void MakePhrase() => Open(() => new PhraseForm(_host, _icon), ShowPhrase);
+
+    /// <summary>For a password that is forgotten, or that was changed on the OpenBao page.</summary>
+    public void RemovePassword() => Open(() => new RecoverForm(phrase => _host.RecoverOwner(phrase, null), _icon), ShowPhrase);
 
     /// <summary>One window at a time, and not a modal one: a question about a secret must stay answerable.</summary>
     /// <param name="after">The page to show again when it is closed.</param>

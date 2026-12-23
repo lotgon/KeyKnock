@@ -30,10 +30,11 @@ static class Program
         }
         try
         {
+            string? typed = null;
             StoreKey? key = null; // stays null for a store made before there was a phrase
             if (!data.IsSetUp)
             {
-                // The first start: the owner password, the phrase, the store. Then the tray as usual.
+                // The first start: the phrase, the store. Then the tray as usual.
                 Log.Info("No store yet: showing the setup window");
                 using (var setup = new SetupForm(data, TrayContext.DrawIcon())) { Application.Run(setup); key = setup.Key; }
                 if (key == null) { Log.Info("The setup window was closed without a store"); return; }
@@ -46,11 +47,11 @@ static class Program
                     Log.Info("Waiting for the owner password");
                     using var unlock = new UnlockForm(data, TrayContext.DrawIcon());
                     Application.Run(unlock);
-                    key = unlock.Key;
+                    (key, typed) = (unlock.Key, unlock.Typed);
                 }
                 if (key == null) { Log.Info("The password window was closed"); return; }
             }
-            Application.Run(new TrayContext(data, key, fromVariable));
+            Application.Run(new TrayContext(data, key, typed, fromVariable));
         }
         catch (Exception x) { Failed("KeyKnock stopped", x); }
         Log.Info("KeyKnock exits");
@@ -77,7 +78,7 @@ sealed class TrayContext : ApplicationContext
     SettingsForm? _settingsWindow;
     readonly Icon _warning = DrawIcon(Color.FromArgb(205, 120, 20));
 
-    public TrayContext(DataFolder data, StoreKey? key, bool dataFromVariable)
+    public TrayContext(DataFolder data, StoreKey? key, string? ownerPassword, bool dataFromVariable)
     {
         _settings = data.LoadSettings();
         _host = new KeyKnockHost(data, _settings, key);
@@ -119,7 +120,7 @@ sealed class TrayContext : ApplicationContext
             });
             return answer.Task;
         };
-        _ = Start(data, dataFromVariable);
+        _ = Start(data, ownerPassword, dataFromVariable);
         _ = ShowIconNearClock();
     }
 
@@ -158,12 +159,16 @@ sealed class TrayContext : ApplicationContext
         catch (Exception x) { Log.Error("Could not ask Windows to show the icon next to the clock", x); }
     }
 
-    async Task Start(DataFolder data, bool dataFromVariable)
+    /// <param name="ownerPassword">Typed at the start for the last time.</param>
+    async Task Start(DataFolder data, string? ownerPassword, bool dataFromVariable)
     {
         try
         {
             await _host.Start();
             Log.Info("KeyKnock is running");
+            if (ownerPassword != null)
+                try { await _host.DropPassword(ownerPassword); }
+                catch (Exception x) { Log.Error("The owner password stays for now, the next start asks again", x); }
             if (_host.NeedsUpdate || !_host.HasPhrase) ShowSettings().MakePhrase();
             else if (_host.Backup == null) _tray.ShowBalloonTip(10_000, "KeyKnock", "Backups are off. Switch them on in \"Settings\" in the menu of this icon.", ToolTipIcon.Warning);
             // a store other than the usual one, chosen by a variable of the terminal it was started from
@@ -188,6 +193,11 @@ sealed class TrayContext : ApplicationContext
     async Task OpenPage()
     {
         try { Process.Start(new ProcessStartInfo(await _host.PageLink()) { UseShellExecute = true }); }
+        catch (OtherPasswordException x)
+        {
+            MessageBox.Show(x.Message, "KeyKnock", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            ShowSettings().RemovePassword();
+        }
         catch (Exception x)
         {
             Log.Error("Could not open the OpenBao page", x);

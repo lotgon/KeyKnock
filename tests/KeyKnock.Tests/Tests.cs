@@ -1072,7 +1072,7 @@ public class NoPasswordWithRealOpenBao
                 // changed on the page itself: said, not shown as a login that fails
                 using (var page = await Follow(settings, await host.PageLink()))
                     await page!.Post(Setup.OwnerPath, new { password = "changed-on-the-page" });
-                await Assert.ThrowsAsync<InvalidOperationException>(host.PageLink);
+                await Assert.ThrowsAsync<OtherPasswordException>(host.PageLink);
                 await host.RecoverOwner(second, null);
                 Assert.NotNull(await Follow(settings, await host.PageLink()));
             }
@@ -1189,6 +1189,24 @@ public class PhraseWithRealOpenBao
                 await host.Start();
                 Assert.True(await Opens(settings, LastPassword));
                 Assert.False(await Opens(settings, NewPassword));
+
+                // changed on the page: the start stops asking, the password stays until the phrase removes it
+                Assert.False(await host.DropPassword("not-the-password"));
+                Assert.Equal((true, false), (host.HasPassword, host.AsksAtStart));
+                Assert.True(await Opens(settings, LastPassword));
+
+                // typed for the last time: it opens nothing any more, and the store opens by itself
+                Assert.True(await host.DropPassword(LastPassword));
+                Assert.Equal((false, false), (host.HasPassword, host.AsksAtStart));
+                Assert.False(await Opens(settings, LastPassword));
+                Assert.Contains("wrapped_token=", await host.PageLink());
+            }
+            Assert.Throws<WrongPasswordException>(() => StoreLocks.Load(data).OpenWithPassword(LastPassword));
+            Assert.Equal(key.Seal, StoreLocks.Load(data).OpenWithPhrase(second).Seal);
+            await using (var host = new KeyKnockHost(data, settings, StoreLocks.OpenSaved(data)!))
+            {
+                await host.Start();
+                Assert.Contains("wrapped_token=", await host.PageLink());
             }
 
             // nothing secret in any file KeyKnock or OpenBao writes as text
