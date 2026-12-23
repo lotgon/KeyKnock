@@ -205,7 +205,7 @@ pub(crate) fn save_clients(data: &DataFolder, all: &BTreeMap<String, Vec<String>
 pub(crate) async fn write_client(owner: &BaoClient, data: &DataFolder, name: &str, read: &[String]) -> Result<()> {
     let password = new_password();
     policy(owner, &format!("client-{name}"), &client_policy_text(name, read)).await?;
-    owner.post(&client_user(name), json!({ "password": *password, "token_policies": [format!("client-{name}")] })).await?;
+    owner.post(&client_user(name), json!({ "password": *password, "token_policies": [format!("client-{name}")], "token_ttl": "1h", "token_max_ttl": "1h" })).await?;
     data.save_secret(&client_secret(name), &password)?;
     let mut all = clients(data)?;
     all.insert(name.into(), read.into());

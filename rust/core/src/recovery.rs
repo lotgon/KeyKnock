@@ -99,6 +99,11 @@ impl Host {
         .await?
     }
 
+    fn phrase_holds(&self, but: &str, x: &Error) {
+        log::error(&format!("The new phrase holds, but {but}"), x);
+        self.ui.problem(&format!("The new recovery phrase holds, keep it. But {but}. {x}"));
+    }
+
     async fn write_new_phrase(&self, phrase: &str) -> Result<()> {
         let _locking = self.locking.lock().await;
         let _backing = self.backing.lock().await; // a backup must not mix two phrases
@@ -110,14 +115,17 @@ impl Host {
         setup::update(&owner).await?;
         setup::write_phrase_user(&owner, &account).await?;
         let key = Arc::new(key);
-        self.data.save_locks(&locks)?;
+        self.data.save_locks(&locks)?; // from here on only the new phrase opens the store, so nothing below may look like a failure of it
         *self.key.lock().unwrap() = key.clone(); // at once: a backup takes the lock from the disk and the key from here
-        self.data.save_open(&key.key, &password)?;
+        if let Err(x) = self.data.save_open(&key.key, &password) {
+            self.phrase_holds("KeyKnock can not open the store by itself: the next start needs the phrase", &x);
+        }
         // the next backup is due at once
         let state = self.backup.lock().unwrap().clone();
         if let Some(state) = state {
             let readable = state.readable.as_ref().map(|_| ReadableCopy::new(phrase, &key.key));
-            self.set_backup(crate::BackupState { readable, ..crate::BackupState::new(state.folder) })?;
+            self.set_backup(crate::BackupState { readable, ..crate::BackupState::new(state.folder) })
+                .unwrap_or_else(|x| self.phrase_holds("the settings of the backups could not be saved: switch them on again", &x));
         }
         owner.logout().await;
         log::info("The store has a new recovery phrase");

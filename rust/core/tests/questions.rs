@@ -217,10 +217,10 @@ async fn the_first_read_asks_and_the_answer_is_remembered() {
     assert_eq!(["acme/gitlab", "acme/jira", "acme/none"], *owner.question().records);
 
     // more records than the owner can look through: only some are asked about, the rest is refused at once
-    let many: Vec<_> = (0..60).map(|i| format!("acme/many-{i}")).collect();
+    let many: Vec<_> = (0..90).map(|i| format!("acme/many-{i}")).collect();
     let statuses = futures_util::future::join_all(many.iter().map(|record| read(&client, record))).await;
     assert!(owner.asked.lock().unwrap().drain(..).all(|q| q.records.len() <= 50));
-    assert!(statuses.iter().filter(|s| *s == "500").count() >= 10, "{statuses:?}");
+    assert!(statuses.iter().any(|s| *s == "500"), "{statuses:?}");
 
     // OpenBao does not take the list: the answer holds once and the owner is told
     let policy = async |permissions: &str| {

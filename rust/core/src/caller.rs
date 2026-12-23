@@ -26,7 +26,7 @@ struct Seen {
 // They run something for somebody else, so a permission for one of them would be a permission for everybody.
 const GO_BETWEENS: &[&str] = &[
     "kk", "cmd", "powershell", "pwsh", "bash", "sh", "zsh", "dash", "fish", "ksh", "tcsh", "nu", "py", "uv", "uvx", "bun", "deno", "dotnet", "wsl",
-    "git", "make", "curl", "env", "xargs", "timeout", "sudo", "su", "login", "sshd", "tmux", "screen",
+    "git", "git-bash", "git-cmd", "make", "curl", "env", "xargs", "timeout", "sudo", "su", "login", "sshd", "tmux", "screen",
     // terminals, and editors with a terminal and extensions
     "windowsterminal", "wt", "openconsole", "conhost", "mintty", "alacritty", "wezterm", "wezterm-gui", "conemu", "conemu64", "conemuc", "conemuc64",
     "tabby", "hyper", "kitty", "konsole", "xterm", "gnome-terminal-server", "terminal", "iterm2", "ghostty",
@@ -81,11 +81,11 @@ fn is_go_between(name: &str, path: Option<&Path>) -> bool {
 /// The programs of Windows and those that come with Git. A project in a folder "git", or a program in C:\Windows\Temp, is
 /// a program of its own.
 fn is_tool_of_the_system(path: &Path) -> bool {
-    static GIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\(git|portablegit)\\((cmd|bin)\\[^\\]+|(usr|mingw64|clangarm64)\\(bin|lib|libexec)\\.+)$").unwrap());
+    static GIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\(git|portablegit|scoop\\apps\\git\\[^\\]+)\\((cmd|bin)\\[^\\]+|(usr|mingw32|mingw64|clangarm64)\\(bin|lib|libexec)\\.+)$").unwrap());
     let path = path.to_string_lossy().to_lowercase();
     let windows = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()).to_lowercase();
     let of_windows = path.strip_prefix(&windows).is_some_and(|rest| {
-        rest.rfind('\\') == Some(0) || [r"\system32\", r"\syswow64\", r"\systemapps\", r"\winsxs\"].iter().any(|folder| rest.starts_with(folder))
+        rest.rfind('\\') == Some(0) || [r"\system32\", r"\syswow64\", r"\systemapps\", r"\microsoft.net\", r"\winsxs\"].iter().any(|folder| rest.starts_with(folder))
     });
     of_windows || GIT.is_match(&path)
 }
@@ -136,6 +136,8 @@ mod tests {
             ("sh", r"D:\PortableGit\mingw64\bin\x.exe", true),
             ("ps", r"C:\Windows\System32\x\ps.exe", cfg!(windows)),
             ("tool", r"D:\git\project\target\debug\tool.exe", false),
+            ("git-bash", r"C:\Program Files\Git\git-bash.exe", true),
+            ("x", r"C:\Users\x\scoop\apps\git\2.50.0\usr\bin\x.exe", true),
             ("tool", r"D:\git\project\bin\tool.exe", false),
             ("tool", r"C:\Windows\Temp\tool.exe", false),
             ("x", r"C:\WindowsX\x.exe", false),
@@ -167,6 +169,14 @@ mod tests {
         assert!(system::listens(std::process::id(), server));
         assert!(!system::listens(std::process::id(), port));
         assert!(!system::listens(std::process::id() + 1, server));
+        // others at the same port of other addresses do not get what is sent to 127.0.0.1
+        #[cfg(windows)]
+        {
+            let _others = [[127, 0, 0, 2], [0, 0, 0, 0]].map(|ip| TcpListener::bind((std::net::Ipv4Addr::from(ip), server)).unwrap());
+            let all = TcpListener::bind(("0.0.0.0", 0)).unwrap();
+            assert!(system::listens(std::process::id(), server));
+            assert!(!system::listens(std::process::id(), port_of(all.local_addr())));
+        }
     }
 
     #[cfg(windows)]

@@ -2,7 +2,7 @@
 
 use super::Process;
 use std::fs;
-use std::net::SocketAddrV4;
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -17,9 +17,10 @@ pub fn pid_of_connection(client: SocketAddrV4, server: SocketAddrV4) -> Option<u
     })
 }
 
-/// Whether this process, and no other one, takes the connections to 127.0.0.1 at this port.
+/// Whether this process, and no other one, takes the connections to 127.0.0.1 at this port. Somebody else may have the same
+/// port at other addresses, also at 0.0.0.0: the system prefers the exact one.
 pub fn listens(pid: u32, port: u16) -> bool {
-    let sockets = sockets(|local, _, state| local.port() == port && state == LISTEN);
+    let sockets = sockets(|local, _, state| local == SocketAddrV4::new(Ipv4Addr::LOCALHOST, port) && state == LISTEN);
     !sockets.is_empty() && sockets.iter().all(|s| has(pid, s))
 }
 

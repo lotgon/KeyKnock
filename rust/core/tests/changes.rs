@@ -68,7 +68,9 @@ async fn the_door_gives_what_the_owner_allows() {
     let door = Door::new(&store.data).unwrap();
     let (viewer, admin, gitlab) = ("acme/jira-viewer#password", "acme/jira-admin#password", "acme/gitlab");
 
-    // names, states and rules: nothing in the history, nobody asked
+    // names, states and rules: nothing in the history, nobody asked, and no login is left behind
+    let logins = async || page.get("auth/token/accessors?list=true").await.unwrap()["data"]["keys"].as_array().unwrap().len();
+    let logins_before = logins().await;
     assert_eq!(names(&["acme/jira-admin", "*/prod-*"]), door.rules().await.unwrap()); // the new rules are in the history now
     let before = all_lines(&host).len();
     let looked = door.check(&order(""), &names(&[viewer, admin, "acme/jira-viewer#user", "acme/none"])).await.unwrap();
@@ -96,6 +98,7 @@ async fn the_door_gives_what_the_owner_allows() {
     let got = door.read(&order(""), &names(&[admin, "acme/none", "acme/gitlab#user"])).await;
     same(ReadOutcome::Missing(names(&["acme/gitlab#user", "acme/none#value"])), got);
     assert_eq!(before, all_lines(&host).len());
+    assert_eq!(logins_before, logins().await);
     owner.no_question();
 
     // an ask rule: nothing without a yes; one question for all records of one command
@@ -279,6 +282,9 @@ async fn changes_need_the_owner() {
     let changed = while_open(owner, &door, set("made/meanwhile#password", "fake-x"), write(&page, "made/meanwhile#user", "fake-user")).await;
     assert!(matches!(changed, Err(Error::State(text)) if text.contains("meanwhile")));
     assert_eq!("fake-user", read(&page, "made/meanwhile#user").await);
+    let changed = while_open(owner, &door, set("made/meanwhile#token", "fake-x"), write(&page, "made/meanwhile#token", "fake-token")).await;
+    assert!(matches!(changed, Err(Error::State(text)) if text.contains("made/meanwhile#token")));
+    assert_eq!("fake-token", read(&page, "made/meanwhile#token").await);
     setup::write_ask_rules(&page, &names(&["acme/jira-admin", "*/prod-*"])).await.unwrap();
     owner.changes.lock().unwrap().clear();
 

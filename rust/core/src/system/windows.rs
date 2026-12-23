@@ -6,7 +6,7 @@ use std::os::windows::{
     ffi::{OsStrExt, OsStringExt},
     io::{AsRawHandle, FromRawHandle, OwnedHandle},
 };
-use std::net::SocketAddrV4;
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 use std::{collections::HashMap, io, mem, ptr, slice, sync::Mutex, time::SystemTime};
 use windows_sys::{
@@ -144,9 +144,10 @@ pub fn pid_of_connection(client: SocketAddrV4, server: SocketAddrV4) -> Option<u
     if rows.all(|r| r.dwOwningPid == pid) { Some(pid) } else { None }
 }
 
-/// Whether this process, and no other one, takes the connections to 127.0.0.1 at this port.
+/// Whether this process, and no other one, takes the connections to 127.0.0.1 at this port. Somebody else may have the same
+/// port at other addresses, also at 0.0.0.0: the system prefers the exact one.
 pub fn listens(pid: u32, port: u16) -> bool {
-    let rows: Vec<_> = tcp_table().into_iter().filter(|r| r.dwState == MIB_TCP_STATE_LISTEN as u32 && local(r).port() == port).collect();
+    let rows: Vec<_> = tcp_table().into_iter().filter(|r| r.dwState == MIB_TCP_STATE_LISTEN as u32 && local(r) == SocketAddrV4::new(Ipv4Addr::LOCALHOST, port)).collect();
     !rows.is_empty() && rows.iter().all(|r| r.dwOwningPid == pid)
 }
 

@@ -82,7 +82,8 @@ struct Step {
 }
 
 enum Act {
-    Fields { record: String, fields: BTreeMap<String, Zeroizing<String>>, is_new: bool },
+    /// `known`: the fields there were when the owner was asked; `None`: a new record.
+    Fields { record: String, fields: BTreeMap<String, Zeroizing<String>>, known: Option<Vec<String>> },
     /// `true`: add. Not the whole list: the owner may change it on the OpenBao page while the question is open.
     Rules(Vec<(bool, String)>),
     SetClient { name: String, read: Vec<String> },
@@ -134,6 +135,7 @@ impl Host {
             return Ok(ChangeOutcome::Refused(kind));
         }
 
+        let _writing = self.writing.lock().await;
         let paths: Vec<_> = steps.iter().flat_map(|s| s.paths.clone()).collect();
         let mut done = vec![];
         let (bao, run) = self.begin_own(&e, paths).await?;
@@ -156,12 +158,17 @@ impl Host {
 
     async fn act(&self, bao: &BaoClient, act: &Act) -> Result<()> {
         match act {
-            Act::Fields { record, fields, is_new } => {
-                // a new record takes the place of everything there is
-                if *is_new && setup::fields(bao, record).await? != Fields::Missing {
-                    return Err(Error::State(format!("somebody made the record {record} meanwhile, so it was not written")));
+            Act::Fields { record, fields, known } => {
+                // what the window called new must not replace anything
+                let made = match (setup::fields(bao, record).await?, known) {
+                    (Fields::Names(_), None) => Some(record.clone()),
+                    (Fields::Names(now), Some(known)) => fields.keys().find(|f| now.contains(f) && !known.contains(f)).map(|f| format!("{record}#{f}")),
+                    _ => None,
+                };
+                if let Some(made) = made {
+                    return Err(Error::State(format!("somebody made {made} meanwhile, so {record} was not written")));
                 }
-                setup::write_fields(bao, record, fields, *is_new).await
+                setup::write_fields(bao, record, fields, known.is_none()).await
             }
             Act::Rules(wanted) => {
                 let mut rules = setup::read_ask_rules(bao).await?;
@@ -244,7 +251,7 @@ impl Host {
                 lines: fields.keys().map(|f| line(action(f), format!("{record}#{f}"))).collect(),
                 paths: vec![format!("secrets/data/{record}")],
                 name: record.clone(),
-                act: Act::Fields { is_new: existing.is_none(), record, fields },
+                act: Act::Fields { known: existing.map(|names| names.into_iter().collect()), record, fields },
             });
         }
         steps.extend(self.plan_rules(rules).await?);

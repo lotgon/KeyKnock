@@ -44,15 +44,17 @@ What is different from the C# version, on purpose:
   knows, and the hook lets exactly that read through without asking again.
 - **Both sides of the door prove themselves.** A new key at every start (`keys/door.bin`). `kk` sends a random text first and goes on only when the answer was made with
   that key: while KeyKnock is closed, anybody can take its port.
-- **A password goes only to our own OpenBao.** Before every login KeyKnock checks that the process it started has the port.
+- **A password goes only to our own OpenBao.** Before every login KeyKnock checks that the process it started, and no other one, listens at 127.0.0.1 with this port.
+  Listeners at other addresses (0.0.0.0 too) do not count: the system prefers the exact address.
+- No login is left behind: the door logs out whatever came of a request, and a login of a client lives an hour at most.
+- Closing waits for a change the owner has allowed, a new phrase and a backup.
 - **Who asks** is found by both ends of the connection with their addresses: another program can use the same port number at 127.0.0.2.
 - **No owner password** and no store without a phrase. A store of the C# version whose owner still has a password opens with the recovery phrase, once.
 - OpenBao's lockout after five wrong passwords is off: any program could shut KeyKnock out for 15 minutes, and the passwords are random.
 - At most 50 records in a question, 5 questions of one program and 20 of all at a time; the rest is refused.
-- An answer changes only what the window showed: rules are added to the list as it is then, and a record made meanwhile is not replaced.
+- An answer changes only what the window showed: rules are added to the list as it is then, and a record or field made meanwhile is not replaced.
 
-Found by two independent reviews of this code on 2026-12-23. **Also in the C# version**, to be fixed there: the check of OpenBao's port, the match by port numbers
-only, the lockout, a project folder called `git` taken for the tools of Git.
+Found by three independent reviews of this code on 2026-12-23. What the C# version had too is fixed there as well.
 
 Known and left: a program with the path, size and time of a signed one passes for it until KeyKnock restarts (Windows); a data folder that was not empty before the setup
 keeps its access rights (Windows); many failed logins make the history grow; nothing limits the number of connections.

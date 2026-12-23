@@ -142,28 +142,17 @@ async fn read(State(host): State<Arc<Host>>, ConnectInfo(from): ConnectInfo<Sock
 }
 
 async fn check(State(host): State<Arc<Host>>, Json(wanted): Json<ReadRequest>) -> Result<Json<Vec<VarCheck>>> {
-    let bao = host.login_of(&wanted.order.client, &wanted.order.event(AccessKind::Read, "")).await?;
-    let mut known = BTreeMap::new();
-    let mut result = vec![];
-    for secret in &wanted.secrets {
-        let secret: SecretRef = secret.parse()?;
-        if !known.contains_key(&secret.name) {
-            known.insert(secret.name.clone(), setup::fields(&bao, &secret.name).await?);
-        }
-        let state = match &known[&secret.name] {
-            Fields::NotAllowed => VarState::NotAllowed,
-            Fields::Missing => VarState::MissingRecord,
-            Fields::Names(names) if names.contains(&secret.field) => VarState::Present,
-            Fields::Names(_) => VarState::MissingField,
-        };
-        result.push(VarCheck { state, asks: host.asks_every_time(&secret.name).await });
-    }
-    Ok(Json(result))
+    let mut bao = host.login_of(&wanted.order.client, &wanted.order.event(AccessKind::Read, "")).await?;
+    let checked = host.check_with(&bao, &wanted.secrets).await;
+    bao.logout().await;
+    checked.map(Json)
 }
 
 async fn list(State(host): State<Arc<Host>>, Json(order): Json<Order>) -> Result<Json<Vec<String>>> {
-    let bao = host.login_of(&order.client, &order.event(AccessKind::Read, "")).await?;
-    setup::list_secrets(&bao).await.map(Json)
+    let mut bao = host.login_of(&order.client, &order.event(AccessKind::Read, "")).await?;
+    let names = setup::list_secrets(&bao).await;
+    bao.logout().await;
+    names.map(Json)
 }
 
 async fn rules(State(host): State<Arc<Host>>) -> Result<Json<Vec<String>>> {
@@ -210,6 +199,25 @@ impl Host {
         Ok(bao)
     }
 
+    async fn check_with(&self, bao: &BaoClient, secrets: &[String]) -> Result<Vec<VarCheck>> {
+        let mut known = BTreeMap::new();
+        let mut result = vec![];
+        for secret in secrets {
+            let secret: SecretRef = secret.parse()?;
+            if !known.contains_key(&secret.name) {
+                known.insert(secret.name.clone(), setup::fields(bao, &secret.name).await?);
+            }
+            let state = match &known[&secret.name] {
+                Fields::NotAllowed => VarState::NotAllowed,
+                Fields::Missing => VarState::MissingRecord,
+                Fields::Names(names) if names.contains(&secret.field) => VarState::Present,
+                Fields::Names(_) => VarState::MissingField,
+            };
+            result.push(VarCheck { state, asks: self.asks_every_time(&secret.name).await });
+        }
+        Ok(result)
+    }
+
     async fn read_for(self: &Arc<Self>, order: &Order, secrets: &[String], from: SocketAddr) -> Result<ReadOutcome> {
         let mut records: BTreeMap<String, Vec<SecretRef>> = BTreeMap::new();
         for secret in secrets {
@@ -219,13 +227,19 @@ impl Host {
         if records.len() > MOST_RECORDS {
             return Err(Error::BadInput(format!("more than {MOST_RECORDS} records at once")));
         }
-        let plain = |s: &SecretRef| format!("{}#{}", s.name, s.field);
         let mut bao = self.login_of(&order.client, &order.event(AccessKind::Read, "")).await?;
+        let outcome = self.read_with(&mut bao, order, &records, from).await;
+        bao.logout().await; // whatever came of it: a login that is left behind stays in OpenBao for weeks
+        outcome
+    }
+
+    async fn read_with(self: &Arc<Self>, bao: &mut BaoClient, order: &Order, records: &BTreeMap<String, Vec<SecretRef>>, from: SocketAddr) -> Result<ReadOutcome> {
+        let plain = |s: &SecretRef| format!("{}#{}", s.name, s.field);
 
         // what can not be read anyway is said before anybody is asked
         let (mut missing, mut not_allowed) = (vec![], vec![]);
-        for (record, wanted) in &records {
-            match setup::fields(&bao, record).await? {
+        for (record, wanted) in records {
+            match setup::fields(bao, record).await? {
                 Fields::NotAllowed => not_allowed.push(record.clone()),
                 Fields::Missing => missing.extend(wanted.iter().map(plain)),
                 Fields::Names(names) => missing.extend(wanted.iter().filter(|s| !names.contains(&s.field)).map(plain)),
@@ -254,8 +268,8 @@ impl Host {
 
         let mut values = BTreeMap::new();
         for (e, _) in decided {
-            let run = self.mark(&mut bao, &e, [format!("secrets/data/{}", e.secret)]);
-            let read = setup::read_secret(&bao, &e.secret).await;
+            let run = self.mark(bao, &e, [format!("secrets/data/{}", e.secret)]);
+            let read = setup::read_secret(bao, &e.secret).await;
             drop(run);
             let mut fields = read?.unwrap_or_default();
             for secret in &records[&e.secret] {
@@ -266,7 +280,6 @@ impl Host {
                 }
             }
         }
-        bao.logout().await;
         Ok(ReadOutcome::Values(values))
     }
 }

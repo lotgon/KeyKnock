@@ -17,6 +17,7 @@ use std::net::{SocketAddr, SocketAddrV4};
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
 use std::time::Duration;
 use tokio::{sync::oneshot, time::{Instant, sleep}};
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
@@ -73,6 +74,8 @@ pub struct Host {
     pub(crate) stop: CancellationToken,
     /// The last thing to end: until OpenBao has ended, it needs an answer to its reports.
     closed: CancellationToken,
+    /// Answers OpenBao and the door until `closed`.
+    serving: Mutex<Option<JoinHandle<()>>>,
 
     /// Request id → the decision about it; OpenBao may report one request more than once. `None`: it could not be recorded.
     asked: Mutex<HashMap<String, Decision>>,
@@ -97,6 +100,8 @@ pub struct Host {
     pub(crate) recovering: AtomicBool,
 
     pub(crate) backup: Mutex<Option<BackupState>>,
+    /// Held while an allowed change is carried out, not while the owner is asked; closing KeyKnock waits for it.
+    pub(crate) writing: tokio::sync::Mutex<()>,
     /// One backup at a time; closing KeyKnock waits for it, so that no half-made check folder stays.
     pub(crate) backing: tokio::sync::Mutex<()>,
     pub(crate) copy: Mutex<crate::backups::Copy>,
@@ -116,6 +121,7 @@ impl Host {
             server: Mutex::default(),
             stop: CancellationToken::new(),
             closed: CancellationToken::new(),
+            serving: Mutex::default(),
             asked: Mutex::default(),
             callers: Mutex::default(),
             rules: Mutex::default(),
@@ -128,6 +134,7 @@ impl Host {
             locking: Default::default(),
             recovering: AtomicBool::new(false),
             backup: Mutex::new(BackupState::load(data)?),
+            writing: Default::default(),
             backing: Default::default(),
             copy: Mutex::default(),
         });
@@ -147,12 +154,13 @@ impl Host {
             .layer(DefaultBodyLimit::max(32 << 20))
             .with_state(self.clone());
         let closed = self.closed.clone();
-        tokio::spawn(async move {
+        let serving = tokio::spawn(async move {
             tokio::select! {
                 _ = axum::serve(listener, routes.into_make_service_with_connect_info::<SocketAddr>()) => {}
                 _ = closed.cancelled() => {}
             }
         });
+        *self.serving.lock().unwrap() = Some(serving);
         log::info(&format!("Listening on {address}"));
 
         let ui = self.ui.clone();
@@ -195,17 +203,22 @@ impl Host {
         });
     }
 
-    /// Ends OpenBao too. A new phrase and a running backup are finished or cleaned up first.
+    /// Ends OpenBao too. A new phrase, an allowed change and a running backup are finished or cleaned up first.
     pub async fn stop(&self) {
         log::info("Stopping");
         self.stop.cancel();
         let _locking = self.locking.lock().await;
         let _backing = self.backing.lock().await;
+        let _writing = self.writing.lock().await;
         let server = self.server.lock().unwrap().take();
         if let Some(server) = server {
             server.stop().await;
         }
         self.closed.cancel();
+        let serving = self.serving.lock().unwrap().take();
+        if let Some(serving) = serving {
+            let _ = serving.await; // then the port is free for the next one
+        }
     }
 
     pub fn settings(&self) -> &Settings {
