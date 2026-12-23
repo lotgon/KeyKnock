@@ -483,7 +483,7 @@ public class ReadableCopyWithRealOpenBao
 public class MovedReadableCopyWithRealOpenBao
 {
     [BaoFact]
-    public Task The_copy_goes_on_in_another_folder_and_with_a_new_phrase() => ReadableCopyWithRealOpenBao.WithStore(async (host, _, _, target, phrase, text) =>
+    public Task The_copy_goes_on_in_another_folder_and_with_a_new_phrase() => ReadableCopyWithRealOpenBao.WithStore(async (host, data, _, target, phrase, text) =>
     {
         await host.SwitchOnBackups(target);
         await host.SwitchOnReadable(phrase);
@@ -494,12 +494,29 @@ public class MovedReadableCopyWithRealOpenBao
 
         // the new phrase opens the new archive, the old one still opens the old archive
         var newPhrase = Phrase.New();
+        Assert.True(host.AsksAtStart);
+        Assert.Null(StoreLocks.OpenSaved(data));
+        await host.AskAtStart(false);
+        var before = StoreLocks.OpenSaved(data)!;
         await host.SetPhrase(WithRealOpenBao.OwnerPassword, newPhrase);
+        // a store that opens by itself still does, with the new key
+        Assert.False(host.AsksAtStart);
+        var after = StoreLocks.OpenSaved(data)!;
+        Assert.Equal(before.Seal, after.Seal);
+        Assert.NotEqual(before.Key, after.Key);
+        Assert.Equal(StoreLocks.Load(data).OpenWithPhrase(newPhrase).Key, after.Key);
         await host.BackupNow();
         var made = Assert.Single(ReadableCopyWithRealOpenBao.Copies(second), f => f != old);
         Assert.Contains("=fake-jira-pass\n", await text(made, newPhrase));
         await Assert.ThrowsAsync<IOException>(() => text(made, phrase));
         Assert.Contains("=fake-jira-pass\n", await text(old, phrase));
+
+        // a key of another store opens nothing: the owner password is asked again
+        data.SaveSecret("open", Convert.ToBase64String(before.Key!));
+        Assert.Null(StoreLocks.OpenSaved(data));
+        await host.AskAtStart(true);
+        Assert.True(host.AsksAtStart);
+        Assert.False(data.HasSecret("open"));
     });
 }
 

@@ -102,6 +102,8 @@ owner password  --Argon2id--> /          \-> backups
 - Argon2id takes 256 MB, 3 passes, about 0.7 seconds. The password is stored nowhere, the phrase only for the readable copy (see Backups).
 - **Start:** `UnlockForm` asks for the owner password; OpenBao does not run before that. `KeyKnockHost` gets the opened `StoreKey`,
   which stays in memory.
+- **Start without the password** (Settings > General, off by default): the store key also lies in `keys\open.bin`, under DPAPI only
+  (`StoreLocks.OpenSaved`). When it does not open the store, `UnlockForm` comes as usual. A new phrase replaces it. It is never in a backup.
 - **Forgotten password:** `RecoverForm`, from the settings or from `UnlockForm` (then OpenBao runs for a moment, `RecoverLocked`).
   The phrase also gives the password of OpenBao's user `phrase`, whose only right is to write the user `owner`. The hook refuses even
   that unless a recovery runs and the connection belongs to KeyKnock's own process. OpenBao gets the new password first, then

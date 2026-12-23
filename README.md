@@ -125,6 +125,9 @@ The files on the computer open with the owner password or the phrase, the backup
 with 256 MB of memory: under a second for you, but a thief who copied the files pays it for every guess. So take six or more random
 letters and digits as the password, not a word, a name or a date.
 
+If your Windows password is long and random, KeyKnock does not have to ask at its start: switch it off in **Settings...**, **General**.
+The key then lies in the data folder, encrypted for your Windows account, and copied files are as safe as the Windows password.
+
 **A copy that opens without KeyKnock.** KeyKnock is young, so you may not want to depend on it alone. On the same page switch on the
 readable copy: next to every backup KeyKnock then puts a 7z archive with all secrets as plain text, one line for a field. It opens with
 [7-Zip](https://www.7-zip.org/) (which has to be installed) and the same recovery phrase: small letters, one space between the words.

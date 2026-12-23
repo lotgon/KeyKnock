@@ -40,8 +40,14 @@ static class Program
             }
             else if (StoreLocks.Exist(data))
             {
-                Log.Info("Waiting for the owner password");
-                using (var unlock = new UnlockForm(data, TrayContext.DrawIcon())) { Application.Run(unlock); key = unlock.Key; }
+                key = StoreLocks.OpenSaved(data);
+                if (key == null)
+                {
+                    Log.Info("Waiting for the owner password");
+                    using var unlock = new UnlockForm(data, TrayContext.DrawIcon());
+                    Application.Run(unlock);
+                    key = unlock.Key;
+                }
                 if (key == null) { Log.Info("The password window was closed"); return; }
             }
             Application.Run(new TrayContext(data, key, fromVariable));

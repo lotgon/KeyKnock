@@ -96,7 +96,7 @@ public sealed record StoreKey(byte[]? Key, string Seal)
 /// <param name="Seal">The seal key, encrypted with the store key.</param>
 public sealed record StoreLocks(KeyLock Phrase, KeyLock Password, byte[] Seal)
 {
-    const string Name = "lock";
+    const string Name = "lock", Saved = "open";
     static readonly byte[] Bound = "KEYKNOCK-SEAL-1"u8.ToArray();
 
     public static bool Exist(DataFolder data) => data.HasSecret(Name);
@@ -115,6 +115,29 @@ public sealed record StoreLocks(KeyLock Phrase, KeyLock Password, byte[] Seal)
 
     /// <exception cref="WrongPhraseException"/>
     public StoreKey OpenWithPhrase(string phrase) => With(KeyKnock.Phrase.Open(Phrase, phrase).Key);
+
+    /// <summary>
+    /// The owner chose to start without the owner password: the store key lies in the data folder, under DPAPI. Copied files
+    /// are then as safe as the Windows password.
+    /// </summary>
+    public static bool OpensByItself(DataFolder data) => data.HasSecret(Saved);
+
+    internal static void OpenByItself(DataFolder data, byte[]? key)
+    {
+        if (key == null) data.DeleteSecret(Saved); else data.SaveSecret(Saved, Convert.ToBase64String(key));
+    }
+
+    /// <summary>The key when the store opens by itself. null: ask for the owner password.</summary>
+    public static StoreKey? OpenSaved(DataFolder data)
+    {
+        if (!OpensByItself(data)) return null;
+        try { return Load(data).With(Convert.FromBase64String(data.LoadSecret(Saved))); }
+        catch (Exception x) when (x is InvalidDataException or CryptographicException or FormatException)
+        {
+            Log.Warn("The saved key does not open the store, KeyKnock asks for the owner password: " + x.Message);
+            return null;
+        }
+    }
 
     StoreKey With(byte[] key) => new(key, Encoding.UTF8.GetString(Aes.Decrypt(key, Seal, Bound) ?? throw new InvalidDataException("The locks of the store are damaged.")));
 }
