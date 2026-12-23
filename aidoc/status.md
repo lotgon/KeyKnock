@@ -15,7 +15,7 @@ Last updated: 2026-12-23. Update this file in the same commit as the work.
 | `KeyKnock.exe` started on a store with a phrase: OpenBao does not run before the password, a wrong password opens nothing, the right one starts OpenBao | the program itself on a temporary store, on a hidden desktop (2026-12-22) |
 | Readable copy: every value in a 7z archive with every backup, opened with the phrase; wrong words, another folder, a new phrase, a failure of the copy alone | tests against a real OpenBao and 7-Zip 24.08; the window driven by a test program; the archive opened by hand with 7-Zip. Not used by the owner yet |
 | Settings window: the three pages, switching on backups, back up now, another folder, a new phrase for an older store, a question window that stays enabled meanwhile | driven by a test program on temporary stores and seen as pictures (2026-12-23); "Start KeyKnock with Windows" was not clicked, and only 100% display scaling was looked at |
-| Start without the owner password: switched off and on in the settings, a new phrase, a saved key that does not fit | test against a real OpenBao; the setting driven by a test program, then the program itself started without a password on a temporary store (2026-12-23) |
+| No owner password: setup and restore without one, removed and set again, a new phrase, the link that opens the OpenBao page once, a password changed on the page itself, a saved key that does not fit | test against a real OpenBao; the windows driven by a test program and seen as pictures; the link followed in a browser: a new one, one with an expired login by token and by password (2026-12-23). The menu item itself was not clicked by a test |
 | Setup window on the first start of `KeyKnock.exe` (password twice, phrase, typing it, then the tray) | driven by a test program on a temporary store, up to "Start KeyKnock" |
 | `kk setup`: store (one `secrets` mount), users, `default` account, policies, phrase, root token revoked | test against a real OpenBao 2.7.4; manual run on made-up data |
 | Records by company and service with fields; two accounts of one service | test; manual run (`acme/jira-viewer`, `acme/jira-admin`, `acme/gitlab`) |
@@ -36,7 +36,7 @@ Last updated: 2026-12-23. Update this file in the same commit as the work.
 | Corner window | seen by the owner on 2026-12-21 (demo on made-up data); at the owner's wish it is now semi-transparent (opacity 0.75) |
 | Nightly backup, the phrase, the weekly restore check, `kk backup`, `kk restore` (issues 4, 5) | tests against a real OpenBao: only the phrase opens the file; a changed file, a missing folder and a backup that does not open are noticed; a restore from file and phrase alone gives back values, ask rules and clients, with a new owner password; a program that reads from the copy during the check gets no value. The windows and the `kk` commands: driven on a temporary store and seen as pictures. The schedule itself (03:00, after a night off) only as a calculation. Not used by the owner yet |
 
-`dotnet test` with `KEYKNOCK_BAO` set: 76 tests pass (2026-12-23, readable copy).
+`dotnet test` with `KEYKNOCK_BAO` set: 77 tests pass (2026-12-23, no owner password).
 
 ## Never verified
 

@@ -13,7 +13,7 @@ sealed class SetupForm : PagedForm
     /// <summary>What opens the new store; null when there is none.</summary>
     public StoreKey? Key { get; private set; }
 
-    public SetupForm(DataFolder data, Icon icon) : base("KeyKnock: first setup", icon, 470)
+    public SetupForm(DataFolder data, Icon icon) : base("KeyKnock: first setup", icon, 500)
     {
         _data = data;
         _settings = data.LoadSettings();
@@ -26,11 +26,12 @@ sealed class SetupForm : PagedForm
     {
         var y = Page("Welcome to KeyKnock");
         y = Line("KeyKnock keeps your secrets in OpenBao on this computer and shows you every read. " +
-                 "First choose the owner password.", y, 46);
+                 "First choose the owner password, or none.", y, 46);
         y = Hint("KeyKnock asks for it once after every start of the computer, and it opens the OpenBao page, where you can see the values.", y + 4, 42);
         y = Row("Owner password", _password, y + 6);
         y = Row("Once more", _again, y);
         y = Hint(Setup.PasswordHint, y, 42);
+        y = Hint(NoPasswordHint, y, 40);
 
         y = Hint($"Data folder:  {_data.Root}", y + 6, 22);
         if (_settings.BaoPath.Length > 0) Hint($"OpenBao:  {_settings.BaoPath}", y, 22);
@@ -78,7 +79,7 @@ sealed class SetupForm : PagedForm
     async Task Create()
     {
         Log.Info("Setup window: creating the store");
-        var password = _password.Text;
+        var password = Chosen(_password);
         StoreKey? key = null;
         await Work("Creating the store...", async () => key = await Setup.Run(_data, _settings, password, _phrase), () =>
         {

@@ -94,6 +94,13 @@ KeyKnock does not use these any more (see "The phrase and the owner password" in
   mount takes writes did not help. Whether the audit hook plays a part was not checked.
 - KeyKnock never deletes a mount (all records are in `secrets`), and the test does not do it any more.
 
+## A start can hang, rarely
+
+- Seen once (2026-12-23), in the test that starts a store right after a restore: `sys/health` says 200, but logins and even
+  `sys/seal-status`, which is not audited, never answer. So a lock inside OpenBao is stuck, not KeyKnock's hook. Nothing in its log.
+- 264 starts in a row, each with a login (half of them with a wrapped one), did not show it again. The cause is not known.
+- KeyKnock does not notice it: it restarts an OpenBao that exits, not one that hangs. Exit and start KeyKnock helps.
+
 ## Other facts
 
 - OpenBao has no events subsystem (`sys/events` does not exist), so audit devices are the only

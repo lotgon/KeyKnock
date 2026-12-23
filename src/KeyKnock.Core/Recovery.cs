@@ -22,31 +22,42 @@ public sealed partial class KeyKnockHost
     /// <summary>Whether KeyKnock asks for the owner password when it starts.</summary>
     public bool AsksAtStart => HasPhrase && !StoreLocks.OpensByItself(data);
 
-    public async Task AskAtStart(bool ask)
+    /// <summary>false: KeyKnock made a random password and keeps it; the owner has only the phrase.</summary>
+    public bool HasPassword => StoreLocks.SavedOwnerPassword(data) == null;
+
+    /// <summary>
+    /// The address of the OpenBao page. Without an owner password it is a link that logs in: it works once and for a minute,
+    /// because the browser gets it on its command line and keeps it in its history.
+    /// </summary>
+    public async Task<string> PageLink()
     {
-        await _locking.WaitAsync(_stop.Token);
-        try
+        var page = settings.Address + "/ui/";
+        if (StoreLocks.SavedOwnerPassword(data) is not { } password) return page;
+        using var bao = new BaoClient(settings.Address) { Program = "KeyKnock", Why = "the OpenBao page" };
+        // "logout" first: with an old login in the browser the page would not take the link
+        try { return page + "vault/logout?wrapped_token=" + await bao.LoginOnce(Setup.OwnerUser, password, TimeSpan.FromMinutes(1)); }
+        catch (BaoException x) when (x.Status == 400)
         {
-            StoreLocks.OpenByItself(data, ask ? null : _key.Key ?? throw new InvalidOperationException("This store has no recovery phrase yet."));
-            Record(new(DateTimeOffset.Now, AccessKind.Admin, AccessEvent.TrayUser, ask ? "the start asks for the owner password" : "the start does not ask for the owner password", "KeyKnock"));
+            throw new InvalidOperationException("OpenBao has another owner password than KeyKnock. Set one again in Settings, \"Password and phrase\".", x);
         }
-        finally { _locking.Release(); }
     }
 
     bool IsRecovery(AccessEvent e) => _recovering && e.Path == Setup.OwnerPath && CallerProgram.Pid(e.RemotePort) == Environment.ProcessId;
 
     /// <summary>Sets a new owner password, for the OpenBao page and for the start of KeyKnock.</summary>
+    /// <param name="newPassword">null: none, KeyKnock opens by itself.</param>
     /// <exception cref="WrongPhraseException">Nothing was changed.</exception>
     /// <exception cref="ArgumentException">The password is too short. Nothing was changed.</exception>
-    public async Task RecoverOwner(string phrase, string newPassword)
+    public async Task RecoverOwner(string phrase, string? newPassword)
     {
-        Setup.CheckOwnerPassword(newPassword);
+        if (newPassword != null) Setup.CheckOwnerPassword(newPassword);
         if (!_ready) throw new InvalidOperationException("KeyKnock is still starting, try again in a moment.");
         await SetOwnerPassword(phrase, newPassword);
     }
 
-    internal async Task SetOwnerPassword(string phrase, string newPassword)
+    internal async Task SetOwnerPassword(string phrase, string? newPassword)
     {
+        var password = newPassword ?? DataFolder.NewPassword();
         await _locking.WaitAsync(_stop.Token);
         try
         {
@@ -58,25 +69,26 @@ public sealed partial class KeyKnockHost
                 Record(new(DateTimeOffset.Now, AccessKind.LoginFailed, RecoveryPhrase, "new owner password", "KeyKnock"));
                 throw;
             }
-            var changed = locks with { Password = await Task.Run(() => KeyLock.New(newPassword, opened.Key).Lock) };
+            var changed = locks with { Password = await Task.Run(() => KeyLock.New(password, opened.Key).Lock) };
 
             // no cancellation from here on: both places get the new password. After a crash in between, the phrase does it again.
             using var bao = new BaoClient(settings.Address) { Program = "KeyKnock", Why = "new owner password" };
             await bao.Login(Setup.PhraseUser, opened.Account);
             _recovering = true;
-            try { await Setup.WriteOwner(bao, newPassword); }
+            try { await Setup.WriteOwner(bao, password); }
             finally { _recovering = false; }
             changed.Save(data);
+            if (newPassword == null) StoreLocks.OpenByItself(data, opened.Key, password); else StoreLocks.OpenWithPasswordOnly(data);
             await bao.Send(HttpMethod.Post, "auth/token/revoke-self");
-            Log.Info("The owner password is new, set with the recovery phrase");
+            Log.Info(newPassword == null ? "The store works without an owner password now, set with the recovery phrase" : "The owner password is new, set with the recovery phrase");
         }
         finally { _locking.Release(); }
     }
 
     /// <summary>The owner forgot the password before the store was opened: OpenBao runs for a moment to take the new one.</summary>
-    public static async Task<StoreKey> RecoverLocked(DataFolder data, Settings settings, string phrase, string newPassword)
+    public static async Task<StoreKey> RecoverLocked(DataFolder data, Settings settings, string phrase, string? newPassword)
     {
-        Setup.CheckOwnerPassword(newPassword);
+        if (newPassword != null) Setup.CheckOwnerPassword(newPassword);
         var key = await Task.Run(() => StoreLocks.Load(data).OpenWithPhrase(phrase));
         Setup.CheckPorts(settings);
         await using var host = new KeyKnockHost(data, settings, key);
@@ -98,7 +110,8 @@ public sealed partial class KeyKnockHost
     /// A new phrase and a new store key. Also the update of a store made by an older KeyKnock: from then on its files
     /// open only with the phrase or the owner password. Older backups still open with the older phrase.
     /// </summary>
-    public async Task SetPhrase(string ownerPassword, string phrase)
+    /// <param name="ownerPassword">null for a store that works without one.</param>
+    public async Task SetPhrase(string? ownerPassword, string phrase)
     {
         await _locking.WaitAsync(_stop.Token);
         try
@@ -106,6 +119,8 @@ public sealed partial class KeyKnockHost
             await _backing.WaitAsync(_stop.Token); // a backup must not mix two phrases
             try
             {
+                var saved = StoreLocks.SavedOwnerPassword(data);
+                ownerPassword ??= saved ?? throw new ArgumentException("The owner password is missing.");
                 using var owner = new BaoClient(settings.Address) { Program = "KeyKnock", Why = "new recovery phrase" };
                 await owner.Login(Setup.OwnerUser, ownerPassword);
                 var (locks, key, account) = await Task.Run(() => Setup.NewLocks(phrase, ownerPassword, _key.Seal));
@@ -113,7 +128,7 @@ public sealed partial class KeyKnockHost
                 await Setup.WritePhraseUser(owner, account);
                 locks.Save(data);
                 _key = key;
-                if (StoreLocks.OpensByItself(data)) StoreLocks.OpenByItself(data, key.Key);
+                if (StoreLocks.OpensByItself(data)) StoreLocks.OpenByItself(data, key.Key!, saved);
                 foreach (var old in new[] { "seal", "backup", "owner-session" }) data.DeleteSecret(old);
                 await owner.Send(HttpMethod.Post, "auth/token/revoke-self");
                 await CheckVersion();
