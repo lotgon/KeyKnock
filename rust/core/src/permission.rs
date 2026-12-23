@@ -1,0 +1,44 @@
+use crate::{AccessEvent, matches};
+use chrono::{DateTime, FixedOffset, Local};
+
+/// One program may read one record without a question.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Permission {
+    /// The account in OpenBao.
+    pub who: String,
+    /// The program, see [`AccessEvent::app`].
+    pub app: String,
+    /// A record name, exactly. Only for an hour also "acme/*".
+    pub record: String,
+    pub since: DateTime<FixedOffset>,
+    /// `None`: always, until the owner takes it back. Otherwise kept in memory only.
+    pub until: Option<DateTime<FixedOffset>>,
+}
+
+impl Permission {
+    pub fn covers(&self, e: &AccessEvent) -> bool {
+        let record = match self.until {
+            None => self.record == e.secret,
+            Some(until) => until > Local::now() && matches(&self.record, &e.secret),
+        };
+        record && !self.app.is_empty() && self.who == e.who && same_app(&self.app, &e.app)
+    }
+
+    /// The same permission, whenever it was given.
+    pub fn is_same(&self, other: &Permission) -> bool {
+        self.who == other.who && same_app(&self.app, &other.app) && self.record == other.record && self.until == other.until
+    }
+}
+
+/// A program is often known by its path, and Windows does not tell capital letters apart there.
+fn same_app(a: &str, b: &str) -> bool {
+    if cfg!(windows) { a.to_lowercase() == b.to_lowercase() } else { a == b }
+}
+
+/// "acme/*" for acme/jira. A record without a company stands for itself only.
+pub fn company(record: &str) -> String {
+    match record.split_once('/') {
+        Some((first, _)) if !first.is_empty() => format!("{first}/*"),
+        _ => record.into(),
+    }
+}
