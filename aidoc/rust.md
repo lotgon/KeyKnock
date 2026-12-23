@@ -17,7 +17,7 @@ Why: KeyKnock is to run on Windows, Linux and macOS, and those parts change the 
 |---|---|---|
 | 1 | Without the system: phrase, locks, encryption, backup file, record names, `.env` files, output mask (`rust/core`) | done 2026-12-23 |
 | 2 | Core: data folder and the protection of the saved key per system, OpenBao as a child process, audit hook, who asks, permissions, changes, backups, KeePass copy, recovery. The door of issue 37 (`kk` → KeyKnock → OpenBao) is part of it from the start | done 2026-12-23, see below |
-| 3 | `kk` | |
+| 3 | `kk` (`rust/kk`) | done 2026-12-23, see below |
 | 4 | Tray and windows | tried, see below |
 | 5 | The switch on the owner's PC, after days of both on made-up data; then `src/` is removed | needs the owner |
 | 6 | Linux and macOS as places to use it; an external OpenBao, MCP, the installer | |
@@ -58,6 +58,20 @@ Found by three independent reviews of this code on 2026-12-23. What the C# versi
 
 Known and left: a program with the path, size and time of a signed one passes for it until KeyKnock restarts (Windows); a data folder that was not empty before the setup
 keeps its access rights (Windows); many failed logins make the history grow; nothing limits the number of connections.
+
+## `kk` (stage 3)
+
+The same commands, options and exit codes as the C# version. It talks to KeyKnock through the door only: it has no login and never sees an ask rule being decided.
+Different on purpose:
+
+- **An unknown option is an error.** The C# version ignored it: with a mistyped `--only` the program got every secret of the project.
+- `kk run` of a project without secrets, or with `--only` of none, needs no running KeyKnock.
+- `kk run -- tool.cmd` does not look into the current folder, only `.\tool.cmd` does (a rule of Rust's standard library, and safer).
+- `kk import` compares with the stored values in questions of 50 records at most. Without the owner's yes it goes on without sharing, as before.
+- `.sh` and `.ps1` get their interpreter on Windows only; elsewhere the first line of a script says how it runs.
+- A signal to end `kk run` (Linux, macOS) goes on to the program. When nobody reads the output any more, the pipe of the program closes too.
+- A typed line that the system would cut off (macOS: 1024 characters) is refused: such a value goes through a pipe.
+- `kk status` says whether KeyKnock itself answers, not whether some OpenBao has the port.
 
 ## Windows: egui (eframe), tried on 2026-12-23
 

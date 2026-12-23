@@ -14,7 +14,7 @@ jobs:
         include:
           - { os: windows-latest, file: windows_amd64.zip, sum: 4d3b5085cc53e2323ff665d2146ed2920957abaec5150a7e641ca5153e768b96 }
           - { os: ubuntu-latest, file: linux_amd64.tar.gz, sum: 07da74902ea02b35acf06dd5e446e02fd8dd982f82ca06a0ae6c4e27a38d0cd4 }
-          - { os: macos-latest, file: darwin_arm64.tar.gz, sum: b6eeaff4e61f884b497ce7eaf5324e9689747b93f5138dac9f53fdc915859791 }
+          - { os: macos-15, file: darwin_arm64.tar.gz, sum: b6eeaff4e61f884b497ce7eaf5324e9689747b93f5138dac9f53fdc915859791 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults:

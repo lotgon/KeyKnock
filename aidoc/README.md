@@ -21,7 +21,7 @@ These files are written for the AI that continues the work. Documentation for pe
 3. Do only what the issue asks. A good idea outside it becomes a new issue, not extra code.
 4. Verify on made-up data (see `working-rules.md`). Say plainly what was verified and what was not.
 5. Update `status.md` (and other files here when the design changed) in the same commit.
-6. Commit locally. Ask the owner before pushing and before closing the issue.
+6. Push the branch, open the pull request and merge it once it is tested and reviewed (see `CLAUDE.md`).
 
 ## Things that must stay true
 
