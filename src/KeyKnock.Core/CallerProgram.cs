@@ -16,7 +16,7 @@ public sealed record Caller(string App, string Chain, bool GoBetween = false)
     public static readonly Caller Unknown = new("", "");
 }
 
-/// <summary>Finds the program on this computer that owns a TCP connection, by its local port.</summary>
+/// <summary>Finds the program on this computer that owns a TCP connection, by the two ends of it.</summary>
 public static partial class CallerProgram
 {
     // with a version in the name: python3.12, node20
@@ -28,7 +28,7 @@ public static partial class CallerProgram
     static readonly HashSet<string> GoBetweens = new(StringComparer.OrdinalIgnoreCase)
     {
         "kk", "cmd", "powershell", "pwsh", "bash", "sh", "zsh", "dash", "fish", "nu", "py", "uv", "uvx",
-        "bun", "deno", "dotnet", "wsl", "git", "make", "curl", "env", "xargs", "timeout",
+        "bun", "deno", "dotnet", "wsl", "git", "git-bash", "git-cmd", "make", "curl", "env", "xargs", "timeout",
         // terminals, and editors with a terminal and extensions
         "WindowsTerminal", "wt", "OpenConsole", "conhost", "mintty", "alacritty", "wezterm", "wezterm-gui", "ConEmu", "ConEmu64", "ConEmuC", "ConEmuC64", "Tabby", "Hyper",
         "Code", "Code - Insiders", "VSCodium", "Cursor", "Windsurf", "devenv", "rider64", "idea64", "pycharm64", "webstorm64", "goland64", "clion64", "phpstorm64", "sublime_text", "zed",
@@ -39,11 +39,11 @@ public static partial class CallerProgram
         "explorer", "services", "svchost", "sihost", "taskhostw", "userinit", "winlogon", "wininit", "csrss", "smss", "System",
     };
 
-    /// <param name="port">The caller's end of the connection.</param>
-    /// <param name="server">The other end.</param>
-    public static Caller Find(int port, int server)
+    /// <param name="client">The caller's end of the connection.</param>
+    /// <param name="server">The other end, a port of this computer.</param>
+    public static Caller Find(IPEndPoint? client, int server)
     {
-        var pid = port > 0 ? Pid(port, server) : 0;
+        var pid = Pid(client, server);
         return pid > 0 ? Describe(Chain(pid)) : Caller.Unknown;
     }
 
@@ -57,8 +57,13 @@ public static partial class CallerProgram
         return new((app ?? chain[^1]).Path is { } path ? Identity(path) : "", string.Join(" < ", names), app == null);
     }
 
-    public static bool IsGoBetween(string name, string? path) => GoBetweens.Contains(name) || Interpreter().IsMatch(name) || path != null &&
-        (path.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\", StringComparison.OrdinalIgnoreCase) || path.Contains(@"\Git\", StringComparison.OrdinalIgnoreCase));
+    // the programs that come with Git, and not a project in a folder "git"
+    [GeneratedRegex(@"\\(git|portablegit|scoop\\apps\\git\\[^\\]+)\\((cmd|bin)\\[^\\]+|(usr|mingw32|mingw64|clangarm64)\\(bin|lib|libexec)\\.+)\z", RegexOptions.IgnoreCase)] private static partial Regex OfGit();
+    // the folders of Windows itself; anybody can write to C:\Windows\Temp
+    [GeneratedRegex(@"^\\([^\\]+|(system32|syswow64|systemapps|winsxs|microsoft\.net)\\.+)\z", RegexOptions.IgnoreCase)] private static partial Regex OfWindows();
+
+    public static bool IsGoBetween(string name, string? path) => GoBetweens.Contains(name) || Interpreter().IsMatch(name) || path != null && (OfGit().IsMatch(path) ||
+        Environment.GetFolderPath(Environment.SpecialFolder.Windows) is var windows && path.StartsWith(windows, StringComparison.OrdinalIgnoreCase) && OfWindows().IsMatch(path[windows.Length..]));
 
     /// <summary>The process and those that started it, the nearest first, as far as they still run.</summary>
     static List<Seen> Chain(int pid)
@@ -137,9 +142,30 @@ public static partial class CallerProgram
         }
     }
 
-    /// <summary>The process id, or 0 when there is no such connection.</summary>
-    /// <param name="server">The other end; 0: any.</param>
-    public static int Pid(int port, int server = 0)
+    /// <summary>
+    /// The process at the client's end of a connection to a port of this computer, or 0. Both addresses count: another program
+    /// can use the same port number at 127.0.0.2.
+    /// </summary>
+    public static int Pid(IPEndPoint? client, int server)
+    {
+        if (client == null) return 0;
+        if (client.Address.IsIPv4MappedToIPv6) client = new(client.Address.MapToIPv4(), client.Port); // the same connection in another notation
+        var here = new IPEndPoint(IPAddress.Loopback, server);
+        var pids = TcpTable().Where(r => r.Local.Equals(client) && r.Remote.Equals(here) && r.Pid > 0).Select(r => r.Pid).Distinct().ToList();
+        return pids.Count == 1 ? pids[0] : 0;
+    }
+
+    /// <summary>Whether this process, and no other one, takes the connections to 127.0.0.1 at this port.</summary>
+    public static bool Listens(int pid, int port) => Listeners(port) is { Count: > 0 } all && all.All(p => p == pid);
+
+    /// <summary>
+    /// The processes that wait for connections to 127.0.0.1 at this port. Somebody else may have the same port at other addresses,
+    /// also at 0.0.0.0: Windows prefers the exact one.
+    /// </summary>
+    public static List<int> Listeners(int port) =>
+        [.. TcpTable().Where(r => r.State == 2 /* listen */ && r.Local.Equals(new IPEndPoint(IPAddress.Loopback, port))).Select(r => r.Pid)];
+
+    static List<(int State, IPEndPoint Local, IPEndPoint Remote, int Pid)> TcpTable()
     {
         const int ipv4 = 2, ownerPidAll = 5, row = 24;
         var size = 0;
@@ -151,20 +177,14 @@ public static partial class CallerProgram
             try
             {
                 if (GetExtendedTcpTable(buffer, ref size, false, ipv4, ownerPidAll, 0) != 0) continue;
-                var count = Marshal.ReadInt32(buffer);
-                for (var i = 0; i < count; i++)
-                {
-                    // MIB_TCPROW_OWNER_PID: state, local address, local port, remote address, remote port, pid
-                    var at = 4 + i * row;
-                    int Port(int offset) => (ushort)IPAddress.NetworkToHostOrder((short)Marshal.ReadInt32(buffer, at + offset));
-                    var pid = Marshal.ReadInt32(buffer, at + 20);
-                    if (Port(8) == port && (server == 0 || Port(16) == server) && pid > 0) return pid;
-                }
-                return 0;
+                // MIB_TCPROW_OWNER_PID: state, local address, local port, remote address, remote port, pid
+                int Number(int i, int column) => Marshal.ReadInt32(buffer, 4 + i * row + 4 * column);
+                IPEndPoint End(int i, int column) => new((uint)Number(i, column), (ushort)IPAddress.NetworkToHostOrder((short)Number(i, column + 1)));
+                return [.. Enumerable.Range(0, Marshal.ReadInt32(buffer)).Select(i => (Number(i, 0), End(i, 1), End(i, 3), Number(i, 5)))];
             }
             finally { Marshal.FreeHGlobal(buffer); }
         }
-        return 0;
+        return [];
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

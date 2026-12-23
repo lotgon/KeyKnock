@@ -244,6 +244,7 @@ public sealed partial class KeyKnockHost
     // The restored copy reports to this KeyKnock, because the address of the hook is part of the store and OpenBao
     // refuses another one. Its reports carry this secret; null while no check runs.
     volatile string? _copySecret;
+    volatile int _copyPort;
 
     // marks the reads for the readable copy; null while none is made
     volatile string? _copyRead;
@@ -253,7 +254,7 @@ public sealed partial class KeyKnockHost
     /// readable copy, are for this process only.
     /// </summary>
     bool MayCopy(AccessEvent e) => e.Verdict == Verdict.Pass
-        || (e.Verdict == Verdict.Root || e.Verdict == Verdict.Read && _copyRead is { } mark && e.Change == mark) && CallerProgram.Pid(e.RemotePort) == Environment.ProcessId;
+        || (e.Verdict == Verdict.Root || e.Verdict == Verdict.Read && _copyRead is { } mark && e.Change == mark) && CallerProgram.Pid(e.Client, _copyPort) == Environment.ProcessId;
 
     /// <summary>Restores the backup into a temporary store and looks for the names of all records and fields in it.</summary>
     /// <param name="names">What the live store held before the snapshot.</param>
@@ -267,11 +268,11 @@ public sealed partial class KeyKnockHost
             var content = BackupFile.Read(bytes, BackupKey);
             var other = new Settings { Port = Setup.FreePort(), HookPort = settings.HookPort, BaoPath = settings.BaoPath };
             folder.Create();
-            _copySecret = DataFolder.NewPassword();
+            (_copyPort, _copySecret) = (other.Port, DataFolder.NewPassword());
             await using var server = new BaoServer(folder, other, content.Keys["seal"], _copySecret);
             server.Start();
             using var bao = new BaoClient(other.Address);
-            await Setup.LoadSnapshot(bao, content, _stop.Token);
+            await Setup.LoadSnapshot(bao, content, server.Check, _stop.Token);
             var restored = await Names(bao, content.Keys["client-" + Setup.DefaultClient]);
             if (names.Except(restored).ToList() is { Count: > 0 } missing) throw new InvalidDataException($"The restored backup lacks {missing.Count} of {names.Count} fields.");
             Log.Info($"The backup was restored for a check: {restored.Count} fields");
@@ -294,6 +295,7 @@ public sealed partial class KeyKnockHost
 
     async Task<HashSet<string>> Names()
     {
+        CheckServer();
         using var bao = new BaoClient(settings.Address) { Program = "KeyKnock", Why = "check of the backup" };
         return await Names(bao, data.LoadSecret("client-" + Setup.DefaultClient));
     }
@@ -325,6 +327,7 @@ public sealed partial class KeyKnockHost
     /// <summary>kk backup.</summary>
     async Task<IResult> TakeBackup(HttpRequest request)
     {
+        try { CheckServer(); } catch (HttpRequestException x) { return Results.Text(x.Message, statusCode: 503); }
         using var caller = new BaoClient(settings.Address) { Token = request.Headers[TokenHeader].ToString() };
         if (caller.Token.Length == 0 || (await caller.Send(HttpMethod.Get, "auth/token/lookup-self")).Status != 200) return Results.Text("log in to OpenBao first", statusCode: 401);
         if (Backup == null) return Results.Text("backups are off: switch them on in KeyKnock's settings (menu of its icon near the clock)", statusCode: 409);
@@ -382,7 +385,7 @@ public static partial class Setup
         await using (var host = new KeyKnockHost(data, settings, key))
         {
             await host.Start(ct);
-            await LoadSnapshot(host.Bao, content, ct);
+            await LoadSnapshot(host.Bao, content, host.CheckServer, ct);
             await host.SetOwnerPassword(phrase, newPassword);
         }
         File.WriteAllText(ClientsFile(data), content.Clients);
@@ -396,9 +399,11 @@ public static partial class Setup
     /// Fills an empty OpenBao that runs with the seal key of the backup. Everything its own init makes is replaced.
     /// The hook port must be the one of the backup: the snapshot holds the audit device, and OpenBao does not start with another address.
     /// </summary>
-    public static async Task LoadSnapshot(BaoClient bao, BackupContent content, CancellationToken ct)
+    /// <param name="check">Throws when it is not the OpenBao that KeyKnock started.</param>
+    internal static async Task LoadSnapshot(BaoClient bao, BackupContent content, Action check, CancellationToken ct)
     {
         await bao.WaitFor([501], TimeSpan.FromSeconds(60), ct);
+        check();
         var init = await bao.Must(HttpMethod.Put, "sys/init", new { recovery_shares = 1, recovery_threshold = 1 }, ct);
         bao.Token = (string?)init?["root_token"];
         await bao.WaitFor([200], TimeSpan.FromSeconds(60), ct);
