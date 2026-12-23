@@ -16,7 +16,7 @@ Why: KeyKnock is to run on Windows, Linux and macOS, and those parts change the 
 | Stage | What | State |
 |---|---|---|
 | 1 | Without the system: phrase, locks, encryption, backup file, record names, `.env` files, output mask (`rust/core`) | done 2026-12-23 |
-| 2 | Core: data folder and the protection of the saved key per system, OpenBao as a child process, audit hook, who asks, permissions, changes, backups, KeePass copy, recovery. The door of issue 37 (`kk` → KeyKnock → OpenBao) is part of it from the start | next |
+| 2 | Core: data folder and the protection of the saved key per system, OpenBao as a child process, audit hook, who asks, permissions, changes, backups, KeePass copy, recovery. The door of issue 37 (`kk` → KeyKnock → OpenBao) is part of it from the start | begun: audit records, the gate, history, permissions as such (`access_event`, `gate`, `history`, `permission`) |
 | 3 | `kk` | |
 | 4 | Tray and windows | tried, see below |
 | 5 | The switch on the owner's PC, after days of both on made-up data; then `src/` is removed | needs the owner |

@@ -102,4 +102,4 @@ independent of the backup work; 10 needs 9.
 | [37](https://github.com/lotgon/KeyKnock/issues/37) | Connect to an OpenBao that somebody else runs | 41 |
 | [38](https://github.com/lotgon/KeyKnock/issues/38) | Corner window: history and take back | |
 | [39](https://github.com/lotgon/KeyKnock/issues/39) | MCP server | 37 |
-| [41](https://github.com/lotgon/KeyKnock/issues/41) | Rewrite in Rust | stage 1 of 6 done 2026-12-23, see `rust.md` |
+| [41](https://github.com/lotgon/KeyKnock/issues/41) | Rewrite in Rust | stage 1 of 6 done 2026-12-23, stage 2 begun, see `rust.md` |
