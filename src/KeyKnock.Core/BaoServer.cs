@@ -83,6 +83,9 @@ public sealed class BaoServer(DataFolder data, Settings settings, string sealKey
         start.ArgumentList.Add("-config=" + data.BaoConfig);
         start.Environment[SealVariable] = sealKey;
         start.Environment[HookVariable] = hookSecret;
+        // On Windows OpenBao's database file starts at 32 KB and doubles, and OpenBao can hang forever when it does: see aidoc/openbao-notes.md.
+        // So it gets a size at once that a store of passwords does not outgrow.
+        start.Environment["BAO_RAFT_INITIAL_MMAP_SIZE"] = (64 << 20).ToString();
         if (File.Exists(data.LogFile) && new FileInfo(data.LogFile).Length > 5_000_000) File.Move(data.LogFile, data.LogFile + ".old", true);
         var p = new Process { StartInfo = start };
         p.OutputDataReceived += (_, e) => Log(e.Data);

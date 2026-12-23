@@ -1,27 +1,138 @@
-using System.Diagnostics;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
 
 namespace KeyKnock;
+
+/// <summary>Who really asks, seen by KeyKnock in the list of processes and not told by the program.</summary>
+/// <param name="App">The program a permission is for: "claude.exe (signed by Anthropic, PBC)", or the full path of a file without a valid signature. Empty: unknown.</param>
+/// <param name="Chain">The process that owns the connection and those that started it: "kk &lt; bash &lt; claude".</param>
+/// <param name="GoBetween">Only shells and interpreters were seen, so what started them is not known.</param>
+public sealed record Caller(string App, string Chain, bool GoBetween = false)
+{
+    public static readonly Caller Unknown = new("", "");
+}
 
 /// <summary>Finds the program on this computer that owns a TCP connection, by its local port.</summary>
 public static class CallerProgram
 {
-    public static string Name(int port)
+    sealed record Seen(string Name, string? Path);
+
+    // They run something for somebody else, so a permission for one of them would be a permission for everybody.
+    static readonly HashSet<string> GoBetweens = new(StringComparer.OrdinalIgnoreCase)
     {
-        if (port <= 0) return "";
+        "kk", "cmd", "powershell", "pwsh", "bash", "sh", "zsh", "dash", "node", "python", "pythonw", "python3", "py", "uv", "uvx",
+        "bun", "deno", "ruby", "perl", "php", "java", "javaw", "dotnet", "wsl", "git", "make", "curl", "env", "xargs", "timeout",
+    };
+    // Windows itself: what stands above them did not ask for anything.
+    static readonly HashSet<string> Roots = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "explorer", "services", "svchost", "sihost", "taskhostw", "userinit", "winlogon", "wininit", "csrss", "smss", "System",
+    };
+
+    /// <param name="port">The caller's end of the connection.</param>
+    /// <param name="server">The other end.</param>
+    public static Caller Find(int port, int server)
+    {
+        var pid = port > 0 ? Pid(port, server) : 0;
+        return pid > 0 ? Describe(Chain(pid)) : Caller.Unknown;
+    }
+
+    static Caller Describe(List<Seen> chain)
+    {
+        if (chain.Count == 0) return Caller.Unknown;
+        var app = chain.Find(p => !IsGoBetween(p.Name, p.Path));
+        var names = new List<string>();
+        foreach (var p in chain) if (names.Count == 0 || !names[^1].Equals(p.Name, StringComparison.OrdinalIgnoreCase)) names.Add(p.Name);
+        // a file KeyKnock may not look at (a program with more rights) has a name only, and a name is not enough for a permission
+        return new((app ?? chain[^1]).Path is { } path ? Identity(path) : "", string.Join(" < ", names), app == null);
+    }
+
+    public static bool IsGoBetween(string name, string? path) => GoBetweens.Contains(name) || path != null &&
+        (path.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\", StringComparison.OrdinalIgnoreCase) || path.Contains(@"\Git\", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The process and those that started it, the nearest first, as far as they still run.</summary>
+    static List<Seen> Chain(int pid)
+    {
+        var chain = new List<Seen>();
+        var childStart = long.MaxValue;
+        while (pid > 0 && chain.Count < 20)
+        {
+            var process = OpenProcess(0x1000 /* query limited information */, false, pid);
+            if (process == 0) break;
+            try
+            {
+                // a parent that ended may have left its number to a stranger, who started later than the child
+                if (!GetProcessTimes(process, out var start, out var ended, out _, out _) || start > childStart) break;
+                childStart = start;
+                var path = PathOf(process);
+                var name = path != null ? Path.GetFileNameWithoutExtension(path) : "?";
+                if (Roots.Contains(name) && chain.Count > 0) break;
+                // Git Bash leaves such links behind: ended, only their number is still held
+                if (path != null || ended == 0) chain.Add(new(name, path));
+                var info = new nint[6];
+                if (NtQueryInformationProcess(process, 0 /* basic */, info, 6 * nint.Size, out _) != 0) break;
+                pid = (int)info[5]; // InheritedFromUniqueProcessId
+            }
+            finally { CloseHandle(process); }
+        }
+        return chain;
+    }
+
+    static string? PathOf(nint process)
+    {
+        var text = new StringBuilder(4096);
+        var length = text.Capacity;
+        return QueryFullProcessImageName(process, 0, text, ref length) ? text.ToString() : null;
+    }
+
+    // Path, size and time → identity. Checking a signature reads the whole file.
+    static readonly ConcurrentDictionary<(string, long, DateTime), string> Identities = new();
+
+    /// <summary>The signer instead of the path where there is one: the path of a program that updates itself changes with every version.</summary>
+    public static string Identity(string path)
+    {
         try
         {
-            var pid = Pid(port);
-            if (pid <= 0) return "";
-            using var p = Process.GetProcessById(pid);
-            return p.ProcessName;
+            var file = new FileInfo(path);
+            return Identities.GetOrAdd((path.ToLowerInvariant(), file.Length, file.LastWriteTimeUtc), _ => Signer(path) is { } s ? $"{Path.GetFileName(path)} (signed by {s})" : path);
         }
-        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return ""; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return path; }
+    }
+
+    /// <summary>The name in the certificate of a valid Authenticode signature inside the file, or null.</summary>
+    static string? Signer(string path)
+    {
+        var file = new TrustFile { Size = Marshal.SizeOf<TrustFile>(), Path = path };
+        var filePointer = Marshal.AllocHGlobal(file.Size);
+        Marshal.StructureToPtr(file, filePointer, false);
+        // no window, no look at revocation lists (that goes to the network), a file, keep the result
+        var trust = new TrustData { Size = Marshal.SizeOf<TrustData>(), Ui = 2, Revocation = 0, Choice = 1, File = filePointer, State = 1, Flags = 0x1000 /* cache only */ };
+        var action = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE"); // WINTRUST_ACTION_GENERIC_VERIFY_V2
+        try
+        {
+            if (WinVerifyTrust(-1, action, ref trust) != 0) return null;
+            var signer = WTHelperGetProvSignerFromChain(WTHelperProvDataFromStateData(trust.StateData), 0, false, 0);
+            var certificate = signer == 0 ? 0 : WTHelperGetProvCertFromChain(signer, 0);
+            if (certificate == 0) return null;
+            // CRYPT_PROVIDER_CERT: a size, then the pointer to the certificate
+            using var c = new X509Certificate2(Marshal.ReadIntPtr(certificate, nint.Size));
+            return c.GetNameInfo(X509NameType.SimpleName, false) is { Length: > 0 } name ? name : null;
+        }
+        finally
+        {
+            trust.State = 2; // close
+            _ = WinVerifyTrust(-1, action, ref trust);
+            Marshal.DestroyStructure<TrustFile>(filePointer);
+            Marshal.FreeHGlobal(filePointer);
+        }
     }
 
     /// <summary>The process id, or 0 when there is no such connection.</summary>
-    public static int Pid(int port)
+    /// <param name="server">The other end; 0: any.</param>
+    public static int Pid(int port, int server = 0)
     {
         const int ipv4 = 2, ownerPidAll = 5, row = 24;
         var size = 0;
@@ -38,9 +149,9 @@ public static class CallerProgram
                 {
                     // MIB_TCPROW_OWNER_PID: state, local address, local port, remote address, remote port, pid
                     var at = 4 + i * row;
-                    var local = (ushort)IPAddress.NetworkToHostOrder((short)Marshal.ReadInt32(buffer, at + 8));
+                    int Port(int offset) => (ushort)IPAddress.NetworkToHostOrder((short)Marshal.ReadInt32(buffer, at + offset));
                     var pid = Marshal.ReadInt32(buffer, at + 20);
-                    if (local == port && pid > 0) return pid;
+                    if (Port(8) == port && (server == 0 || Port(16) == server) && pid > 0) return pid;
                 }
                 return 0;
             }
@@ -49,6 +160,24 @@ public static class CallerProgram
         return 0;
     }
 
-    [DllImport("iphlpapi.dll")]
-    static extern uint GetExtendedTcpTable(nint table, ref int size, bool sort, int family, int kind, uint reserved);
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct TrustFile { public int Size; public string Path; public nint Handle, Subject; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct TrustData
+    {
+        public int Size; public nint Policy, Sip; public int Ui, Revocation, Choice; public nint File; public int State;
+        public nint StateData, Url; public int Flags, Context; public nint SignatureSettings;
+    }
+
+    [DllImport("wintrust.dll")] static extern int WinVerifyTrust(nint window, in Guid action, ref TrustData data);
+    [DllImport("wintrust.dll")] static extern nint WTHelperProvDataFromStateData(nint state);
+    [DllImport("wintrust.dll")] static extern nint WTHelperGetProvSignerFromChain(nint data, int signer, bool counter, int counterSigner);
+    [DllImport("wintrust.dll")] static extern nint WTHelperGetProvCertFromChain(nint signer, int certificate);
+    [DllImport("kernel32.dll")] static extern nint OpenProcess(int access, bool inherit, int pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(nint handle);
+    [DllImport("kernel32.dll")] static extern bool GetProcessTimes(nint process, out long start, out long end, out long kernel, out long user);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(nint process, int flags, StringBuilder text, ref int length);
+    [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(nint process, int kind, [Out] nint[] info, int size, out int returned);
+    [DllImport("iphlpapi.dll")] static extern uint GetExtendedTcpTable(nint table, ref int size, bool sort, int family, int kind, uint reserved);
 }

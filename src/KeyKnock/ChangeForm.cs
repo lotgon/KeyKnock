@@ -17,7 +17,7 @@ sealed class ChangeForm : Form
         const int width = 640;
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
-        Text = $"KeyKnock: {e.Who} asks to change something";
+        Text = $"KeyKnock: {T.AppName(e)} asks to change something";
         Font = new Font("Segoe UI", 10);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
@@ -25,20 +25,16 @@ sealed class ChangeForm : Form
         TopMost = true;
 
         Controls.Add(new Label { Text = lines.Count == 1 ? "Allow this change?" : $"Allow these {lines.Count} changes?", Font = _title, Location = new Point(20, 16), Size = new Size(width - 40, 30) });
-        Controls.Add(new Label
-        {
-            Text = $"Who: {e.Who}" + (e.Program.Length > 0 ? $"     Program: {e.Program}" : "")
-                + (e.Folder.Length > 0 ? $"\nFolder: {e.Folder}" : "")
-                + "\n" + (e.Why.Length > 0 ? $"Why (as the program says): {e.Why}" : "The program gave no reason."),
-            Location = new Point(20, 52), Size = new Size(width - 40, 84), UseMnemonic = false,
-        });
+        var who = T.WhoLabel(this, e, 52, width - 40);
+        Controls.Add(who);
+        var y = 52 + who.Height;
 
         // every line is reachable: the list scrolls when it is long
         var height = Math.Clamp(lines.Count, 1, 9) * 25 + 8;
         var list = new ListView
         {
             View = View.Details, HeaderStyle = ColumnHeaderStyle.None, FullRowSelect = true, MultiSelect = false, ShowItemToolTips = true,
-            Location = new Point(20, 142), Size = new Size(width - 40, height), TabStop = false,
+            Location = new Point(20, y), Size = new Size(width - 40, height), TabStop = false,
         };
         list.Columns.Add("", 210);
         list.Columns.Add("", width - 40 - 210 - 26);
@@ -50,7 +46,7 @@ sealed class ChangeForm : Form
                 ToolTipText = line.What, Font = line.Weakens ? _strong : Font, ForeColor = line.Weakens ? Color.Firebrick : SystemColors.WindowText,
             });
         Controls.Add(list);
-        var y = 142 + height + 10;
+        y += height + 10;
         if (weakens)
         {
             Controls.Add(new Label { Text = "The red lines weaken the protection: a program gets more, or you are asked less.", ForeColor = Color.Firebrick, Location = new Point(20, y), Size = new Size(width - 40, 24) });

@@ -11,7 +11,8 @@ ever seeing them.
   where each comes from, and a comment on what it is for. There are no values in it. Do not
   describe variables anywhere else; point to that file.
 - Run `kk vars` first to see the variables, whether each one is set up on this computer, and whether
-  the owner is asked before it is read.
+  the owner is asked every time it is read.
+- The first read of a record by your program asks the owner in a window, so the first run may wait up to a minute. Give a clear `--why`.
 - Start every program that needs them as `kk run -- <program> [args]`. `kk run --why "<reason>" -- ...`
   shows your reason to the owner. `--only NAME,NAME` gives the program just those.
 - A variable is put into the environment of the started program, not into your shell. `$NAME` on the
@@ -38,5 +39,7 @@ ever seeing them.
   $env:KEYKNOCK_CLIENT = "agent"      # in the terminal or the launcher that starts the agent
   ```
 
+- The first time an agent reads a record you are asked. "Always" is for this program (such as `claude.exe`, signed by
+  Anthropic) and this record, in every project it works in; take it back under Settings > Permissions.
 - Mark what must not be read without you: `kk ask add acme/jira-admin` or `kk ask add */prod-*`.
-  The agent then waits until you click in the question window.
+  Then every read waits until you click in the question window.

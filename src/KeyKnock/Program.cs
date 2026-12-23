@@ -87,7 +87,7 @@ sealed class TrayContext : ApplicationContext
         var menu = new ContextMenuStrip();
         menu.Items.Add("History", null, (_, _) => ShowHistory());
         menu.Items.Add("Secrets and rights (OpenBao page)", null, async (_, _) => await OpenPage());
-        menu.Items.Add("Cancel the 1-hour permissions", null, (_, _) => _host.ForgetGrants());
+        menu.Items.Add("Permissions...", null, (_, _) => ShowSettings().ShowPermissions());
         menu.Items.Add("Settings...", null, (_, _) => ShowSettings());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => Exit());
@@ -98,12 +98,12 @@ sealed class TrayContext : ApplicationContext
         _host.Problem += text => _corner.BeginInvoke(() => _tray.ShowBalloonTip(10_000, "KeyKnock", text, ToolTipIcon.Warning));
         _host.BackupChanged += () => _corner.BeginInvoke(ShowBackupState);
         ShowBackupState();
-        _host.Ask = e =>
+        _host.Ask = question =>
         {
             var answer = new TaskCompletionSource<Answer>();
             _corner.BeginInvoke(() =>
             {
-                var window = new AskForm(e, _settings.AnswerSeconds) { Icon = _icon };
+                var window = new AskForm(question, _settings.AnswerSeconds) { Icon = _icon };
                 window.FormClosed += (_, _) => { answer.TrySetResult(window.Answer); window.Dispose(); };
                 window.Show();
             });
@@ -188,6 +188,7 @@ sealed class TrayContext : ApplicationContext
         // The question has its own window, and "allowed" is followed by the read itself.
         if (e.Kind is not (AccessKind.Ask or AccessKind.AskChange or AccessKind.Allowed or AccessKind.AllowedByGrant or AccessKind.Backup)) _corner.Add(e);
         if (_historyWindow is { IsDisposed: false }) _historyWindow.Reload();
+        if (e.Kind is AccessKind.Allowed or AccessKind.TakenBack or AccessKind.Admin && _settingsWindow is { IsDisposed: false }) _settingsWindow.PermissionsChanged();
     }
 
     async Task OpenPage()

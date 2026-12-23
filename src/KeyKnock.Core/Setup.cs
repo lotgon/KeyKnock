@@ -107,9 +107,10 @@ public static partial class Setup
     /// KeyKnock's own account carries out the changes the owner allowed. It can write but not read a value,
     /// and the hook refuses its writes unless they belong to an allowed change (see KeyKnockHost).
     /// </summary>
-    static Task TrayPolicy(BaoClient bao, CancellationToken ct = default) => Policy(bao, "keyknock-tray", $$"""
+    internal static Task TrayPolicy(BaoClient bao, CancellationToken ct = default) => Policy(bao, "keyknock-tray", $$"""
         path "sys/storage/raft/snapshot" { capabilities = ["read"] }
         path "{{RulesPath}}" { capabilities = ["create", "read", "update"] }
+        path "{{PermissionsPath}}" { capabilities = ["create", "read", "update"] }
         path "{{SecretRef.Mount}}/data/*" { capabilities = ["create", "update", "patch"] }
         path "{{SecretRef.Mount}}/subkeys/*" { capabilities = ["read"] }
         path "sys/policies/acl/client-*" { capabilities = ["create", "read", "update", "delete"] }

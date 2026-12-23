@@ -334,6 +334,7 @@ public class BackupWithRealOpenBao
                 Assert.False(host.NeedsUpdate);
                 using var client = new BaoClient(restored.Address);
                 await client.Login(Setup.DefaultClient, other.LoadSecret("client-default"));
+                host.Ask = _ => Task.FromResult(Answer.Once);
                 Assert.Equal("fake-gitlab-token", await WithRealOpenBao.Read(client, "acme/gitlab"));
                 await client.Login("viewer", other.LoadSecret("client-viewer"));
                 Assert.Equal("403", await WithRealOpenBao.Read(client, "acme/gitlab"));
@@ -638,7 +639,8 @@ public class WithRealOpenBao
             var answers = new ConcurrentQueue<Answer>();
             var problems = new ConcurrentQueue<string>();
             var asked = 0;
-            host.Ask = _ => { asked++; return Task.FromResult(answers.TryDequeue(out var a) ? a : Answer.NoAnswer); };
+            // the first reads are in FirstReadWithRealOpenBao; here only the ask rules count
+            host.Ask = q => { if (!q.EveryTime) return Task.FromResult(Answer.Always); asked++; return Task.FromResult(answers.TryDequeue(out var a) ? a : Answer.NoAnswer); };
             host.Problem += problems.Enqueue;
             await host.Start();
             await host.Bao.WaitFor([200], TimeSpan.FromSeconds(30));
@@ -690,7 +692,7 @@ public class WithRealOpenBao
 
             await Changes_need_the_owner(host, settings, data, owner, projects, questions, Asked, v => change = v);
             asked = 0;
-            host.ForgetGrants();
+            await ForgetHours(host);
 
             // two project files that use the same record, with a plain value and comments
             Directory.CreateDirectory(projects);
@@ -736,7 +738,7 @@ public class WithRealOpenBao
             var vars = await Kk("vars", "--file", b);
             Assert.Equal(0, vars.Code);
             Assert.Contains("acme/jira-admin#password", vars.Output);
-            Assert.Contains("set up, asks the owner", vars.Output);
+            Assert.Contains("set up, asks every time", vars.Output);
             Assert.Contains("cleanup script only", vars.Output);
             Assert.DoesNotContain("fake-", vars.Output);
             Assert.Equal(4, (await Kk("vars", "--file", c)).Code);
@@ -772,12 +774,12 @@ public class WithRealOpenBao
             Assert.Equal(5, asked);
 
             // "all of acme/* for an hour" covers every record of the company
-            host.ForgetGrants();
+            await ForgetHours(host);
             answers.Enqueue(Answer.CompanyForAnHour);
             Assert.Equal("fake-prod-pass", await Read(account, "acme/prod-db#password"));
             Assert.Equal("fake-admin-pass", await Read(account, "acme/jira-admin#password"));
             Assert.Equal(6, asked);
-            host.ForgetGrants();
+            await ForgetHours(host);
             Assert.Equal("500", await Read(account, "acme/jira-admin#password"));
 
             // the owner logged in with the owner password and is never asked
@@ -963,6 +965,11 @@ public class WithRealOpenBao
         await Setup.WriteFields(owner, s.Name, new Dictionary<string, string> { [s.Field] = value }, isNew: fields == null);
     }
 
+    static async Task ForgetHours(KeyKnockHost host)
+    {
+        foreach (var p in host.Permissions.Where(p => p.Until != null)) await host.TakeBack(p);
+    }
+
     static int Lines(KeyKnockHost host) => host.History.Last(100_000).Count;
 
     static async Task<BaoClient> Login(Settings settings, DataFolder data, string client)
@@ -1007,7 +1014,7 @@ public class NoPasswordWithRealOpenBao
     const string Password = "k7m2xq";
 
     /// <summary>What the browser does with the link. null: OpenBao does not take it.</summary>
-    static async Task<BaoClient?> Follow(Settings settings, string link)
+    internal static async Task<BaoClient?> Follow(Settings settings, string link)
     {
         var page = new BaoClient(settings.Address) { Token = link.Split("wrapped_token=")[1] };
         var (status, body) = await page.Send(HttpMethod.Post, "sys/wrapping/unwrap");

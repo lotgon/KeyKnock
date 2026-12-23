@@ -21,7 +21,7 @@ sealed class SettingsForm : PagedForm
         _folder.Text = host.Backup?.Folder;
         _folder.TextChanged += (_, _) => ShowFolderButton();
         _list.SetBounds(0, 0, ListWidth, ClientSize.Height);
-        _pages = [Entry("General", 0, ShowGeneral), Entry("Backups", 1, ShowBackups), Entry("Recovery phrase", 2, ShowPhrase)];
+        _pages = [Entry("General", 0, ShowGeneral), Entry("Backups", 1, ShowBackups), Entry("Recovery phrase", 2, ShowPhrase), Entry("Permissions", 3, ShowPermissions)];
         // the page that needs the owner comes first
         if (!host.HasPhrase) ShowPhrase();
         else if (BackupsNeedOwner) ShowBackups();
@@ -156,6 +156,48 @@ sealed class SettingsForm : PagedForm
         y = Line("Your store still has an owner password", y + 62, 26, _chosen);
         y = Line("KeyKnock works without one now. The recovery phrase removes it.", y, 28);
         ButtonAt("Remove the password...", 0, y + 4, 220, RemovePassword);
+    }
+
+    ListView? _permissions;
+
+    public void ShowPermissions()
+    {
+        var y = Show(3, "Permissions");
+        y = Line("These programs read these records without a question.", y, 28);
+        var list = _permissions = new ListView { View = View.Details, FullRowSelect = true, HideSelection = false, ShowItemToolTips = true };
+        list.SetBounds(ListWidth + 24, y, PageWidth - 48, 250);
+        foreach (var (name, width) in new[] { ("Program", 250), ("Record", 220), ("Until", 95) }) list.Columns.Add(name, width);
+        Controls.Add(list);
+        Hint("After \"Take back\" the next read asks again; what the program has read stays known to it. A program of your Windows account can pretend to be " +
+             "another one, so this keeps order and is not a wall.", y + 256, 48);
+        var back = BottomButton("Take back", 0, 150, async () =>
+        {
+            Permission[] chosen = [.. list.SelectedItems.Cast<ListViewItem>().Select(i => (Permission)i.Tag!)];
+            await Work("Working...", async () => { foreach (var p in chosen) await _host.TakeBack(p); }, ShowPermissions);
+        });
+        back.Enabled = false;
+        list.SelectedIndexChanged += (_, _) => back.Enabled = list.SelectedItems.Count > 0;
+        FillPermissions();
+    }
+
+    /// <summary>The list on the screen follows; what the owner has chosen in it stays chosen.</summary>
+    public void PermissionsChanged()
+    {
+        if (_permissions is { IsDisposed: false, Parent: not null }) FillPermissions();
+    }
+
+    void FillPermissions()
+    {
+        var list = _permissions!;
+        Permission[] chosen = [.. list.SelectedItems.Cast<ListViewItem>().Select(i => (Permission)i.Tag!)];
+        list.BeginUpdate();
+        list.Items.Clear();
+        foreach (var p in _host.Permissions)
+            list.Items.Add(new ListViewItem([T.AppInList(p.App), p.Record, p.Until is { } u ? $"{u.LocalDateTime:HH:mm}" : "always"])
+            {
+                Tag = p, ToolTipText = $"{p.App}\naccount {p.Who}, allowed {p.Since.LocalDateTime:yyyy-MM-dd HH:mm}", Selected = chosen.Contains(p),
+            });
+        list.EndUpdate();
     }
 
     public void MakePhrase() => Open(() => new PhraseForm(_host, _icon), ShowPhrase);

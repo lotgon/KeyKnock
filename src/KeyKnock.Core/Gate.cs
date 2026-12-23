@@ -6,7 +6,7 @@ public enum Verdict
 {
     /// <summary>Nothing to decide.</summary>
     Pass,
-    /// <summary>A read of secret values: passes unless an ask rule matches the record.</summary>
+    /// <summary>A read of secret values: passes when the owner allowed it to this program and no ask rule matches the record.</summary>
     Read,
     /// <summary>Everything else: only the owner, or KeyKnock itself carrying out a change the owner allowed.</summary>
     OwnerOnly,
@@ -29,7 +29,7 @@ public static partial class Gate
         if (operation == "read" && SecretData().IsMatch(path)) return Verdict.Read;
         if (operation is "read" or "list" && Look().IsMatch(path)) return Verdict.Pass;
         if (operation == "update" && Login().IsMatch(path)) return Verdict.Pass;
-        if (account == "userpass-" + AccessEvent.TrayUser && operation == "read" && path == "sys/storage/raft/snapshot") return Verdict.Pass;
+        if (account == "userpass-" + AccessEvent.TrayUser && operation == "read" && path is "sys/storage/raft/snapshot" or Setup.PermissionsPath) return Verdict.Pass;
         return Verdict.OwnerOnly;
     }
 

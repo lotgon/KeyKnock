@@ -38,7 +38,7 @@ public sealed partial class KeyKnockHost
     public const string TokenHeader = "X-KeyKnock-Token";
 
     sealed record Step(string Name, List<ChangeLine> Lines, string[] Paths, Func<BaoClient, Task> Do);
-    sealed record Running(string Who, HashSet<string> Paths);
+    sealed record Running(AccessEvent Order, HashSet<string> Paths);
 
     // the number of a change being carried out → who asked for it and what it may write
     readonly ConcurrentDictionary<string, Running> _running = new();
@@ -51,7 +51,11 @@ public sealed partial class KeyKnockHost
     /// <summary>The store was made by an older KeyKnock: changes work after <see cref="SetPhrase"/>.</summary>
     public bool NeedsUpdate { get; private set; }
 
-    async Task CheckVersion() => NeedsUpdate = !await Tray(Setup.MayChange);
+    async Task CheckVersion()
+    {
+        NeedsUpdate = !await Tray(Setup.MayChange);
+        await CheckMayRemember();
+    }
 
     async Task<IResult> TakeOrder(HttpRequest request)
     {
@@ -67,18 +71,18 @@ public sealed partial class KeyKnockHost
             if (NeedsUpdate) return Results.Text("this store was made by an older KeyKnock: make a recovery phrase in KeyKnock's settings (menu of its icon near the clock)", statusCode: 409);
 
             await _changing.WaitAsync(request.HttpContext.RequestAborted);
-            try { return await CarryOut(who, order); }
+            try { return await CarryOut(who, order, CallerProgram.Find(request.HttpContext.Connection.RemotePort, settings.HookPort)); }
             finally { _changing.Release(); }
         }
         catch (Exception x) when (x is JsonException or ArgumentException or FormatException) { return Results.Text(x.Message, statusCode: 400); }
     }
 
-    async Task<IResult> CarryOut(string who, ChangeOrder order)
+    async Task<IResult> CarryOut(string who, ChangeOrder order, Caller caller)
     {
         var steps = await Plan(order.Changes);
         if (steps.Count == 0) return Results.Text("nothing to change");
         var e = new AccessEvent(DateTimeOffset.Now, AccessKind.AskChange, who, string.Join(", ", steps.Select(s => s.Name)),
-            AccessEvent.Clean(order.Program), AccessEvent.Clean(order.Why), AccessEvent.Clean(order.Folder));
+            AccessEvent.Clean(order.Program), AccessEvent.Clean(order.Why), AccessEvent.Clean(order.Folder)) { RequestId = Guid.NewGuid().ToString() }.By(caller);
 
         // what weakens the protection comes first: it must not hide at the end of a long list
         ChangeLine[] lines = [.. steps.SelectMany(s => s.Lines).OrderBy(l => l.Weakens ? 0 : 1)];
@@ -91,23 +95,35 @@ public sealed partial class KeyKnockHost
         var kind = Record(e with { Time = DateTimeOffset.Now, Kind = answer switch { true => AccessKind.Allowed, false => AccessKind.Denied, null => AccessKind.NoAnswer } });
         if (kind != AccessKind.Allowed) return Results.Text(kind.ToString(), statusCode: 403);
 
-        var number = DataFolder.NewPassword();
-        _running[number] = new(who, [.. steps.SelectMany(s => s.Paths)]);
-        using var bao = new BaoClient(settings.Address) { Why = e.Why, Program = e.Program, Folder = e.Folder, Change = number };
         var done = new List<string>();
         try
         {
-            await bao.Login(AccessEvent.TrayUser, data.LoadSecret("tray"));
-            foreach (var step in steps) { await step.Do(bao); done.Add(step.Name); }
-            await bao.Send(HttpMethod.Post, "auth/token/revoke-self");
+            await WriteOwn(e, steps.SelectMany(s => s.Paths), async bao =>
+            {
+                foreach (var step in steps) { await step.Do(bao); done.Add(step.Name); }
+            });
         }
         catch (Exception x) when (x is BaoException or HttpRequestException or TaskCanceledException or IOException)
         {
             Log.Error($"A change failed after: {string.Join(", ", done)}", x);
             return Results.Text($"{x.Message}\nDone before that: {(done.Count == 0 ? "nothing" : string.Join(", ", done))}", statusCode: 500);
         }
-        finally { _running.TryRemove(number, out _); }
         return Results.Text(string.Join('\n', done));
+    }
+
+    /// <summary>Writes with KeyKnock's own account. The hook lets exactly these paths through, and only while this runs.</summary>
+    async Task WriteOwn(AccessEvent order, IEnumerable<string> paths, Func<BaoClient, Task> write)
+    {
+        var number = DataFolder.NewPassword();
+        _running[number] = new(order, [.. paths]);
+        try
+        {
+            using var bao = new BaoClient(settings.Address) { Why = order.Why, Program = order.Program, Folder = order.Folder, Change = number };
+            await bao.Login(AccessEvent.TrayUser, data.LoadSecret("tray"));
+            await write(bao);
+            await bao.Send(HttpMethod.Post, "auth/token/revoke-self");
+        }
+        finally { _running.TryRemove(number, out _); }
     }
 
     /// <summary>Checks the changes and says what each will do now. Changes that change nothing are left out.</summary>

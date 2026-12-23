@@ -11,7 +11,8 @@ static class T
         AccessKind.NotFound => "asked for a missing secret",
         AccessKind.Ask => "asks permission",
         AccessKind.AskChange => "asks to change",
-        AccessKind.Allowed => e.Until is { } u ? $"allowed until {u:HH:mm}" : "allowed once",
+        AccessKind.Allowed => e.Always ? "allowed from now on" : e.Until is { } u ? $"allowed until {u:HH:mm}" : "allowed once",
+        AccessKind.TakenBack => "permission taken back",
         AccessKind.AllowedByGrant => $"allowed earlier, until {e.Until:HH:mm}",
         AccessKind.Denied => "DENIED",
         AccessKind.NoAnswer => "no answer, not allowed",
@@ -24,13 +25,37 @@ static class T
         _ => "changed the settings",
     };
 
+    /// <summary>The file name of the program KeyKnock sees. A name the program gave itself is never shown as if it were that.</summary>
+    public static string AppName(AccessEvent e) => e.App.Length > 0 ? AppName(e.App) : "unknown program";
+    public static string AppName(string app) => Path.IsPathFullyQualified(app) ? Path.GetFileName(app) : app.IndexOf(" (signed by ") is > 0 and var i ? app[..i] : app;
+
+    /// <summary>For a narrow column: the file name first, then where it lies.</summary>
+    public static string AppInList(string app) => Path.IsPathFullyQualified(app) ? $"{Path.GetFileName(app)} ({Path.GetDirectoryName(app)})" : app;
+
+    /// <summary>The text of <see cref="WhoAsks"/> as high as it needs to be.</summary>
+    public static Label WhoLabel(Form form, AccessEvent e, int y, int width)
+    {
+        var scale = form.DeviceDpi / 96f; // the form scales positions later, the measured text has its size already; a label may break a path one line earlier
+        var text = WhoAsks(e);
+        var size = TextRenderer.MeasureText(text, form.Font, new Size((int)(width * scale) - 8, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+        return new Label { Text = text, Location = new Point(20, y), Size = new Size(width, (int)(size.Height / scale) + 24), UseMnemonic = false };
+    }
+
+    /// <summary>What KeyKnock knows about the program that asks, and apart from that what the program says.</summary>
+    public static string WhoAsks(AccessEvent e) =>
+        (e.App.Length == 0 ? "Program: unknown" : "Program: " + e.App)
+        + (e.Chain.Length > 0 ? "\nStarted: " + e.Chain : "")
+        + "\nAccount: " + e.Who
+        + (e.Program.Length > 0 || e.Folder.Length > 0 ? "\nIt says: " + string.Join(", ", new[] { e.Program.Length > 0 ? "for " + e.Program : "", e.Folder.Length > 0 ? "in " + e.Folder : "" }.Where(t => t.Length > 0)) : "")
+        + (e.Why.Length > 0 ? "\nIt says why: " + e.Why : "\nIt gives no reason.");
+
     /// <summary>The last part of the working folder: with one shared account it tells the projects apart.</summary>
     public static string FolderName(AccessEvent e) => e.Folder.Length == 0 ? "" : Path.GetFileName(e.Folder.TrimEnd('\\', '/')) is { Length: > 0 } n ? n : e.Folder;
 
     public static Color Color(AccessKind kind) => kind switch
     {
         AccessKind.Read or AccessKind.Allowed or AccessKind.AllowedByGrant or AccessKind.Backup => System.Drawing.Color.FromArgb(140, 200, 140),
-        AccessKind.Ask or AccessKind.AskChange or AccessKind.Write or AccessKind.Delete or AccessKind.Admin or AccessKind.NotFound => System.Drawing.Color.FromArgb(240, 190, 90),
+        AccessKind.Ask or AccessKind.AskChange or AccessKind.Write or AccessKind.Delete or AccessKind.Admin or AccessKind.TakenBack or AccessKind.NotFound => System.Drawing.Color.FromArgb(240, 190, 90),
         _ => System.Drawing.Color.FromArgb(245, 120, 110),
     };
 }
@@ -70,7 +95,7 @@ sealed class CornerForm : Form
 
     public void Add(AccessEvent e)
     {
-        var same = _rows.FindIndex(r => r.Event.Kind == e.Kind && r.Event.Who == e.Who && r.Event.Secret == e.Secret);
+        var same = _rows.FindIndex(r => r.Event.Kind == e.Kind && r.Event.Who == e.Who && r.Event.App == e.App && r.Event.Secret == e.Secret);
         if (same >= 0)
         {
             var count = _rows[same].Count + 1;
@@ -105,7 +130,8 @@ sealed class CornerForm : Form
         foreach (var (item, count) in _rows)
         {
             var title = item.Secret.Length > 0 ? item.Secret : item.Who;
-            var who = $"{item.Who} {T.Kind(item)}" + (count > 1 ? $", {count} times" : "") + (item.Program.Length > 0 ? $"  ·  {item.Program}" : "")
+            // lines of KeyKnock itself, such as a backup, have no program
+            var who = $"{(item.App.Length > 0 || item.Program.Length > 0 ? T.AppName(item) : item.Who)} {T.Kind(item)}" + (count > 1 ? $", {count} times" : "")
                 + (T.FolderName(item) is { Length: > 0 } folder ? $"  ·  {folder}" : "");
             const TextFormatFlags flags = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
             TextRenderer.DrawText(e.Graphics, title, _bold, new Rectangle(X(14), X(y), X(440), X(24)), Color.White, flags);
@@ -118,50 +144,88 @@ sealed class CornerForm : Form
     [DllImport("user32.dll")] static extern bool ShowWindow(nint window, int command);
 }
 
-/// <summary>Asks the owner whether a secret may be read. Closing the window or waiting too long gives nothing.</summary>
+/// <summary>Asks the owner whether a program may read. Closing the window or waiting too long gives nothing.</summary>
 sealed class AskForm : Form
 {
     public Answer Answer { get; private set; } = Answer.NoAnswer;
 
-    public AskForm(AccessEvent e, int seconds)
+    readonly Font _title = new("Segoe UI Semibold", 13), _small = new("Segoe UI", 9);
+
+    public AskForm(ReadQuestion question, int seconds)
     {
+        var (e, records) = (question.Event, question.Records);
+        const int width = 640, inside = width - 40;
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
-        Text = $"KeyKnock: {e.Who} asks for a secret";
+        Text = $"KeyKnock: {T.AppName(e)} asks for {(records.Count == 1 ? "a secret" : $"{records.Count} secrets")}";
         Font = new Font("Segoe UI", 10);
-        ClientSize = new Size(640, 316);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         TopMost = true;
 
-        var company = e.Secret[..(e.Secret.IndexOf('/') + 1)] + "*";
-        Controls.Add(new Label { Text = e.Secret, Font = new Font("Segoe UI Semibold", 13), Location = new Point(20, 16), Size = new Size(600, 30), AutoEllipsis = true, UseMnemonic = false });
-        Controls.Add(new Label
+        Controls.Add(new Label { Text = records.Count == 1 ? records[0] : $"{records.Count} records", Font = _title, Location = new Point(20, 16), Size = new Size(inside, 30), AutoEllipsis = true, UseMnemonic = false });
+        var y = 50;
+        if (records.Count > 1)
         {
-            Text = $"Who: {e.Who}" + (e.Program.Length > 0 ? $"     Program: {e.Program}" : "")
-                + (e.Folder.Length > 0 ? $"\nFolder: {e.Folder}" : "")
-                + "\n" + (e.Why.Length > 0 ? $"Why (as the program says): {e.Why}" : "The program gave no reason."),
-            Location = new Point(20, 54), Size = new Size(600, 94), UseMnemonic = false,
-        });
+            // every name is reachable: the list scrolls when it is long
+            var list = new ListBox { Location = new Point(20, y), IntegralHeight = false, Size = new Size(inside, Math.Min(records.Count, 6) * 19 + 6), SelectionMode = SelectionMode.None, TabStop = false };
+            list.Items.AddRange([.. records]);
+            Controls.Add(list);
+            y += list.Height + 10;
+        }
+        var who = T.WhoLabel(this, e, y, inside);
+        Controls.Add(who);
+        y += who.Height;
+        if (e.GoBetween && e.App.Length > 0)
+        {
+            Controls.Add(new Label
+            {
+                Text = $"KeyKnock can not see which program is behind {T.AppName(e)}. A permission holds for everything that is started through it.",
+                Location = new Point(20, y), Size = new Size(inside, 42), ForeColor = Color.Firebrick, UseMnemonic = false,
+            });
+            y += 46;
+        }
 
-        var deny = Button("Deny", Answer.Deny, 20, 160, 290);
-        Button("Allow once", Answer.Once, 330, 160, 290);
-        Button("Allow this record for 1 hour", Answer.SecretForAnHour, 20, 210, 290);
-        Button($"Allow all of {company} for 1 hour", Answer.CompanyForAnHour, 330, 210, 290);
+        var these = records.Count == 1 ? "this record" : "these records";
+        var companies = records.Select(r => r[..(r.IndexOf('/') + 1)] + "*").Distinct().ToList();
+        var known = e.App.Length > 0; // nobody else could be told apart from an unknown program
+        var choices = new List<(string, Answer)> { ("Deny", Answer.Deny), ("Allow once", Answer.Once) };
+        if (known) choices.Add(($"Allow {these} for 1 hour", Answer.SecretForAnHour));
+        if (known && question.EveryTime && companies.Count == 1) choices.Add(($"Allow all of {companies[0]} for 1 hour", Answer.CompanyForAnHour));
+        if (!question.EveryTime && question.MayRemember) choices.Add(($"Always allow {these}", Answer.Always));
+        Button? deny = null;
+        for (var i = 0; i < choices.Count; i++)
+        {
+            var b = Button(choices[i].Item1, choices[i].Item2, 20 + i % 2 * 310, y + i / 2 * 50, 290);
+            deny ??= b;
+        }
+        y += (choices.Count + 1) / 2 * 50 + 4;
+
         Controls.Add(new Label
         {
-            Text = $"\"For 1 hour\" applies to the account {e.Who} only" + (e.Who == Setup.DefaultClient ? " (every program started with kk)" : "")
-                + $" and ends when KeyKnock is closed. No answer in {seconds} s means no.",
-            Location = new Point(20, 264), Size = new Size(600, 44), ForeColor = SystemColors.GrayText, Font = new Font("Segoe UI", 9), UseMnemonic = false,
+            Text = (!known ? "KeyKnock does not know which program this is, so it can be allowed only once."
+                : question.EveryTime ? $"Your rule asks about {these} every time. \"For 1 hour\" is for {T.AppName(e)} only and ends when KeyKnock is closed."
+                : $"A permission is for {T.AppName(e)} only. Take it back in Settings > Permissions; what was read stays known to the program. "
+                  + "A program of your Windows account can pretend to be another one.")
+                + $" No answer in {seconds} s means no.",
+            Location = new Point(20, y), Size = new Size(inside, 54), ForeColor = SystemColors.GrayText, Font = _small, UseMnemonic = false,
         });
+        ClientSize = new Size(width, y + 62);
 
         // Deny has the focus, so a stray Enter or Space never allows.
         CancelButton = deny;
         var timer = new System.Windows.Forms.Timer { Interval = seconds * 1000 };
         timer.Tick += (_, _) => Close();
-        FormClosed += (_, _) => timer.Dispose();
-        Shown += (_, _) => { timer.Start(); SetForegroundWindow(Handle); ActiveControl = deny; };
+        var settled = default(CancellationTokenRegistration);
+        FormClosed += (_, _) => { timer.Dispose(); settled.Dispose(); };
+        Shown += (_, _) =>
+        {
+            timer.Start();
+            SetForegroundWindow(Handle);
+            ActiveControl = deny;
+            settled = question.Settled.Register(() => { try { BeginInvoke(Close); } catch (InvalidOperationException) { } }); // closed already
+        };
     }
 
     Button Button(string text, Answer answer, int x, int y, int width)
@@ -172,6 +236,12 @@ sealed class AskForm : Form
         return b;
     }
 
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) { _title.Dispose(); _small.Dispose(); }
+        base.Dispose(disposing);
+    }
+
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(nint window);
 }
 
@@ -180,7 +250,7 @@ sealed class HistoryForm : Form
 {
     readonly History _history;
     readonly ListView _list = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, GridLines = true };
-    readonly TextBox _filter = new() { Dock = DockStyle.Top, PlaceholderText = "Filter: account, record, program, folder..." };
+    readonly TextBox _filter = new() { Dock = DockStyle.Top, PlaceholderText = "Filter: program, record, account, folder..." };
     List<AccessEvent> _events = [];
 
     public HistoryForm(History history, Icon icon)
@@ -191,9 +261,9 @@ sealed class HistoryForm : Form
         Text = "KeyKnock: history";
         Icon = icon;
         Font = new Font("Segoe UI", 9.5f);
-        ClientSize = new Size(1260, 600);
+        ClientSize = new Size(1420, 600);
         StartPosition = FormStartPosition.CenterScreen;
-        foreach (var (name, width) in new[] { ("Time", 140), ("Who", 110), ("What", 200), ("Record", 220), ("Program", 110), ("Folder", 220), ("Why", 300) })
+        foreach (var (name, width) in new[] { ("Time", 140), ("Account", 90), ("What", 180), ("Record", 220), ("Program", 200), ("Started", 200), ("It says", 90), ("Folder it says", 160), ("Why it says", 260) })
             _list.Columns.Add(name, width);
         Controls.Add(_list);
         Controls.Add(_filter);
@@ -214,7 +284,7 @@ sealed class HistoryForm : Form
         _list.Items.Clear();
         foreach (var e in _events)
         {
-            string[] cells = [e.Time.ToString("yyyy-MM-dd HH:mm:ss"), e.Who, T.Kind(e), e.Secret, e.Program, e.Folder, e.Why];
+            string[] cells = [e.Time.ToString("yyyy-MM-dd HH:mm:ss"), e.Who, T.Kind(e), e.Secret, T.AppInList(e.App), e.Chain, e.Program, e.Folder, e.Why];
             if (!words.All(w => cells.Any(c => c.Contains(w, StringComparison.CurrentCultureIgnoreCase)))) continue;
             _list.Items.Add(new ListViewItem(cells) { ForeColor = e.Kind is AccessKind.Denied or AccessKind.Refused or AccessKind.LoginFailed or AccessKind.NoAnswer or AccessKind.BackupFailed ? Color.Firebrick : SystemColors.WindowText });
         }

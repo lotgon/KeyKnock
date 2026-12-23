@@ -15,7 +15,7 @@ Last updated: 2026-12-23. Update this file in the same commit as the work.
 | A clean computer: `kk restore` from the file and the phrase alone, then KeyKnock starts by itself after a restart of Windows and gives secrets, without network and without .NET | Windows Sandbox, a self-contained build (2026-12-23) |
 | Readable copy: every value in a 7z archive with every backup, opened with the phrase; wrong words, another folder, a new phrase, a failure of the copy alone | tests against a real OpenBao and 7-Zip 24.08; the window driven by a test program; the archive opened by hand with 7-Zip. Not used by the owner yet |
 | Settings window: the three pages, switching on backups, back up now, another folder, a new phrase for an older store, a question window that stays enabled meanwhile | driven by a test program on temporary stores and seen as pictures (2026-12-23); "Start KeyKnock with Windows" was not clicked, and only 100% display scaling was looked at |
-| An OpenBao that hangs is started again, while KeyKnock runs and while it starts; a waiting question does not count as a hang | test against a real OpenBao whose process is frozen (2026-12-23). The real hang was seen once and can not be made at will |
+| An OpenBao that hangs is started again, while KeyKnock runs and while it starts; a waiting question does not count as a hang | test against a real OpenBao whose process is frozen (2026-12-23). The real hang has a known cause since 2026-12-23 and is avoided, see `openbao-notes.md` |
 | No owner password: setup and restore without one, a new phrase, the link that opens the OpenBao page once, a password changed on the page itself, a saved key that does not fit | test against a real OpenBao; the windows driven by a test program and seen as pictures; the link followed in a browser: a new one, one with an expired login by token and by password (2026-12-23). The menu item itself was not clicked by a test |
 | Setup window on the first start of `KeyKnock.exe` (phrase, typing it, then the tray) | driven by a test program on a temporary store, up to "Start KeyKnock" |
 | `kk setup`: store (one `secrets` mount), users, `default` account, policies, phrase, root token revoked | test against a real OpenBao 2.7.4; manual run on made-up data |
@@ -26,7 +26,9 @@ Last updated: 2026-12-23. Update this file in the same commit as the work.
 | `kk run`: one read per record, values reach the program, exit code passed through, values masked, `--only` | test; manual run |
 | `kk vars`: record, set up or missing, asks or not, comment; no value | test (output checked for values); manual run |
 | Ask rules (`kk ask add`, patterns with `*`): no answer, Deny, Allow once | test (answers injected); the corner/question windows of this version were not looked at |
-| "This record for 1 hour", "All of acme/* for 1 hour", cancel | test (answers injected) |
+| "This record for 1 hour", "All of acme/* for 1 hour" | test (answers injected) |
+| Who asks (issue 28): process, parents, signer; a claimed name only as claimed; question, answer and read with one request id | tests with real processes (two renamed copies of curl, one through `cmd`); seen in the windows, started from Git Bash under Claude Code |
+| First read asks, always / an hour / once, one permission taken back, kept over a restart, edited on the OpenBao page, an ask rule is stronger, one window for the records of one process, a window that closes when another answer covers it, an older store gets the right by itself (issue 29) | test against a real OpenBao; the windows driven by a test program on a temporary store and seen as pictures (2026-12-23). Not on the owner's store yet, and nobody has used it for a day |
 | Ask rules in OpenBao: no program may write them (`default` gets 403); a change is recorded and shown; a new rule holds for the very next read | test |
 | A restricted client (`--as`, `KEYKNOCK_CLIENT`) gets only its list; a refusal starts nothing (exit code 5) | test |
 | The owner is not asked | test |
@@ -37,7 +39,7 @@ Last updated: 2026-12-23. Update this file in the same commit as the work.
 | Corner window | seen by the owner on 2026-12-21 (demo on made-up data); at the owner's wish it is now semi-transparent (opacity 0.75) |
 | Nightly backup, the phrase, the weekly restore check, `kk backup`, `kk restore` (issues 4, 5) | tests against a real OpenBao: only the phrase opens the file; a changed file, a missing folder and a backup that does not open are noticed; a restore from file and phrase alone gives back values, ask rules and clients, with a new owner password; a program that reads from the copy during the check gets no value. The windows and the `kk` commands: driven on a temporary store and seen as pictures. The schedule itself (03:00, after a night off) only as a calculation. Not used by the owner yet |
 
-`dotnet test` with `KEYKNOCK_BAO` set: 78 tests pass (2026-12-23, no owner password).
+`dotnet test` with `KEYKNOCK_BAO` set: 87 tests pass (2026-12-23, permissions at the first read).
 
 ## Never verified
 
@@ -53,8 +55,8 @@ Last updated: 2026-12-23. Update this file in the same commit as the work.
 ## Known defects
 
 - `kk set` of a new record writes a `NotFound` line by `owner` before the `Write` line (issue 3).
-- OpenBao sometimes never answers the deletion of a mount (see `openbao-notes.md`). KeyKnock does not
-  delete mounts.
+- OpenBao can hang when its database file grows (see `openbao-notes.md`); avoided up to 64 MB.
+- A program that runs inside a go-between only, such as an agent that is a Node script started from a terminal, is taken for the terminal.
 - The setup and a restore stop with a clear message when a port is taken, but do not take another port (issue 9).
 - If OpenBao does not start again after a recovery that set the new password, the window says "It failed" although the
   password is new (seen in the code, never happened).
@@ -93,3 +95,6 @@ independent of the backup work; 10 needs 9.
 | [11](https://github.com/lotgon/KeyKnock/issues/11) | First real use: setup by the owner, moving projects from `.env` | 2, 4, 5, 12 and the owner's "go" |
 | [12](https://github.com/lotgon/KeyKnock/issues/12) | Secrets by company and service, shared project file, one default account | done 2026-12-21; closed |
 | [13](https://github.com/lotgon/KeyKnock/issues/13) | Confirm changes with a click in a window instead of the owner password | done 2026-12-22; used by the owner on 2026-12-22 (15 records in one window, one ask rule) |
+| [28](https://github.com/lotgon/KeyKnock/issues/28) | Show who really asks | done 2026-12-23, not on the owner's store yet |
+| [29](https://github.com/lotgon/KeyKnock/issues/29) | Ask at the first read, remember the answer, take it back | done 2026-12-23, not on the owner's store yet |
+| [30](https://github.com/lotgon/KeyKnock/issues/30) | Small gaps from the review | |

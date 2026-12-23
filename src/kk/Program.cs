@@ -19,7 +19,7 @@ static partial class Cli
           kk run [--why "<text>"] [--only NAME,NAME] [--as <client>] [--file keyknock.env] [--no-mask] -- <program> [args]
                  Starts the program with the variables of keyknock.env. Secret values in its output become ***.
           kk vars [--as <client>] [--file keyknock.env]
-                 Every variable: the record it comes from, set up here or missing, asks or not, its comment. No values.
+                 Every variable: the record it comes from, set up here or missing, asks every time or not, its comment. No values.
 
         Records (every change waits for the owner's click in a KeyKnock window; --why "<text>" is shown there):
           kk set <company/service[#field]> [--from-env NAME]
@@ -168,13 +168,13 @@ static partial class Cli
         bao.Program = Path.GetFileName(command[0]);
         var environment = new Dictionary<string, string>();
         var secrets = new List<string>();
-        var records = new Dictionary<string, Dictionary<string, string>>();
+        // One read per record, however many variables come from it, and all at once: KeyKnock then asks one question for them.
+        var records = wanted.Where(l => l.Secret != null).DistinctBy(l => l.Secret!.Name).ToDictionary(l => l.Secret!.Name, l => Fetch(bao, settings, client, l.Secret!));
+        await Waiting(Task.WhenAll(records.Values));
         foreach (var line in wanted)
         {
             if (line.Secret is not { } secret) { environment[line.Key] = line.Value; continue; }
-            // one read per record, however many variables come from it: one corner line, at most one question
-            if (!records.TryGetValue(secret.Name, out var fields)) records[secret.Name] = fields = await Fetch(bao, settings, ask, client, secret);
-            environment[line.Key] = fields.GetValueOrDefault(secret.Field) ?? throw new MissingException(MissingText([new(line, VarState.MissingField, false)]));
+            environment[line.Key] = (await records[secret.Name]).GetValueOrDefault(secret.Field) ?? throw new MissingException(MissingText([new(line, VarState.MissingField, false)]));
             secrets.Add(environment[line.Key]);
         }
         return await Child.Run(command, environment, options.Has("--no-mask") ? null : new OutputMask(secrets));
@@ -189,13 +189,16 @@ static partial class Cli
         return text.Append("Ask the project's team which account to use, if you do not know.").ToString();
     }
 
-    static async Task<Dictionary<string, string>> Fetch(BaoClient bao, Settings settings, List<string> ask, string client, SecretRef secret)
+    /// <summary>OpenBao holds the answer while KeyKnock asks the owner: say so, or it looks like a hang.</summary>
+    static async Task Waiting(Task reads)
     {
-        var request = bao.Send(HttpMethod.Get, secret.DataPath);
-        // OpenBao holds the answer while KeyKnock asks the owner.
-        if (ask.Any(p => Settings.Matches(p, secret.Name)) && await Task.WhenAny(request, Task.Delay(1000)) != request)
-            Console.Error.WriteLine($"kk: {secret.Name} needs the owner's permission, waiting for the answer...");
-        var (status, body) = await request;
+        if (await Task.WhenAny(reads, Task.Delay(1500)) != reads) Console.Error.WriteLine("kk: waiting for the owner's answer in a KeyKnock window...");
+        await reads;
+    }
+
+    static async Task<Dictionary<string, string>> Fetch(BaoClient bao, Settings settings, string client, SecretRef secret)
+    {
+        var (status, body) = await bao.Send(HttpMethod.Get, secret.DataPath);
         if (status == 403) throw new RefusedException($"client '{client}' may not read {secret.Name}");
         if (status == 404) throw new MissingException($"no record {secret.Name}: add it with  {Project.SetCommand(secret)}");
         if (status == 500)
@@ -233,7 +236,7 @@ static partial class Cli
             c.State switch
             {
                 VarState.Plain => "",
-                VarState.Present => c.Asks ? "set up, asks the owner" : "set up",
+                VarState.Present => c.Asks ? "set up, asks every time" : "set up",
                 VarState.MissingRecord => "MISSING record",
                 VarState.MissingField => "MISSING field",
                 _ => "NOT ALLOWED for this account",
@@ -275,10 +278,14 @@ static partial class Cli
         foreach (var name in await Setup.ListSecrets(owner))
         {
             taken.Add(name);
-            if (ask.Any(p => Settings.Matches(p, name))) { notCompared.Add(name); continue; } // no question for a comparison
-            foreach (var (field, value) in await Setup.ReadSecret(owner, SecretRef.Parse(name)) ?? [])
-                stored.TryAdd(value, new SecretRef(name, field));
+            if (ask.Any(p => Settings.Matches(p, name))) notCompared.Add(name); // no question for a comparison
         }
+        // all at once: one question for them. Without the owner's yes the import goes on, only without sharing.
+        var compared = taken.Except(notCompared).Order().Select(name => (Name: name, Read: Compare(owner, name))).ToList();
+        await Waiting(Task.WhenAll(compared.Select(c => c.Read)));
+        foreach (var (name, read) in compared)
+            if (await read is not { } fields) notCompared.Add(name);
+            else foreach (var (field, value) in fields) stored.TryAdd(value, new SecretRef(name, field));
 
         var create = new List<(SecretRef Where, string Value)>();
         var report = new List<string>();
@@ -303,11 +310,17 @@ static partial class Cli
         File.WriteAllText(target, EnvFile.Header + "\n" + text); // the blank line keeps the header apart from the first comment
 
         Console.WriteLine(string.Join('\n', report));
-        if (notCompared.Count > 0) Console.WriteLine($"Not compared, they ask the owner on every read: {string.Join(", ", notCompared)}");
+        if (notCompared.Count > 0) Console.WriteLine($"Not compared with these records, because reading them was not allowed or asks every time: {string.Join(", ", notCompared)}");
         Console.WriteLine($"\nWritten {target} (no values inside: commit it, it is the project's list of variables).");
         Console.WriteLine("Rename records to company/service#field where you like (kk set, then edit the file).");
         Console.WriteLine($"Check the project with 'kk vars' and 'kk run -- <program>', then delete {source} yourself.");
         return 0;
+    }
+
+    static async Task<Dictionary<string, string>?> Compare(BaoClient bao, string record)
+    {
+        try { return await Setup.ReadSecret(bao, SecretRef.Parse(record)) ?? []; }
+        catch (BaoException e) when (e.Status is 403 or 500) { return null; }
     }
 
     // ---- owner commands ------------------------------------------------------------------------
