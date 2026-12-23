@@ -20,20 +20,25 @@ fn key(folder: &Path, may_make: bool) -> io::Result<Key> {
     if let Some(key) = known.get(folder) {
         return Ok(key.clone());
     }
+    // on a thread of its own: the library of the keyring waits with "block_on", which panics on a thread of tokio
+    let key = std::thread::scope(|s| s.spawn(|| ask_keyring(folder, may_make)).join()).unwrap_or_else(|_| Err(io::Error::other("the keyring of this login does not work")))?;
+    known.insert(folder.to_owned(), key.clone());
+    Ok(key)
+}
+
+fn ask_keyring(folder: &Path, may_make: bool) -> io::Result<Key> {
     let failed = |x: Error| io::Error::other(format!("the keyring of this login does not work: {x}"));
     let entry = Entry::new("KeyKnock", &folder.display().to_string()).map_err(failed)?;
-    let key = match entry.get_secret() {
-        Ok(secret) => Zeroizing::new(Zeroizing::new(secret).as_slice().try_into().map_err(|_| io::Error::other("the key in the keyring is damaged"))?),
+    match entry.get_secret() {
+        Ok(secret) => Ok(Zeroizing::new(Zeroizing::new(secret).as_slice().try_into().map_err(|_| io::Error::other("the key in the keyring is damaged"))?)),
         Err(Error::NoEntry) if may_make => {
             let key: Key = Zeroizing::new(crypto::random());
             entry.set_secret(key.as_ref()).map_err(failed)?;
-            key
+            Ok(key)
         }
-        Err(Error::NoEntry) => return Err(io::Error::other("the keyring of this login has no key for this folder")),
-        Err(x) => return Err(failed(x)),
-    };
-    known.insert(folder.to_owned(), key.clone());
-    Ok(key)
+        Err(Error::NoEntry) => Err(io::Error::other("the keyring of this login has no key for this folder")),
+        Err(x) => Err(failed(x)),
+    }
 }
 
 const BOUND: &[u8] = b"KEYKNOCK-FILE-1";

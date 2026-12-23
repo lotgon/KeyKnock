@@ -1,0 +1,386 @@
+//! The windows without a screen: the tests read and press what a screen reader would. The answers are those of a made-up owner.
+
+#[path = "../../core/tests/common/mod.rs"]
+mod common;
+
+use crate::history::HistoryWindow;
+use crate::link::Link;
+use crate::phrase_pages::{PhrasePages, Step};
+use crate::question::{Ask, AskChange};
+use crate::settings::{Page, SettingsWindow, Wanted};
+use crate::setup::{SetupWindow, UnlockWindow};
+use crate::{look, windows::Window};
+use common::*;
+use eframe::egui::{self, Key};
+use egui_kittest::{Harness, kittest::Queryable};
+use keyknock_core::*;
+use std::sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering}};
+use std::time::Duration;
+use tokio::sync::oneshot::{Receiver, error::TryRecvError};
+
+struct Screen(Harness<'static, (Box<dyn Window>, bool)>);
+
+impl Screen {
+    fn new(window: impl Window + 'static) -> Screen {
+        let window: Box<dyn Window> = Box::new(window);
+        let show = |ui: &mut egui::Ui, (window, open): &mut (Box<dyn Window>, bool)| {
+            if *open {
+                *open = window.show(ui);
+            }
+        };
+        let harness = Harness::builder().with_size([820.0, 700.0]).build_ui_state(show, (window, false));
+        look::set_up(&harness.ctx); // it holds from the next frame on
+        let mut screen = Screen(harness);
+        screen.steps();
+        screen.0.state_mut().1 = true;
+        screen.steps();
+        screen
+    }
+
+    fn steps(&mut self) {
+        self.0.run_steps(4);
+    }
+
+    fn is_open(&self) -> bool {
+        self.0.state().1
+    }
+
+    fn has(&self, text: &str) -> bool {
+        self.0.query_all_by_label_contains(text).next().is_some()
+    }
+
+    #[track_caller]
+    fn press(&mut self, button: &str) {
+        self.0.get_by_role_and_label(egui::Role::Button, button).click();
+        self.steps();
+    }
+
+    fn key(&mut self, key: Key) {
+        self.0.key_press(key);
+        self.steps();
+    }
+
+    #[track_caller]
+    fn fill(&mut self, field: &str, text: &str) {
+        self.0.get_by_role_and_label(egui::Role::TextInput, field).focus();
+        self.0.key_combination_modifiers(egui::Modifiers::COMMAND, &[Key::A]);
+        self.0.run_steps(2);
+        self.0.get_by_role_and_label(egui::Role::TextInput, field).type_text(text);
+        self.steps();
+    }
+
+    /// Slow work goes on in the background.
+    #[track_caller]
+    fn wait_for(&mut self, text: &str) {
+        self.wait_until(|screen| screen.has(text));
+    }
+
+    #[track_caller]
+    fn wait_until(&mut self, done: impl Fn(&Screen) -> bool) {
+        for _ in 0..1200 {
+            self.steps();
+            if done(self) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("it never came: {:?}", self.0.root());
+    }
+}
+
+fn event(app: &str) -> AccessEvent {
+    AccessEvent { app: app.into(), why: "tests".into(), ..AccessEvent::new(AccessKind::Ask, "default", "acme/jira") }
+}
+
+fn ask(app: &str, records: &[&str], every_time: bool, seconds: u64) -> (Screen, Receiver<Answer>) {
+    let (reply, answer) = Reply::new();
+    let question = ReadQuestion { event: event(app), records: records.iter().map(|r| r.to_string()).collect(), every_time, may_remember: !app.is_empty(), reply };
+    (Screen::new(Ask::new(question, seconds)), answer)
+}
+
+const A_WHILE: Duration = Duration::from_millis(750);
+
+#[test]
+fn a_question_takes_one_answer() {
+    let (mut screen, mut answer) = ask("claude.exe", &["acme/jira"], false, 60);
+    assert!(screen.has("acme/jira") && screen.has("Program: claude.exe") && screen.has("It says why: tests"));
+    assert!(!screen.has("Allow all of acme/*"));
+    // it has just come up: the click was meant for what lay under it
+    screen.press("Always allow this record");
+    assert_eq!((true, Err(TryRecvError::Empty)), (screen.is_open(), answer.try_recv()));
+    std::thread::sleep(A_WHILE);
+    screen.steps();
+    screen.press("Always allow this record");
+    assert_eq!((false, Ok(Answer::Always)), (screen.is_open(), answer.try_recv()));
+}
+
+#[test]
+fn a_stray_key_says_no() {
+    for key in [Key::Enter, Key::Space, Key::Escape] {
+        let (mut screen, mut answer) = ask("claude.exe", &["acme/jira"], false, 60);
+        std::thread::sleep(A_WHILE);
+        screen.steps();
+        screen.key(key);
+        assert_eq!((false, Ok(Answer::Deny)), (screen.is_open(), answer.try_recv()), "{key:?}");
+    }
+}
+
+#[test]
+fn a_question_offers_only_what_can_hold() {
+    let (screen, _answer) = ask("claude.exe", &["acme/jira", "acme/gitlab"], true, 60);
+    assert!(screen.has("2 records") && screen.has("acme/gitlab") && screen.has("Allow these records for 1 hour") && screen.has("Allow all of acme/* for 1 hour"));
+    assert!(!screen.has("Always allow"));
+    let (screen, _answer) = ask("claude.exe", &["acme/jira", "web/gitlab"], true, 60);
+    assert!(!screen.has("Allow all of"));
+    let (screen, _answer) = ask("", &["acme/jira"], false, 60);
+    assert!(screen.has("Allow once") && !screen.has("1 hour") && !screen.has("Always allow"));
+}
+
+#[test]
+fn no_answer_is_no() {
+    let (mut screen, mut answer) = ask("claude.exe", &["acme/jira"], false, 1);
+    std::thread::sleep(Duration::from_millis(1100));
+    screen.steps();
+    assert!(!screen.is_open());
+    drop(screen);
+    assert_eq!(Err(TryRecvError::Closed), answer.try_recv());
+    // answered in another window
+    let (mut screen, answer) = ask("claude.exe", &["acme/jira"], false, 60);
+    drop(answer);
+    screen.steps();
+    assert!(!screen.is_open());
+}
+
+#[test]
+fn a_change_shows_every_line() {
+    let line = |action: &str, what: &str, weakens| ChangeLine { action: action.into(), what: what.into(), weakens };
+    for (button, allowed) in [("Allow all of these", true), ("Deny", false)] {
+        let (reply, mut answer) = Reply::new();
+        let lines = vec![line("New record", "acme/jira", false), line("Stop asking", "*/prod-*", true)];
+        let mut screen = Screen::new(AskChange::new(ChangeQuestion { event: event("kk.exe"), lines, reply }, 60));
+        assert!(screen.has("Allow these 2 changes?") && screen.has("*/prod-*") && screen.has("The red lines weaken"));
+        std::thread::sleep(A_WHILE);
+        screen.steps();
+        screen.press(button);
+        assert_eq!((false, Ok(allowed)), (screen.is_open(), answer.try_recv()));
+    }
+}
+
+#[test]
+fn the_phrase_has_to_be_typed_from_the_note() {
+    struct Phrase(PhrasePages, (String, bool), Arc<std::sync::Mutex<String>>);
+    impl Window for Phrase {
+        fn show(&mut self, ui: &mut egui::Ui) -> bool {
+            *self.2.lock().unwrap() = self.0.phrase().into();
+            !matches!(self.0.show(ui, &mut self.1, false, ("Finish", "")), Step::Done(_))
+        }
+    }
+    let words: Arc<std::sync::Mutex<String>> = Arc::default();
+    let mut screen = Screen::new(Phrase(PhrasePages::default(), Default::default(), words.clone()));
+    let words = words.lock().unwrap().clone();
+    assert!(screen.has(&words));
+    screen.press("I wrote it down");
+    assert!(!screen.has(&words));
+    screen.press("Finish");
+    assert!(screen.is_open() && screen.has("These are not the same words"));
+    screen.fill(TYPE_IT, &words.to_uppercase());
+    screen.press("Finish");
+    assert!(!screen.is_open());
+}
+
+const TYPE_IT: &str = "To be sure that it is written down correctly, type it from your note:";
+
+/// The words on the screen, as the owner reads them.
+fn read_phrase(screen: &Screen) -> String {
+    let all = screen.0.query_all_by(|node| node.label().or(node.value()).is_some_and(|text| text.split(' ').count() == phrase::LENGTH && text.split(' ').all(|w| phrase::words().contains(&w))));
+    let node = all.into_iter().next().expect("the phrase is shown");
+    let text = egui_kittest::kittest::NodeT::accesskit_node(&node);
+    text.label().or(text.value()).unwrap()
+}
+
+fn link() -> Link {
+    Link::new(egui::Context::default(), tokio::runtime::Handle::current()).0
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_start_makes_a_store_that_opens() {
+    if no_bao() {
+        return;
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let data = DataFolder::new(folder.path().join("store")).unwrap();
+    let port = setup::free_port();
+    let settings = Settings { port, hook_port: port + 2, ..Settings::default() };
+    let mut screen = Screen::new(SetupWindow::new(link(), data.clone(), settings));
+    screen.press("Next");
+    let words = read_phrase(&screen);
+    screen.press("I wrote it down");
+    screen.fill(TYPE_IT, &words);
+    screen.press("Create the store");
+    screen.wait_for("The store is ready");
+    screen.press("Start KeyKnock");
+    assert!(!screen.is_open());
+    assert!(data.is_set_up() && data.open().unwrap().is_some());
+
+    // the saved key is gone: only the phrase opens it
+    data.delete_secret("open").unwrap();
+    let mut screen = Screen::new(UnlockWindow::new(link(), data.clone(), data.load_settings().unwrap()));
+    screen.fill("Recovery phrase", "one two three four five");
+    screen.press("Open");
+    screen.wait_for("These are not the words");
+    screen.fill("Recovery phrase", &words);
+    screen.press("Open");
+    screen.wait_until(|screen| !screen.is_open());
+    assert!(data.open().unwrap().is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_settings_do_what_they_say() {
+    if no_bao() {
+        return;
+    }
+    let store = Store::new(5).await;
+    store.owner.say(Answer::Always);
+    let host = store.start().await;
+    let wanted = Wanted::default();
+    let full = Arc::new(AtomicBool::new(true));
+    let mut screen = Screen::new(SettingsWindow::new(link(), store.data.clone(), host.clone(), wanted.clone(), full.clone()));
+
+    // backups are off, so their page comes first
+    assert!(screen.has("Backups are off"));
+    let backups = store.root.join("backups");
+    screen.fill("Folder", &backups.display().to_string());
+    screen.press("Switch on backups");
+    assert!(screen.has("There is no such folder"));
+    std::fs::create_dir(&backups).unwrap();
+    screen.press("Switch on backups");
+    screen.wait_for("Backups are on");
+    assert_eq!(1, files_in(&backups, ".kkbackup").len());
+    assert!(screen.has("Last backup: today") && screen.has("Restored for a check"));
+
+    screen.press("Switch on...");
+    screen.fill("Recovery phrase", "one two three four five");
+    screen.press("Switch on");
+    screen.wait_for("These are not the words");
+    screen.fill("Recovery phrase", &store.phrase);
+    screen.press("Switch on");
+    screen.wait_for("The first copy is made");
+    assert_eq!(1, files_in(&backups, ".kdbx").len());
+    screen.press("Switch off");
+    screen.wait_for("No more readable copies");
+    assert!(host.backup().unwrap().readable.is_none());
+
+    if cfg!(windows) {
+        screen.press("General");
+        screen.0.get_by_label("Do not disturb while a program fills the whole screen").click();
+        screen.steps();
+        assert_eq!((false, false), (full.load(Ordering::Relaxed), store.data.load_settings().unwrap().quiet_in_full_screen));
+    }
+
+    // a permission can be taken back
+    write(&store.page(&host).await, "acme/jira", "fake-1").await;
+    let order = Order { client: "default".into(), ..Default::default() };
+    assert!(matches!(Door::new(&store.data).unwrap().read(&order, &["acme/jira".into()]).await, Ok(ReadOutcome::Values(_))));
+    let [permission] = &host.permissions()[..] else { panic!("one permission") };
+    wanted.page(Page::Permissions);
+    screen.wait_for("always");
+    screen.0.get_by_label_contains("may read acme/jira").click();
+    screen.steps();
+    screen.press("Take back");
+    screen.wait_for("None yet.");
+    screen.wait_until(|screen| !screen.has("Working..."));
+    assert_eq!(("acme/jira", 0), (&*permission.record, host.permissions().len()));
+
+    screen.press("Recovery phrase");
+    screen.press("New phrase...");
+    let words = read_phrase(&screen);
+    screen.press("I wrote it down");
+    screen.fill(TYPE_IT, &words);
+    screen.press("Use this phrase");
+    screen.wait_for("Done. A backup with the new phrase");
+    assert!(phrase::open(&store.data.load_locks().unwrap().phrase, &store.phrase).is_err());
+
+    // somebody changed the password on the page of OpenBao
+    let page = store.page(&host).await;
+    page.post(&format!("auth/userpass/users/{}/password", setup::OWNER_USER), serde_json::json!({ "password": "fake-other" })).await.unwrap();
+    assert_eq!(Err(Error::OtherPassword), host.page_link().await);
+    wanted.password();
+    screen.wait_for("OpenBao has another owner password");
+    screen.fill("Recovery phrase", &words);
+    screen.press("Set it right");
+    screen.wait_for("KeyKnock can open the OpenBao page again");
+    host.page_link().await.unwrap();
+    host.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_history_can_be_filtered() {
+    if no_bao() {
+        return;
+    }
+    let store = Store::new(5).await;
+    let host = store.start().await;
+    host.history.add(&AccessEvent { folder: "C:/work/shop".into(), ..event("claude.exe") }).unwrap();
+    host.history.add(&AccessEvent { secret: "web/gitlab".into(), kind: AccessKind::Denied, ..event("node.exe") }).unwrap();
+    let news = Arc::new(AtomicU64::new(0));
+    let mut screen = Screen::new(HistoryWindow::new(host.clone(), news.clone()));
+    assert!(screen.has("claude.exe") && screen.has("node.exe") && screen.has("DENIED"));
+    screen.0.get_by_role(egui::Role::TextInput).focus();
+    screen.0.run_steps(2);
+    screen.0.get_by_role(egui::Role::TextInput).type_text("SHOP acme");
+    screen.steps();
+    assert!(screen.has("claude.exe") && !screen.has("node.exe"));
+    // new lines come by themselves
+    host.history.add(&AccessEvent { folder: "C:/work/shop".into(), ..event("curl.exe") }).unwrap();
+    news.fetch_add(1, Ordering::Relaxed);
+    screen.steps();
+    assert!(screen.has("curl.exe"));
+    host.stop().await;
+}
+
+#[test]
+fn the_second_click_of_a_double_click_answers_nothing() {
+    let ask = || {
+        let (reply, answer) = Reply::new();
+        (Ask::new(ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], every_time: false, may_remember: true, reply }, 60), answer)
+    };
+    let (below, mut answer) = ask();
+    let mut screen = Screen::new(below);
+    std::thread::sleep(A_WHILE);
+    screen.steps();
+    crate::question::closed(&screen.0.ctx); // the one that lay over it
+    screen.press("Allow once");
+    assert_eq!(Err(TryRecvError::Empty), answer.try_recv());
+    std::thread::sleep(A_WHILE);
+    screen.steps();
+    screen.press("Allow once");
+    assert_eq!(Ok(Answer::Once), answer.try_recv());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_typed_phrase_does_not_come_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut screen = Screen::new(UnlockWindow::new(link(), DataFolder::new(folder.path().join("store")).unwrap(), Settings::default()));
+    screen.fill("Recovery phrase", "five made up words here");
+    let undo = |screen: &mut Screen| {
+        std::thread::sleep(Duration::from_millis(1100)); // egui keeps a text that has not changed for a second
+        screen.0.run_steps(90);
+        screen.0.key_combination_modifiers(egui::Modifiers::COMMAND, &[Key::Z]);
+        screen.steps();
+        screen.0.get_by_role_and_label(egui::Role::TextInput, "Recovery phrase").value().unwrap_or_default()
+    };
+    screen.fill("Recovery phrase", "x");
+    assert_eq!("x", undo(&mut screen));
+}
+
+#[test]
+fn a_game_takes_the_questions_off_the_screen() {
+    let (reply, mut answer) = Reply::new();
+    let question = ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], every_time: false, may_remember: true, reply };
+    let mut windows = crate::windows::Windows::default();
+    windows.ask("a question", "tool.exe, acme/jira".into(), Box::new(Ask::new(question, 60)));
+    assert!(windows.has_questions());
+    assert_eq!(["tool.exe, acme/jira"], *windows.refuse_questions());
+    assert!(!windows.has_questions());
+    assert_eq!(Err(TryRecvError::Closed), answer.try_recv());
+}

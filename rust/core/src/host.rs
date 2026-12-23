@@ -39,7 +39,7 @@ pub trait Ui: Send + Sync {
 pub struct Reply<T>(oneshot::Sender<T>);
 
 impl<T> Reply<T> {
-    pub(crate) fn new() -> (Reply<T>, oneshot::Receiver<T>) {
+    pub fn new() -> (Reply<T>, oneshot::Receiver<T>) {
         let (sender, receiver) = oneshot::channel();
         (Reply(sender), receiver)
     }

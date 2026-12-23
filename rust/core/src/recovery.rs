@@ -10,7 +10,7 @@ use std::time::Duration;
 use zeroize::Zeroizing;
 
 /// Who changed the owner's password, for the history.
-pub(crate) const RECOVERY_PHRASE: &str = "recovery phrase";
+pub const RECOVERY_PHRASE: &str = "recovery phrase";
 
 /// The store key and the password of the phrase's account.
 async fn open_phrase(lock: KeyLock, phrase: &str) -> Result<(crate::locks::Key, Zeroizing<String>)> {

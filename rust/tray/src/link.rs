@@ -1,0 +1,152 @@
+//! Between the windows (one thread, which must never wait) and everything else (the threads of tokio).
+
+use eframe::egui::{Context, Ui, ViewportId};
+use keyknock_core::{AccessEvent, ChangeQuestion, Error, Host, ReadQuestion, Result, log};
+use std::sync::{Arc, mpsc};
+use tokio::runtime::Handle;
+
+pub enum Msg {
+    Event(AccessEvent),
+    Problem(String),
+    BackupChanged,
+    Ask(ReadQuestion),
+    Change(ChangeQuestion),
+    Started(Result<Arc<Host>>),
+    /// Somebody changed the owner's password in OpenBao.
+    OtherPassword,
+    Menu(Menu),
+    /// OpenBao has ended, KeyKnock may end too.
+    Stopped,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Menu {
+    History,
+    Page,
+    Permissions,
+    Settings,
+    Quiet,
+    /// Asks first.
+    Exit,
+    ExitNow,
+}
+
+impl Menu {
+    pub const ALL: [(Menu, &str); 6] = [
+        (Menu::History, "History"),
+        (Menu::Page, "Secrets and rights (OpenBao page)"),
+        (Menu::Permissions, "Permissions..."),
+        (Menu::Settings, "Settings..."),
+        (Menu::Quiet, "Do not disturb"),
+        (Menu::Exit, "Exit"),
+    ];
+}
+
+#[derive(Clone)]
+pub struct Link {
+    pub ctx: Context,
+    pub runtime: Handle,
+    to_app: mpsc::Sender<Msg>,
+}
+
+impl Link {
+    pub fn new(ctx: Context, runtime: Handle) -> (Link, mpsc::Receiver<Msg>) {
+        let (to_app, messages) = mpsc::channel();
+        (Link { ctx, runtime, to_app }, messages)
+    }
+
+    pub fn send(&self, message: Msg) {
+        let _ = self.to_app.send(message); // KeyKnock is ending
+        self.ctx.request_repaint_of(ViewportId::ROOT);
+    }
+}
+
+impl keyknock_core::Ui for Link {
+    fn event(&self, e: &AccessEvent) {
+        self.send(Msg::Event(e.clone()));
+    }
+
+    fn problem(&self, text: &str) {
+        self.send(Msg::Problem(text.into()));
+    }
+
+    fn backup_changed(&self) {
+        self.send(Msg::BackupChanged);
+    }
+
+    fn ask(&self, question: ReadQuestion) {
+        self.send(Msg::Ask(question));
+    }
+
+    fn ask_change(&self, question: ChangeQuestion) {
+        self.send(Msg::Change(question));
+    }
+}
+
+type Done<W> = Box<dyn FnOnce(&mut W) + Send>;
+
+/// The slow work of a window, one at a time, and the line that tells about it. `W` is the window.
+pub struct Work<W> {
+    running: Option<mpsc::Receiver<Result<Done<W>>>>,
+    /// The text, and whether it is a problem.
+    pub line: (String, bool),
+}
+
+impl<W> Default for Work<W> {
+    fn default() -> Work<W> {
+        Work { running: None, line: Default::default() }
+    }
+}
+
+impl<W: 'static> Work<W> {
+    /// Runs something in the background. `done` runs in the window, only when it worked.
+    pub fn start<T: Send + 'static>(
+        &mut self, link: &Link, ui: &Ui, text: &str, work: impl Future<Output = Result<T>> + Send + 'static, done: impl FnOnce(&mut W, T) + Send + 'static,
+    ) {
+        let (sender, receiver) = mpsc::channel();
+        let (ctx, window) = (link.ctx.clone(), ui.ctx().viewport_id());
+        link.runtime.spawn(async move {
+            let result = work.await.map(|value| Box::new(move |w: &mut W| done(w, value)) as Done<W>);
+            let _ = sender.send(result);
+            ctx.request_repaint_of(window);
+        });
+        self.running = Some(receiver);
+        self.line = (text.into(), false);
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.running.is_some()
+    }
+
+    /// Call it at the start of every frame, and what it gives back with the window.
+    #[must_use]
+    pub fn finished(&mut self) -> Option<Done<W>> {
+        let result = match self.running.as_ref()?.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(mpsc::TryRecvError::Disconnected) => Err(Error::State("this is a mistake in KeyKnock".into())),
+            Ok(result) => result,
+        };
+        self.running = None;
+        self.line = Default::default();
+        match result {
+            Ok(done) => return Some(done),
+            Err(x @ (Error::WrongPhrase | Error::OtherPassword | Error::BadInput(_))) => {
+                log::info(&format!("Refused in a window: {x}"));
+                self.problem(x);
+            }
+            Err(x) => {
+                log::error("Failed in a window", &x);
+                self.problem(format!("It failed: {x}\nDetails are in KeyKnock's log."));
+            }
+        }
+        None
+    }
+
+    pub fn problem(&mut self, text: impl ToString) {
+        self.line = (text.to_string(), true);
+    }
+
+    pub fn note(&mut self, text: impl ToString) {
+        self.line = (text.to_string(), false);
+    }
+}

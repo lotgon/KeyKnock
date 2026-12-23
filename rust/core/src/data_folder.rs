@@ -15,11 +15,13 @@ pub struct Settings {
     pub bao_path: PathBuf,
     /// How long a question waits for the owner.
     pub answer_seconds: u64,
+    /// No windows while a program fills the whole screen; questions then get no answer.
+    pub quiet_in_full_screen: bool,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { port: 8200, hook_port: 8202, bao_path: PathBuf::new(), answer_seconds: 60 }
+        Settings { port: 8200, hook_port: 8202, bao_path: PathBuf::new(), answer_seconds: 60, quiet_in_full_screen: true }
     }
 }
 
