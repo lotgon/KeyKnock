@@ -77,6 +77,7 @@ static partial class Cli
         catch (BaoException e) when (e.Status == 500) { return Fail("OpenBao refused the request: it could not report it to KeyKnock. Is KeyKnock running?", 3); }
         catch (BaoException e) { return Fail(e.Message, 3); }
         catch (HttpRequestException) { return Fail("no connection: start KeyKnock first", 3); }
+        finally { await Logout(); }
     }
 
     static int Fail(string text, int code)
@@ -129,7 +130,25 @@ static partial class Cli
         if (!data.HasSecret("client-" + name)) throw new UsageException($"no client '{name}' on this computer: create it with 'kk client set {name} --read ...'");
         var bao = NewBao(settings);
         await bao.Login(name, data.LoadSecret("client-" + name));
+        Logins.Add((settings, bao.Token!));
         return (bao, name);
+    }
+
+    static readonly List<(Settings Settings, string Token)> Logins = [];
+
+    /// <summary>A login that is left behind stays in OpenBao, and in every backup, for weeks.</summary>
+    static async Task Logout()
+    {
+        foreach (var (settings, token) in Logins)
+            try
+            {
+                using var bao = NewBao(settings);
+                bao.Token = token;
+                using var end = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await bao.Send(HttpMethod.Post, "auth/token/revoke-self", ct: end.Token);
+            }
+            catch (Exception e) when (e is HttpRequestException or OperationCanceledException or BaoException) { }
+        Logins.Clear();
     }
 
     static (string File, List<EnvLine> Lines) ProjectFile(string? given)
@@ -177,6 +196,7 @@ static partial class Cli
             environment[line.Key] = (await records[secret.Name]).GetValueOrDefault(secret.Field) ?? throw new MissingException(MissingText([new(line, VarState.MissingField, false)]));
             secrets.Add(environment[line.Key]);
         }
+        await Logout(); // the program may run for days
         return await Child.Run(command, environment, options.Has("--no-mask") ? null : new OutputMask(secrets));
     }
 

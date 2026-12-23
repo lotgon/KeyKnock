@@ -166,7 +166,7 @@ public static partial class Setup
         var paths = CheckReads(read);
         var password = DataFolder.NewPassword();
         await Policy(owner, "client-" + name, ClientPolicyText(name, paths));
-        await owner.Post($"auth/userpass/users/{name}", new { password, token_policies = new[] { "client-" + name } });
+        await owner.Post($"auth/userpass/users/{name}", new { password, token_policies = new[] { "client-" + name }, token_ttl = "1h", token_max_ttl = "1h" });
         data.SaveSecret("client-" + name, password);
         var all = Clients(data);
         all[name] = paths;

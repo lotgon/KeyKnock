@@ -301,6 +301,7 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings, Sto
         await _stop.CancelAsync();
         await _locking.WaitAsync(); // a new password or phrase is written completely first
         await _backing.WaitAsync(); // a running backup stops and cleans up first
+        await _writing.WaitAsync(); // an allowed change is written completely first
         if (_server != null) await _server.DisposeAsync();
         if (_web != null) await _web.DisposeAsync();
         Bao.Dispose();

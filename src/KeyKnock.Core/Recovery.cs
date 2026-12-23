@@ -145,6 +145,16 @@ public sealed partial class KeyKnockHost
         return true;
     }
 
+    async Task PhraseHolds(string but, Func<Task> rest)
+    {
+        try { await rest(); }
+        catch (Exception x)
+        {
+            Log.Error("The new phrase holds, but " + but, x);
+            Problem?.Invoke($"The new recovery phrase holds, keep it. But {but}. {x.Message}");
+        }
+    }
+
     /// <summary>
     /// A new phrase and a new store key. Also the update of a store made by an older KeyKnock: from then on its files
     /// open only with the phrase or the owner password. Older backups still open with the older phrase.
@@ -167,12 +177,24 @@ public sealed partial class KeyKnockHost
                 await Setup.WritePhraseUser(owner, account);
                 locks.Save(data);
                 _key = key;
-                if (StoreLocks.OpensByItself(data)) StoreLocks.OpenByItself(data, key.Key!, saved);
-                foreach (var old in new[] { "seal", "backup", "owner-session" }) data.DeleteSecret(old);
-                await owner.Send(HttpMethod.Post, "auth/token/revoke-self");
-                await CheckVersion();
+                // From here on only the new phrase opens the store, so nothing below may look like a failure of it.
+                await PhraseHolds("KeyKnock can not open the store by itself: the next start needs the phrase", () =>
+                {
+                    if (StoreLocks.OpensByItself(data)) StoreLocks.OpenByItself(data, key.Key!, saved);
+                    foreach (var old in new[] { "seal", "backup", "owner-session" }) data.DeleteSecret(old);
+                    return Task.CompletedTask;
+                });
                 // the next one is due at once
-                if (Backup is { } state) Set(state with { Last = null, LastFile = null, Checked = null, Error = null, Readable = state.Readable == null ? null : ReadableCopy.New(phrase, key.Key!) });
+                await PhraseHolds("the settings of the backups could not be saved: switch them on again", () =>
+                {
+                    if (Backup is { } state) Set(state with { Last = null, LastFile = null, Checked = null, Error = null, Readable = state.Readable == null ? null : ReadableCopy.New(phrase, key.Key!) });
+                    return Task.CompletedTask;
+                });
+                await PhraseHolds("KeyKnock could not look at the store again: restart it", async () =>
+                {
+                    await owner.Send(HttpMethod.Post, "auth/token/revoke-self");
+                    await CheckVersion();
+                });
                 Log.Info("The store has a new recovery phrase");
             }
             finally { _backing.Release(); }

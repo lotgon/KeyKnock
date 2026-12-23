@@ -37,6 +37,8 @@ public class CallerTests
     [InlineData("nodepad", @"C:\x\nodepad.exe", false)]
     [InlineData("claude", @"C:\Users\x\claude.exe", false)]
     [InlineData("git-remote-https", @"D:\PortableGit\mingw64\libexec\git-core\git-remote-https.exe", true)]
+    [InlineData("git-bash", @"C:\Program Files\Git\git-bash.exe", true)]
+    [InlineData("x", @"C:\Users\x\scoop\apps\git\2.50.0\usr\bin\x.exe", true)]
     [InlineData("where", @"C:\Windows\System32\where.exe", true)]
     [InlineData("tool", @"D:\git\project\bin\tool.exe", false)]
     [InlineData("tool", @"D:\git\project\usr\tool.exe", false)]
@@ -61,6 +63,15 @@ public class CallerTests
         Assert.True(CallerProgram.Listens(Environment.ProcessId, server));
         Assert.False(CallerProgram.Listens(Environment.ProcessId, end.Port));
         Assert.False(CallerProgram.Listens(Environment.ProcessId + 1, server));
+        // others at the same port of other addresses do not get what is sent to 127.0.0.1
+        using var second = new TcpListener(IPAddress.Parse("127.0.0.2"), server);
+        using var all = new TcpListener(IPAddress.Any, server);
+        second.Start();
+        all.Start();
+        Assert.True(CallerProgram.Listens(Environment.ProcessId, server));
+        using var elsewhere = new TcpListener(IPAddress.Any, 0);
+        elsewhere.Start();
+        Assert.False(CallerProgram.Listens(Environment.ProcessId, ((IPEndPoint)elsewhere.LocalEndpoint).Port));
     }
 
     [Fact]
@@ -75,6 +86,14 @@ public class CallerTests
             File.WriteAllText(Path.Combine(folder.Root, "a.txt"), "x");
             folder.Create();
             Assert.True(File.Exists(Path.Combine(folder.Root, "a.txt")));
+
+            // the owner may keep the store on another drive
+            var target = Directory.CreateDirectory(Path.Combine(folder.Root, "target")).FullName;
+            var link = new DataFolder(Path.Combine(folder.Root, "link"));
+            Process.Start("cmd", ["/c", "mklink", "/J", link.Root, target]).WaitForExit();
+            link.Create();
+            Assert.Equal(target, new DirectoryInfo(link.Root).LinkTarget);
+            Directory.Delete(link.Root);
         }
         finally { Directory.Delete(folder.Root, true); }
     }

@@ -28,7 +28,7 @@ public static partial class CallerProgram
     static readonly HashSet<string> GoBetweens = new(StringComparer.OrdinalIgnoreCase)
     {
         "kk", "cmd", "powershell", "pwsh", "bash", "sh", "zsh", "dash", "fish", "nu", "py", "uv", "uvx",
-        "bun", "deno", "dotnet", "wsl", "git", "make", "curl", "env", "xargs", "timeout",
+        "bun", "deno", "dotnet", "wsl", "git", "git-bash", "git-cmd", "make", "curl", "env", "xargs", "timeout",
         // terminals, and editors with a terminal and extensions
         "WindowsTerminal", "wt", "OpenConsole", "conhost", "mintty", "alacritty", "wezterm", "wezterm-gui", "ConEmu", "ConEmu64", "ConEmuC", "ConEmuC64", "Tabby", "Hyper",
         "Code", "Code - Insiders", "VSCodium", "Cursor", "Windsurf", "devenv", "rider64", "idea64", "pycharm64", "webstorm64", "goland64", "clion64", "phpstorm64", "sublime_text", "zed",
@@ -58,9 +58,9 @@ public static partial class CallerProgram
     }
 
     // the programs that come with Git, and not a project in a folder "git"
-    [GeneratedRegex(@"\\(git|portablegit)\\((cmd|bin)\\[^\\]+|(usr|mingw64|clangarm64)\\(bin|lib|libexec)\\.+)\z", RegexOptions.IgnoreCase)] private static partial Regex OfGit();
+    [GeneratedRegex(@"\\(git|portablegit|scoop\\apps\\git\\[^\\]+)\\((cmd|bin)\\[^\\]+|(usr|mingw32|mingw64|clangarm64)\\(bin|lib|libexec)\\.+)\z", RegexOptions.IgnoreCase)] private static partial Regex OfGit();
     // the folders of Windows itself; anybody can write to C:\Windows\Temp
-    [GeneratedRegex(@"^\\([^\\]+|(system32|syswow64|systemapps|winsxs)\\.+)\z", RegexOptions.IgnoreCase)] private static partial Regex OfWindows();
+    [GeneratedRegex(@"^\\([^\\]+|(system32|syswow64|systemapps|winsxs|microsoft\.net)\\.+)\z", RegexOptions.IgnoreCase)] private static partial Regex OfWindows();
 
     public static bool IsGoBetween(string name, string? path) => GoBetweens.Contains(name) || Interpreter().IsMatch(name) || path != null && (OfGit().IsMatch(path) ||
         Environment.GetFolderPath(Environment.SpecialFolder.Windows) is var windows && path.StartsWith(windows, StringComparison.OrdinalIgnoreCase) && OfWindows().IsMatch(path[windows.Length..]));
@@ -155,11 +155,15 @@ public static partial class CallerProgram
         return pids.Count == 1 ? pids[0] : 0;
     }
 
-    /// <summary>Whether this process, and no other one, takes the connections to this port.</summary>
+    /// <summary>Whether this process, and no other one, takes the connections to 127.0.0.1 at this port.</summary>
     public static bool Listens(int pid, int port) => Listeners(port) is { Count: > 0 } all && all.All(p => p == pid);
 
-    /// <summary>The processes that wait for connections at this port.</summary>
-    public static List<int> Listeners(int port) => [.. TcpTable().Where(r => r.State == 2 /* listen */ && r.Local.Port == port).Select(r => r.Pid)];
+    /// <summary>
+    /// The processes that wait for connections to 127.0.0.1 at this port. Somebody else may have the same port at other addresses,
+    /// also at 0.0.0.0: Windows prefers the exact one.
+    /// </summary>
+    public static List<int> Listeners(int port) =>
+        [.. TcpTable().Where(r => r.State == 2 /* listen */ && r.Local.Equals(new IPEndPoint(IPAddress.Loopback, port))).Select(r => r.Pid)];
 
     static List<(int State, IPEndPoint Local, IPEndPoint Remote, int Pid)> TcpTable()
     {

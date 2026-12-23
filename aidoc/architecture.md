@@ -35,7 +35,8 @@ Details that matter (`KeyKnockHost.cs`):
   10 seconds without an answer it ends the process (about 35 seconds). That path is not audited, so a question that waits for the owner does not
   look like a hang. Not during the setup or a restore, which block OpenBao for a while.
 - **A password goes only to KeyKnock's own OpenBao.** While `bao.exe` is down, any program can take its port. So before every login KeyKnock checks that the
-  process it started, and no other one, listens there (`BaoServer.Check`). `kk` logs in by itself and can not check this; in the Rust version it does not log in any more.
+  process it started, and no other one, listens at 127.0.0.1 with this port (`BaoServer.Check`; somebody at 0.0.0.0 does not matter, Windows prefers the exact address). `kk` logs in by itself and can not check this; in the Rust version it does not log in any more.
+- A login that nobody ends stays in OpenBao, and in every backup, for 32 days. So `kk` logs out when it is done, and a login of a new client lives an hour at most.
 - OpenBao's lockout (five wrong passwords, then the right one is refused too for 15 minutes) is off: any program could shut KeyKnock out, and the passwords are random.
 - The hook checks the header `X-KeyKnock-Hook` against a secret generated at every start and
   passed to `bao.exe` in the environment: only the OpenBao that KeyKnock started can report.
@@ -92,6 +93,9 @@ look at: `App` is empty, and only "once" is offered.
 - History: question, answer and read have the same `RequestId`.
 
 ## Changes: a click instead of the owner password (`Changes.cs`)
+
+A yes is about the lines in the window. Rules are added to and taken from the list as it is at that moment, and a record or field somebody made while the
+question was open is not replaced. Closing KeyKnock waits until an allowed change is written.
 
 `kk set`, `kk import`, `kk ask add|remove` and `kk client set|remove` do not write to OpenBao. They POST a
 `ChangeOrder` (the changes with their values, reason, program, folder) to `/change` on the hook port, with the
