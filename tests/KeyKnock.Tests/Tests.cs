@@ -508,6 +508,85 @@ public sealed class SevenZipFactAttribute : FactAttribute
     public SevenZipFactAttribute() { if (SevenZip.Find() == null) Skip = "7-Zip is not installed"; }
 }
 
+public class HangingOpenBaoTests
+{
+    [System.Runtime.InteropServices.DllImport("ntdll.dll")] static extern int NtSuspendProcess(nint process);
+
+    /// <summary>The real hang can not be made at will: here the process stands still, so it takes connections and never answers.</summary>
+    static void Freeze(DataFolder data)
+    {
+        for (var end = DateTime.UtcNow.AddSeconds(30); DateTime.UtcNow < end; Thread.Sleep(5))
+            foreach (var p in System.Diagnostics.Process.GetProcessesByName("bao"))
+                using (p)
+                    if (ServerOf(data) == p.Id) { Assert.Equal(0, NtSuspendProcess(p.Handle)); return; }
+        Assert.Fail("no OpenBao to freeze");
+    }
+
+    static int ServerOf(DataFolder data) => CallerProgram.Pid(data.LoadSettings().Port);
+
+    [BaoFact]
+    public async Task OpenBao_that_does_not_answer_is_started_again()
+    {
+        var port = Setup.FreePort();
+        var settings = new Settings { Port = port, HookPort = port + 2, AnswerSeconds = 60 };
+        var data = new DataFolder(Path.Combine(Path.GetTempPath(), "keyknock-test-" + Guid.NewGuid().ToString("N")));
+        try
+        {
+            var key = await Setup.Run(data, settings, WithRealOpenBao.OwnerPassword, Phrase.New());
+            var host = new KeyKnockHost(data, settings, key);
+            await using (host)
+            {
+                var problems = new ConcurrentQueue<string>();
+                host.Problem += problems.Enqueue;
+                await host.Start();
+                using var owner = new BaoClient(settings.Address);
+                await owner.Login(Setup.OwnerUser, WithRealOpenBao.OwnerPassword);
+                await WithRealOpenBao.WriteWhenReady(owner, "acme/prod-db", "fake-prod-pass");
+                await Setup.WriteAskRules(owner, ["*/prod-*"]);
+                await host.ReloadAsk();
+
+                // a question that waits for the owner is not a hang
+                var asked = new TaskCompletionSource();
+                var answer = new TaskCompletionSource<Answer>();
+                host.Ask = _ => { asked.SetResult(); return answer.Task; };
+                using var client = new BaoClient(settings.Address);
+                await client.Login(Setup.DefaultClient, data.LoadSecret("client-default"));
+                var read = WithRealOpenBao.Read(client, "acme/prod-db");
+                await asked.Task;
+                Assert.True(await client.Answers(TimeSpan.FromSeconds(2)));
+                answer.SetResult(Answer.Once);
+                Assert.Equal("fake-prod-pass", await read);
+                Assert.Empty(problems);
+
+                // it hangs: started again, with the same store, and said once
+                var before = ServerOf(data);
+                Freeze(data);
+                Assert.False(await client.Answers(TimeSpan.FromSeconds(1)));
+                for (var end = DateTime.UtcNow.AddSeconds(60); problems.IsEmpty && DateTime.UtcNow < end;) await Task.Delay(100);
+                Assert.Contains("does not answer", Assert.Single(problems));
+                await Task.Delay(1500);
+                await host.Bao.WaitFor([200], TimeSpan.FromSeconds(30));
+                Assert.NotEqual(before, ServerOf(data));
+                host.Ask = _ => Task.FromResult(Answer.Once);
+                Assert.Equal("fake-prod-pass", await WithRealOpenBao.Read(client, "acme/prod-db"));
+                Assert.Single(problems);
+            }
+
+            // it hangs while KeyKnock starts: the start goes on with the next one
+            await using (var next = new KeyKnockHost(data, settings, key))
+            {
+                var start = next.Start();
+                await Task.Run(() => Freeze(data));
+                await start.WaitAsync(TimeSpan.FromSeconds(75));
+                Assert.Equal(["*/prod-*"], next.AskRules);
+                Assert.False(next.NeedsUpdate);
+            }
+        }
+        finally { await WithRealOpenBao.Delete(data.Root); }
+    }
+}
+
+/// <summary>In a class of its own to run in parallel.</summary>
 public class BrokenBackupWithRealOpenBao
 {
     [BaoFact]

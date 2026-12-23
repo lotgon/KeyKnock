@@ -69,13 +69,15 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings, Sto
         _server = new BaoServer(data, settings, _key.Seal, _hookSecret);
         _server.Crashed += code => Warn($"OpenBao stopped (exit code {code}), starting it again");
         _server.Start();
+        _ = WatchAnswers(_stop.Token);
         await Bao.WaitFor([200, 501], TimeSpan.FromSeconds(60), ct);
         var health = await Bao.Health(ct);
         Log.Info($"OpenBao is ready, health {health}");
         if (health == 200 && data.IsSetUp)
         {
-            await TryReloadAsk();
-            await CheckVersion();
+            for (var attempt = 1; ; attempt++)
+                try { await TryReloadAsk(); await CheckVersion(); break; }
+                catch (HttpRequestException) when (attempt < 3) { await Bao.WaitFor([200], TimeSpan.FromSeconds(60), ct); } // it hung and was started again
             if (NeedsUpdate) Log.Warn("The store was made by an older KeyKnock: changes need the update, reads work");
         }
         _ = WatchRules(_stop.Token);
@@ -119,6 +121,28 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings, Sto
                 if (!data.IsSetUp || await Bao.Health(ct) != 200) continue;
                 if (await TryReloadAsk()) { last = DateTime.UtcNow; pause = TimeSpan.FromSeconds(2); }
                 else pause = TimeSpan.FromSeconds(Math.Min(60, pause.TotalSeconds * 2));
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    /// <summary>OpenBao can hang (see aidoc/openbao-notes.md), and then nobody gets a secret until it is started again.</summary>
+    async Task WatchAnswers(CancellationToken ct)
+    {
+        const int limit = 3; // one late answer is normal, for example after the computer slept
+        using var bao = new BaoClient(settings.Address);
+        var missed = 0;
+        try
+        {
+            while (true)
+            {
+                if (missed == 0) await Task.Delay(TimeSpan.FromSeconds(5), ct);
+                if (!data.IsSetUp || await bao.Answers(TimeSpan.FromSeconds(10), ct)) { missed = 0; continue; } // the setup and a restore block it for a while
+                Log.Info($"OpenBao did not answer for 10 seconds ({++missed} of {limit})");
+                if (missed < limit) continue;
+                Warn("OpenBao does not answer, starting it again");
+                _server!.Restart();
+                missed = 0;
             }
         }
         catch (OperationCanceledException) { }
