@@ -43,7 +43,7 @@ pub use keepass_file::{Entry as KeePassEntry, read as read_keepass_file, write a
 pub use locks::{KeyLock, StoreKey, StoreLocks, phrase};
 pub use output_mask::OutputMask;
 pub use permission::{Permission, company};
-pub use questions::{Answer, ReadQuestion};
+pub use questions::{Answer, ReadQuestion, Waits};
 pub use readable_copy::ReadableCopy;
 pub use record::{SecretRef, matches};
 pub use recovery::RECOVERY_PHRASE;

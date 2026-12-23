@@ -24,7 +24,8 @@ use sha2::Sha256;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 /// A web page can not send this header, and another user of this computer can not read the key for it.
@@ -148,7 +149,9 @@ impl IntoResponse for Error {
 
 async fn read(State(host): State<Arc<Host>>, ConnectInfo(from): ConnectInfo<SocketAddr>, Json(wanted): Json<ReadRequest>) -> Result<Json<ReadOutcome>> {
     // a task of its own: when the program ends meanwhile, the question and its line in the history still come to an end
-    tokio::spawn(async move { host.read_for(&wanted.order, &wanted.secrets, from).await }).await?.map(Json)
+    let gone = CancellationToken::new();
+    let _here = gone.clone().drop_guard();
+    tokio::spawn(async move { host.read_for(&wanted.order, &wanted.secrets, from, gone).await }).await?.map(Json)
 }
 
 async fn check(State(host): State<Arc<Host>>, Json(wanted): Json<ReadRequest>) -> Result<Json<Vec<VarCheck>>> {
@@ -169,14 +172,34 @@ async fn rules(State(host): State<Arc<Host>>) -> Result<Json<Vec<String>>> {
     host.reload_rules().await.map(Json)
 }
 
+/// A program that waits until the changes of others are decided.
+struct InLine(Arc<Host>);
+
+impl InLine {
+    fn new(host: &Arc<Host>) -> InLine {
+        host.in_line.send_modify(|count| *count += 1);
+        InLine(host.clone())
+    }
+}
+
+impl Drop for InLine {
+    fn drop(&mut self) {
+        self.0.in_line.send_modify(|count| *count -= 1);
+    }
+}
+
 async fn change(State(host): State<Arc<Host>>, ConnectInfo(from): ConnectInfo<SocketAddr>, Json(wanted): Json<ChangeRequest>) -> Result<Json<ChangeOutcome>> {
     // who gives up while others are asked about does not get a window later
+    let in_line = InLine::new(&host);
     let turn = host.changing.clone().lock_owned().await;
+    drop(in_line);
+    let gone = CancellationToken::new();
+    let _here = gone.clone().drop_guard();
     tokio::spawn(async move {
         let _turn = turn;
         host.password_of(&wanted.order.client)?;
         let caller = host.find_door_caller(from).await?;
-        host.carry_out(&wanted.order, wanted.changes, &caller).await
+        host.carry_out(&wanted.order, wanted.changes, &caller, gone).await
     })
     .await?
     .map(Json)
@@ -239,19 +262,19 @@ impl Host {
         Ok(result)
     }
 
-    async fn read_for(self: &Arc<Self>, order: &Order, secrets: &[String], from: SocketAddr) -> Result<ReadOutcome> {
+    async fn read_for(self: &Arc<Self>, order: &Order, secrets: &[String], from: SocketAddr, gone: CancellationToken) -> Result<ReadOutcome> {
         let mut records: BTreeMap<String, Vec<SecretRef>> = BTreeMap::new();
         for secret in secrets {
             let secret: SecretRef = secret.parse()?;
             records.entry(secret.name.clone()).or_default().push(secret);
         }
         let mut bao = self.login_of(&order.client, &order.event(AccessKind::Read, "")).await?;
-        let outcome = self.read_with(&mut bao, order, &records, from).await;
+        let outcome = self.read_with(&mut bao, order, &records, from, gone).await;
         bao.logout().await; // whatever came of it: a login that is left behind stays in OpenBao for weeks
         outcome
     }
 
-    async fn read_with(self: &Arc<Self>, bao: &mut BaoClient, order: &Order, records: &BTreeMap<String, Vec<SecretRef>>, from: SocketAddr) -> Result<ReadOutcome> {
+    async fn read_with(self: &Arc<Self>, bao: &mut BaoClient, order: &Order, records: &BTreeMap<String, Vec<SecretRef>>, from: SocketAddr, gone: CancellationToken) -> Result<ReadOutcome> {
         let plain = |s: &SecretRef| format!("{}#{}", s.name, s.field);
 
         // what can not be read anyway is said before anybody is asked
@@ -275,24 +298,46 @@ impl Host {
         let decide = async |record: &String| {
             let e = order.event(AccessKind::Ask, record).by(&caller);
             let every_time = self.asks_every_time(record).await;
-            let kind = if !every_time && self.is_always(&e) { AccessKind::Allowed } else { self.decide(e.clone(), &asker, every_time).await? };
-            Ok::<_, Error>((e, kind))
+            let is_always = !every_time && self.is_always(&e);
+            let kind = if is_always { AccessKind::Allowed } else { self.decide(e.clone(), &asker, every_time, gone.clone()).await? };
+            Ok::<_, Error>((e, kind, is_always || kind == AccessKind::AllowedByGrant))
         };
+        let start = Instant::now();
         let mut decided = vec![];
         // more would not fit into one window: the next question comes when this one is allowed
         for some in records.keys().collect::<Vec<_>>().chunks(MOST_RECORDS) {
             decided.extend(try_join_all(some.iter().map(|record| decide(record))).await?);
-            if decided.iter().any(|(_, kind)| !may_pass(*kind)) {
+            if decided.iter().any(|(_, kind, _)| !may_pass(*kind)) {
                 break;
             }
         }
-        let refused: Vec<_> = decided.iter().filter(|(_, kind)| !may_pass(*kind)).map(|(e, kind)| (e.secret.clone(), *kind)).collect();
+        // while the owner thought about one record, the permission for another may have ended or been taken back
+        while decided.iter().all(|(_, kind, _)| may_pass(*kind)) {
+            let mut ended = vec![];
+            for (i, (e, _, by_permission)) in decided.iter().enumerate() {
+                if *by_permission && !self.has_permission(e).await {
+                    ended.push((i, e.secret.clone()));
+                }
+            }
+            ended.truncate(MOST_RECORDS);
+            if ended.is_empty() {
+                break;
+            }
+            let again = try_join_all(ended.iter().map(|(_, record)| decide(record))).await?;
+            ended.iter().zip(again).for_each(|((i, _), new)| decided[*i] = new);
+        }
+        let refused: Vec<_> = decided.iter().filter(|(_, kind, _)| !may_pass(*kind)).map(|(e, kind, _)| (e.secret.clone(), *kind)).collect();
         if !refused.is_empty() {
             return Ok(ReadOutcome::Refused(refused));
         }
 
+        // a login ends after an hour, and the owner may take longer
+        if start.elapsed() > Duration::from_secs(60) {
+            let fresh = self.login_of(&order.client, &order.event(AccessKind::Read, "")).await?;
+            std::mem::replace(bao, fresh).logout().await;
+        }
         let mut values = BTreeMap::new();
-        for (e, _) in decided {
+        for (e, _, _) in decided {
             let run = self.mark(bao, &e, [format!("secrets/data/{}", e.secret)]);
             let read = setup::read_secret(bao, &e.secret).await;
             drop(run);
@@ -331,7 +376,7 @@ impl Door {
             return Err(not_running()); // the first start makes the key
         }
         Ok(Door {
-            http: reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(600)).build()?,
+            http: reqwest::Client::builder().no_proxy().build()?, // no limit: the owner may take long to answer
             address: format!("http://127.0.0.1:{}", data.load_settings()?.hook_port),
             key: data.load_secret(DOOR_SECRET)?,
         })

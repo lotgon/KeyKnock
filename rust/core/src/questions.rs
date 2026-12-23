@@ -43,8 +43,20 @@ pub struct ReadQuestion {
     pub every_time: bool,
     /// The program is known and the store can keep a lasting permission.
     pub may_remember: bool,
+    pub waits: Waits,
     /// Closed when the question needs no answer any more. Dropped without an answer: no answer.
     pub reply: Reply<Answer>,
+}
+
+/// Those who wait for the answer. Each token is cancelled when its program has given up or ended.
+#[derive(Clone, Debug, Default)]
+pub struct Waits(pub Vec<CancellationToken>);
+
+impl Waits {
+    /// Nobody waits any more. The question stays: an answer that is remembered helps the next read.
+    pub fn is_over(&self) -> bool {
+        !self.0.is_empty() && self.0.iter().all(CancellationToken::is_cancelled)
+    }
 }
 
 type Given = (Answer, Option<DateTime<FixedOffset>>);
@@ -55,8 +67,20 @@ struct Batch {
     app: String,
     every_time: bool,
     reads: Mutex<Vec<AccessEvent>>,
+    waits: Mutex<Waits>,
     given: watch::Sender<Option<Given>>,
     settled: CancellationToken,
+}
+
+impl Batch {
+    /// Closes a question that nobody waits for any more.
+    fn give_way(&self) -> bool {
+        let gives = !self.settled.is_cancelled() && self.waits.lock().unwrap().is_over();
+        if gives {
+            self.settled.cancel();
+        }
+        gives
+    }
 }
 
 #[derive(Default)]
@@ -100,17 +124,23 @@ impl Host {
         self.questions.permissions.lock().unwrap().iter().any(|p| p.until.is_none() && p.covers(e))
     }
 
+    /// Covered without a click, now.
+    pub(crate) async fn has_permission(&self, e: &AccessEvent) -> bool {
+        let every_time = self.asks_every_time(&e.secret).await;
+        self.for_an_hour(e).is_some() || !every_time && self.is_always(e)
+    }
+
     fn for_an_hour(&self, e: &AccessEvent) -> Option<DateTime<FixedOffset>> {
         self.questions.permissions.lock().unwrap().iter().filter(|p| p.covers(e)).filter_map(|p| p.until).max()
     }
 
     /// Records the question and the answer. An error means that this could not be recorded, so: no.
-    /// `asker`: reads with the same one that come at the same moment are one question.
-    pub(crate) async fn decide(self: &Arc<Self>, request: AccessEvent, asker: &str, every_time: bool) -> Result<AccessKind> {
+    /// `asker`: reads with the same one that come at the same moment are one question. `gone`: cancelled when it waits no more.
+    pub(crate) async fn decide(self: &Arc<Self>, request: AccessEvent, asker: &str, every_time: bool, gone: CancellationToken) -> Result<AccessKind> {
         if let Some(until) = self.for_an_hour(&request) {
             return self.record(AccessEvent { until: Some(until), ..request.now(AccessKind::AllowedByGrant) });
         }
-        let mut given = self.ask_together(request.clone(), asker, every_time); // first: writing the history takes a while when many reads come at once
+        let mut given = self.ask_together(request.clone(), asker, every_time, gone); // first: writing the history takes a while when many reads come at once
         self.record(request.clone())?;
         let (answer, until) = given.wait_for(Option::is_some).await.map_or(NOTHING, |given| given.unwrap_or(NOTHING));
         let kind = match answer {
@@ -121,7 +151,7 @@ impl Host {
         self.record(AccessEvent { until, always: answer == Answer::Always, ..request.now(kind) })
     }
 
-    fn ask_together(self: &Arc<Self>, request: AccessEvent, asker: &str, every_time: bool) -> watch::Receiver<Option<Given>> {
+    fn ask_together(self: &Arc<Self>, request: AccessEvent, asker: &str, every_time: bool, gone: CancellationToken) -> watch::Receiver<Option<Given>> {
         let key = format!("{}|{every_time}|{asker}", request.who);
         let mut waiting = self.questions.waiting.lock().unwrap();
         let too_many = match waiting.collecting.get(&key) {
@@ -131,8 +161,15 @@ impl Host {
                 records.len() >= MOST_RECORDS && !records.contains(&request.secret)
             }
             None => {
-                let all = || waiting.collecting.values().chain(&waiting.open);
-                all().count() >= MOST_QUESTIONS || all().filter(|b| b.app == request.app).count() >= MOST_OF_A_PROGRAM
+                let all = || waiting.collecting.values().chain(&waiting.open).filter(|b| !b.settled.is_cancelled());
+                let of_it = || all().filter(|b| b.app == request.app);
+                // the program gave up and asks for the same again: one question is enough
+                let is_same = |b: &&Arc<Batch>| b.reads.lock().unwrap().iter().any(|r| (&r.who, &r.secret) == (&request.who, &request.secret));
+                // only what is on the screen: the others still take reads
+                let open = || waiting.open.iter();
+                open().filter(|b| b.app == request.app).filter(is_same).for_each(|b| _ = b.give_way());
+                of_it().count() >= MOST_OF_A_PROGRAM && !open().any(|b| b.app == request.app && b.give_way())
+                    || all().count() >= MOST_QUESTIONS && !open().any(|b| b.give_way())
             }
         };
         if too_many {
@@ -140,7 +177,7 @@ impl Host {
             return watch::Sender::new(Some(NOTHING)).subscribe();
         }
         let batch = waiting.collecting.entry(key.clone()).or_insert_with(|| {
-            let batch = Arc::new(Batch { app: request.app.clone(), every_time, reads: Mutex::default(), given: watch::Sender::new(None), settled: CancellationToken::new() });
+            let batch = Arc::new(Batch { app: request.app.clone(), every_time, reads: Mutex::default(), waits: Mutex::default(), given: watch::Sender::new(None), settled: CancellationToken::new() });
             let (host, mine) = (self.clone(), batch.clone());
             tokio::spawn(async move {
                 // whatever happens in it, the reads that wait get an answer
@@ -157,6 +194,7 @@ impl Host {
             batch
         });
         batch.reads.lock().unwrap().push(request);
+        batch.waits.lock().unwrap().0.push(gone);
         batch.given.subscribe()
     }
 
@@ -183,10 +221,11 @@ impl Host {
             records.sort();
             records.dedup();
             let (reply, replied) = Reply::new();
-            self.ui.ask(ReadQuestion { event: first.clone(), records, every_time: batch.every_time, may_remember: known && self.may_remember(), reply });
+            let waits = batch.waits.lock().unwrap().clone();
+            self.ui.ask(ReadQuestion { event: first.clone(), records, every_time: batch.every_time, may_remember: known && self.may_remember(), waits, reply });
             tokio::select! {
                 replied = replied => answer = replied.unwrap_or(Answer::NoAnswer),
-                _ = tokio::time::sleep(self.answer_time()) => {}
+                _ = self.time_is_up() => {}
                 _ = batch.settled.cancelled() => {}
             }
         }
@@ -302,7 +341,10 @@ impl Host {
     }
 
     /// A little more than the window has, so that a click in the last second counts.
-    pub(crate) fn answer_time(&self) -> Duration {
-        Duration::from_secs(self.settings.answer_seconds + 5)
+    pub(crate) async fn time_is_up(&self) {
+        match self.settings.answer_seconds {
+            0 => std::future::pending().await,
+            seconds => tokio::time::sleep(Duration::from_secs(seconds + 5)).await,
+        }
     }
 }

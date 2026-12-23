@@ -94,6 +94,8 @@ pub struct Host {
     pub(crate) running: Mutex<HashMap<String, Running>>,
     /// One change at a time: a program can not cover the screen with windows, and nothing changes behind an open question.
     pub(crate) changing: Arc<tokio::sync::Mutex<()>>,
+    /// How many wait for `changing`.
+    pub(crate) in_line: tokio::sync::watch::Sender<usize>,
 
     /// Held while the owner's password is written to OpenBao and to the locks; closing KeyKnock waits for it.
     pub(crate) locking: tokio::sync::Mutex<()>,
@@ -131,6 +133,7 @@ impl Host {
             questions: Questions::default(),
             running: Mutex::default(),
             changing: Default::default(),
+            in_line: Default::default(),
             locking: Default::default(),
             recovering: AtomicBool::new(false),
             backup: Mutex::new(BackupState::load(data)?),
@@ -318,10 +321,10 @@ impl Host {
     // ---- the audit hook ----------------------------------------------------------------------------
 
     /// The answer to one report. `Err`: it could not be recorded, so OpenBao must refuse the request.
-    async fn take_report(self: Arc<Self>, record: Value) -> Result<StatusCode> {
+    async fn take_report(self: Arc<Self>, record: Value, gone: CancellationToken) -> Result<StatusCode> {
         // Before the request runs: may it, or does the owner have to allow it?
         if let Some((request, verdict)) = Reported::upcoming(&record) {
-            let may = self.may_run(request, verdict).await?;
+            let may = self.may_run(request, verdict, gone).await?;
             return Ok(if may { StatusCode::OK } else { StatusCode::FORBIDDEN });
         }
         // After it: what happened.
@@ -365,7 +368,7 @@ impl Host {
         Ok(StatusCode::OK)
     }
 
-    async fn may_run(self: &Arc<Self>, request: Reported, verdict: Verdict) -> Result<bool> {
+    async fn may_run(self: &Arc<Self>, request: Reported, verdict: Verdict, gone: CancellationToken) -> Result<bool> {
         let own = self.running.lock().unwrap().get(&request.change).is_some_and(|r| r.paths.contains(&request.path));
         let refuse = match verdict {
             Verdict::Pass => return Ok(true),
@@ -398,13 +401,13 @@ impl Host {
         let decision = {
             let mut asked = self.asked.lock().unwrap();
             if asked.len() > 2000 {
-                asked.clear();
+                asked.retain(|_, decision| decision.peek().is_none()); // OpenBao asks about an open one again
             }
             let host = self.clone();
             let start = || {
                 async move {
                     let asker = caller.pid.map_or(format!("{:?}", request.client), |pid| pid.to_string());
-                    let kind = if refuse { host.refuse(e) } else { host.decide(e, &asker, every_time).await };
+                    let kind = if refuse { host.refuse(e) } else { host.decide(e, &asker, every_time, gone).await };
                     kind.inspect_err(|x| log::error("A decision could not be recorded", x)).ok()
                 }
                 .boxed()
@@ -541,7 +544,9 @@ async fn audit(State(host): State<Arc<Host>>, Extension(IsCopy(is_copy)): Extens
         let Ok(record) = serde_json::from_str(line) else { return StatusCode::BAD_REQUEST };
         // a task of its own: when OpenBao gives up, the question and its line in the history still come to an end
         let host = host.clone();
-        let answer = tokio::spawn(async move { if is_copy { host.take_report_of_copy(&record) } else { host.take_report(record).await } }).await;
+        let gone = CancellationToken::new();
+        let _here = gone.clone().drop_guard();
+        let answer = tokio::spawn(async move { if is_copy { host.take_report_of_copy(&record) } else { host.take_report(record, gone).await } }).await;
         match answer {
             Ok(Ok(StatusCode::OK)) => {}
             Ok(Ok(refused)) => return refused,

@@ -3,7 +3,7 @@
 use crate::texts::{self, Tone};
 use crate::{look, windows::Window};
 use eframe::egui::{self, Button, Grid, Key, RichText, ScrollArea, Ui, ViewportCommand};
-use keyknock_core::{Answer, ChangeQuestion, ReadQuestion, company};
+use keyknock_core::{Answer, ChangeQuestion, ReadQuestion, Waits, company};
 use std::time::{Duration, Instant};
 
 /// A window that comes up under the mouse must not take a click that was meant for something else.
@@ -20,21 +20,39 @@ pub fn closed(ctx: &egui::Context) {
 
 /// The time a question has been on the screen.
 struct Clock {
+    /// 0: the question waits until it is answered.
     seconds: u64,
     shown: Option<Instant>,
+    is_over: bool,
 }
 
 impl Clock {
     /// How long nothing has changed for the owner's mouse, and the seconds left. Draws the window again when one of them matters.
-    fn tick(&mut self, ui: &Ui) -> (Duration, u64) {
+    fn tick(&mut self, ui: &Ui, waits: Option<&Waits>) -> (Duration, Option<u64>) {
         if self.shown.is_none() {
             ui.ctx().send_viewport_cmd(ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
+        }
+        if !self.is_over && waits.is_some_and(Waits::is_over) {
+            self.is_over = true;
+            closed(ui.ctx()); // the text about it moves the buttons
         }
         let shown = self.shown.get_or_insert_with(Instant::now).elapsed();
         let closed: Option<Instant> = ui.ctx().data(|d| d.get_temp(last_closed()));
         let calm = closed.map_or(shown, |c| shown.min(c.elapsed()));
         ui.ctx().request_repaint_after(if calm < TOO_SOON { TOO_SOON - calm } else { Duration::from_millis(500) });
-        (calm, Duration::from_secs(self.seconds).saturating_sub(shown).as_millis().div_ceil(1000) as u64)
+        let left = || Duration::from_secs(self.seconds).saturating_sub(shown).as_millis().div_ceil(1000) as u64;
+        (calm, (self.seconds > 0).then(left))
+    }
+
+    fn new(seconds: u64) -> Clock {
+        Clock { seconds, shown: None, is_over: false }
+    }
+}
+
+fn until(left: Option<u64>) -> String {
+    match left {
+        Some(left) => format!("No answer in {left} s means no."),
+        None => "This waits for your answer. Closing it means no.".into(),
     }
 }
 
@@ -42,8 +60,8 @@ impl Clock {
 /// presses it too.
 fn choices<T: Copy>(ui: &mut Ui, choices: &[(String, T)], calm: Duration) -> Option<T> {
     let mut chosen = None;
-    let width = (ui.available_width() - 20.0) / 2.0;
-    Grid::new("choices").num_columns(2).spacing([20.0, 10.0]).show(ui, |ui| {
+    let width = (ui.available_width() - 10.0) / 2.0;
+    Grid::new("choices").num_columns(2).spacing([10.0, 10.0]).show(ui, |ui| {
         for (i, (text, choice)) in choices.iter().enumerate() {
             let may = i == 0 || calm >= TOO_SOON;
             let button = ui.add_enabled(may, Button::new(text).truncate().min_size(egui::vec2(width, 40.0)));
@@ -90,7 +108,7 @@ impl Ask {
         if !question.every_time && question.may_remember {
             choices.push((format!("Always allow {these}"), Answer::Always));
         }
-        Ask { question: Some(question), choices, clock: Clock { seconds, shown: None } }
+        Ask { question: Some(question), choices, clock: Clock::new(seconds) }
     }
 
     pub fn title(question: &ReadQuestion) -> String {
@@ -100,10 +118,14 @@ impl Ask {
 }
 
 impl Window for Ask {
+    fn is_over(&self) -> bool {
+        self.question.as_ref().is_none_or(|q| q.reply.is_closed())
+    }
+
     fn show(&mut self, ui: &mut Ui) -> bool {
-        let (calm, left) = self.clock.tick(ui);
+        let (calm, left) = self.clock.tick(ui, self.question.as_ref().map(|q| &q.waits));
         let Some(question) = &self.question else { return false };
-        if left == 0 || question.reply.is_closed() {
+        if left == Some(0) || question.reply.is_closed() {
             return false; // no answer, or it needs none any more
         }
         let (e, records) = (&question.event, &question.records);
@@ -126,6 +148,10 @@ impl Window for Ask {
         if e.go_between && !e.app.is_empty() {
             look::problem(ui, format!("KeyKnock can not see which program is behind {app}. A permission holds for everything that is started through it."));
         }
+        let is_over = self.clock.is_over;
+        if is_over {
+            look::problem(ui, format!("{app} does not wait any more. Only an answer that is kept helps it, when it asks again."));
+        }
         ui.add_space(4.0);
         let chosen = choices(ui, &self.choices, calm);
         ui.add_space(4.0);
@@ -139,7 +165,7 @@ impl Window for Ask {
                  A program of your account can pretend to be another one."
             )
         };
-        look::hint(ui, format!("{about} No answer in {left} s means no."));
+        look::hint(ui, format!("{about} {}", until(left)));
         match chosen {
             None => true,
             Some(answer) => {
@@ -158,7 +184,7 @@ pub struct AskChange {
 
 impl AskChange {
     pub fn new(question: ChangeQuestion, seconds: u64) -> AskChange {
-        AskChange { question: Some(question), clock: Clock { seconds, shown: None } }
+        AskChange { question: Some(question), clock: Clock::new(seconds) }
     }
 
     pub fn title(question: &ChangeQuestion) -> String {
@@ -167,10 +193,14 @@ impl AskChange {
 }
 
 impl Window for AskChange {
+    fn is_over(&self) -> bool {
+        self.question.as_ref().is_none_or(|q| q.reply.is_closed())
+    }
+
     fn show(&mut self, ui: &mut Ui) -> bool {
-        let (calm, left) = self.clock.tick(ui);
+        let (calm, left) = self.clock.tick(ui, self.question.as_ref().map(|q| &q.waits));
         let Some(question) = &self.question else { return false };
-        if left == 0 || question.reply.is_closed() {
+        if left == Some(0) || question.reply.is_closed() {
             return false;
         }
         let lines = &question.lines;
@@ -193,11 +223,14 @@ impl Window for AskChange {
         if lines.iter().any(|l| l.weakens) {
             look::problem(ui, "The red lines weaken the protection: a program gets more, or you are asked less.");
         }
+        if self.clock.is_over {
+            look::problem(ui, format!("{} does not wait any more. Allowed, the change is still made.", texts::app_name(&question.event.app)));
+        }
         ui.add_space(4.0);
         let allow = if lines.len() == 1 { "Allow" } else { "Allow all of these" };
         let chosen = choices(ui, &[("Deny".into(), false), (allow.into(), true)], calm);
         ui.add_space(4.0);
-        look::hint(ui, format!("KeyKnock then does exactly this, once. Values are not shown. No answer in {left} s means no."));
+        look::hint(ui, format!("KeyKnock then does exactly this, once. Values are not shown. {}", until(left)));
         match chosen {
             None => true,
             Some(answer) => {

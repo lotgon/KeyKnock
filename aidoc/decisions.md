@@ -42,7 +42,7 @@ Do not reopen these without a new fact. When a decision changes, edit the line a
 | A program is known by its file name and signer, without a signature by its path | A name from the client is a claim; the path of a program that updates itself changes with every version, and the owner would be asked again after each update |
 | No learning period for a store in use: it simply asks, but one question for all records a run needs | A period in which everything passes would be remembered as "allowed" without anybody having decided it. The projects in use have few records, so there are few questions |
 | Programs go through a door of KeyKnock's own, `kk` → KeyKnock → OpenBao (issue 37) | The audit hook works only in an OpenBao that KeyKnock starts; nobody can ask for it on a foreign server. KeyKnock then holds the login, so programs never get a token. For the local store the hook can stay as a second lock against programs that go around the door. It is built in the Rust version (owner, 2026-12-23) |
-| Default answer time 60 s | A hold of 70 s was tested; longer was not |
+| A question waits until it is answered, at the lower right (Rust version) | The owner wants to be able to ignore it for a while (2026-12-23). Refused after a time only in other modes, which may come later. The C# version has 60 s and the middle of the screen |
 | Name KeyKnock, public repository, MIT licence | The owner's choice |
 | Tasks are GitHub issues; knowledge for the AI is in `aidoc/` | The owner starts a new chat with only an issue number |
 

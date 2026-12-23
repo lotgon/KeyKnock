@@ -13,7 +13,9 @@ pub struct Settings {
     /// Where KeyKnock itself listens: OpenBao's audit reports and the door for programs.
     pub hook_port: u16,
     pub bao_path: PathBuf,
-    /// How long a question waits for the owner.
+    /// How long a question waits for the owner. 0: until there is an answer. Not the name of the C# version, which always
+    /// had a limit and wrote it into every store.
+    #[serde(rename = "QuestionSeconds")]
     pub answer_seconds: u64,
     /// No windows while a program fills the whole screen; questions then get no answer.
     pub quiet_in_full_screen: bool,
@@ -21,7 +23,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { port: 8200, hook_port: 8202, bao_path: PathBuf::new(), answer_seconds: 60, quiet_in_full_screen: true }
+        Settings { port: 8200, hook_port: 8202, bao_path: PathBuf::new(), answer_seconds: 0, quiet_in_full_screen: true }
     }
 }
 

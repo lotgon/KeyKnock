@@ -41,12 +41,12 @@ Last updated: 2026-12-23. Update this file in the same commit as the work.
 
 `dotnet test` with `KEYKNOCK_BAO` set: 107 tests pass (2026-12-23, with files written by the Rust version).
 
-**The Rust version** (`rust/`, not in use yet, see [rust.md](rust.md)): the core, 43 tests pass with `KEYKNOCK_BAO` set (Windows, 2026-12-23), 13 of them with a real OpenBao: first read
+**The Rust version** (`rust/`, not in use yet, see [rust.md](rust.md)): the core, 45 tests pass with `KEYKNOCK_BAO` set (Windows, 2026-12-23), 13 of them with a real OpenBao: first read
 and permissions, the door, changes, attacks around it, a frozen OpenBao, backups and their check, the KeePass copy (read by the `keepass` crate too), the phrase,
 closing in the middle of the work. One store was used by both versions in turn: made by C#, opened and changed by Rust, opened again by C#, and each restored a backup
 of the other. `kk`: 9 more tests, three of them run it as a program of its own against a real KeyKnock and OpenBao (every command, exit codes, masked output, import, setup and
 restore). By hand on Windows: the first setup with typed words that do not show, Ctrl+C while typing, output that is not UTF-8,
-`kk run` without any console, the window of Git Bash. The tray and the windows (`rust/tray`): 18 tests, the windows drawn without a screen and seen as pictures, light
+`kk run` without any console, the window of Git Bash. The tray and the windows (`rust/tray`): 20 tests, the windows drawn without a screen and seen as pictures, light
 and dark; the program itself on made-up data. "Do not disturb" is new and only in this version. What was not tried is listed in [rust.md](rust.md).
 
 ## Never verified
@@ -56,7 +56,7 @@ and dark; the program itself on made-up data. "Do not disturb" is new and only i
 - The question window, the history window, the tray menu items, "Start with Windows" (issue 2
   was paused by the owner after the corner window; issue 12 is done, so it can resume). The folder
   in the corner, question and history windows was added in issue 12 and nobody has seen it yet.
-- A question that waits longer than 70 seconds.
+- A question that waits longer than two minutes, for example over a night.
 - A long run (days), sleep and wake of the PC, several questions at once from different clients.
 - OpenBao versions other than 2.7.4.
 

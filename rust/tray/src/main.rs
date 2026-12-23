@@ -351,7 +351,7 @@ impl eframe::App for App {
         }
         if !is_quiet {
             self.quiet.over().iter().for_each(|text| self.corner.note(text));
-            self.corner.draw(ctx);
+            self.corner.draw(ctx, self.windows.has_questions());
         }
         // has a game begun over what is on the screen, or is it over?
         if if is_quiet { self.quiet.is_waiting() } else { self.windows.has_questions() || !self.corner.is_empty() } {

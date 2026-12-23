@@ -190,7 +190,7 @@ Administrators, SYSTEM.
 | Path | What |
 |---|---|
 | `keyknock.log` | KeyKnock's own log (`Log.cs`): start (version, path, data folder and whether it came from `KEYKNOCK_DATA`), OpenBao start and exits, hook port, ask rules loaded or not, setup window steps, every unhandled exception with its stack. Never a value. Over 2 MB it is moved to `keyknock.log.old` at start. **Read it first when the owner reports a problem.** |
-| `settings.json` | port (8200), hook port (port + 2), path of `bao.exe`, answer time in seconds (60). Start-up settings only: rules about access are in OpenBao |
+| `settings.json` | port (8200), hook port (port + 2), path of `bao.exe`, answer time in seconds (60; the Rust version has `QuestionSeconds` instead, 0: no limit). Start-up settings only: rules about access are in OpenBao |
 | `clients.json` | client name → list of records it may read (`default` → `*`) |
 | `keys\lock.bin`, `keys\tray.bin`, `keys\client-<name>.bin`, `keys\open.bin` | the locks of the store (see above), password of the tray user, password of each client; encrypted with DPAPI for the Windows user. `seal.bin` only in a store without a phrase |
 | `backup.json` | backup folder, last backup, last check, last error. No key |
@@ -287,7 +287,7 @@ is `docs/from-env-files.md`; the text for AI agents is `docs/for-ai-agents.md`.
   owner's choice), up to 5 rows, hides after 10 s or on click. A row: the record, then account, what
   happened, program and the last part of the folder. Colours: green read/allowed, amber ask/change,
   red denied/refused.
-- **Question window**: centre, topmost, countdown; shows account, program, folder and reason; buttons
+- **Question window** (the Rust version differs, see `rust.md`): centre, topmost, countdown; shows account, program, folder and reason; buttons
   Deny (default), Allow once, Allow this record for 1 hour, Allow all of `acme/*` for 1 hour. No click
   within the answer time = no answer = refused.
 - **History window**: newest first, with a text filter; columns include program and folder.
