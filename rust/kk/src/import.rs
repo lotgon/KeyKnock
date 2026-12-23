@@ -3,7 +3,6 @@
 use crate::{PROJECT_FILE, Result, change, door, options::Options, order, say, usage, waiting};
 use keyknock_core::*;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::io::Write;
 use std::path::Path;
 use zeroize::Zeroizing;
 
@@ -24,15 +23,34 @@ pub async fn command(o: Options) -> Result<i32> {
     }
     let text = Zeroizing::new(fs_err::read_to_string(&source)?);
 
+    let unclear = unclear_env_lines(&text);
+    if !unclear.is_empty() {
+        return Err(usage(format!(
+            "nothing was changed, {} has values that can not be moved safely:\n  {}\n\
+             Store such a value yourself through a pipe into 'kk set <company/service>', take it out of the file, and import the rest.",
+            source.display(),
+            unclear.join("\n  ")
+        )));
+    }
+
     let stored = Stored::read(&o).await?;
     let plan = Plan::new(&text, to, &stored);
     if !plan.problems.is_empty() {
         return Err(usage(format!("nothing was changed:\n{}\nTry it with --to {to}/<project or account>, or rename the variables.", plan.problems.join("\n"))));
     }
-    if !plan.changes.is_empty() {
-        change(&o, "kk import", &plan.changes).await?;
+    // written before the owner is asked: afterwards only the name can go wrong
+    let mut new = target.clone().into_os_string();
+    new.push(".new");
+    let new = Path::new(&new);
+    fs_err::write(new, &plan.text)?;
+    if !plan.changes.is_empty()
+        && let Err(stop) = change(&o, "kk import", &plan.changes).await
+    {
+        let _ = fs_err::remove_file(new);
+        return Err(stop);
     }
-    write_new(&target, &plan.text).map_err(|x| usage(format!("the records are stored, but {x}\nRun the same command again: it finds the values and writes the file.")))?;
+    let named = if target.exists() { Err(std::io::ErrorKind::AlreadyExists.into()) } else { std::fs::rename(new, &target) };
+    named.map_err(|x| usage(format!("the records are stored, but the file could not get its name {}: {x}\nIt is complete, rename it: {}", target.display(), new.display())))?;
 
     say(plan.report.join("\n"));
     if !stored.not_compared.is_empty() {
@@ -43,10 +61,6 @@ pub async fn command(o: Options) -> Result<i32> {
     say("Rename records to company/service#field where you like (kk set, then edit the file).");
     say(format!("Check the project with 'kk vars' and 'kk run -- <program>', then delete {} yourself.", source.display()));
     Ok(0)
-}
-
-fn write_new(file: &Path, text: &str) -> std::io::Result<()> {
-    fs_err::File::create_new(file)?.write_all(text.as_bytes())
 }
 
 /// What the store has already.
@@ -73,21 +87,20 @@ impl Stored {
             }
             stored.names.insert(record.name);
         }
-        // one question for as many as KeyKnock takes. Without the owner's yes the import goes on, only without sharing.
-        let mut allowed = true;
-        for some in compare.chunks(MOST_RECORDS) {
-            let fields: Vec<_> = some.iter().flat_map(|r| r.fields.iter().map(move |f| format!("{}#{f}", r.name))).collect();
-            // a field with an odd name can not be asked for
-            let fields: Vec<_> = fields.into_iter().filter(|f| f.parse::<SecretRef>().is_ok()).collect();
-            let outcome = if allowed && !fields.is_empty() { Some(waiting(door.read(&order, &fields)).await?) } else { None };
-            if let Some(ReadOutcome::Values(values)) = outcome {
+        // a field with an odd name can not be asked for
+        let fields = compare.iter().flat_map(|r| r.fields.iter().map(move |f| format!("{}#{f}", r.name)));
+        let fields: Vec<_> = fields.filter(|f| f.parse::<SecretRef>().is_ok()).collect();
+        if fields.is_empty() {
+            return Ok(stored);
+        }
+        match waiting(door.read(&order, &fields)).await? {
+            ReadOutcome::Values(values) => {
                 for (name, value) in values {
                     stored.values.entry(value.to_string()).or_insert(name.parse()?);
                 }
-            } else {
-                allowed = false;
-                stored.not_compared.extend(some.iter().map(|r| r.name.clone()));
             }
+            // without the owner's yes the import goes on, only without sharing
+            _ => stored.not_compared.extend(compare.into_iter().map(|r| r.name)),
         }
         Ok(stored)
     }

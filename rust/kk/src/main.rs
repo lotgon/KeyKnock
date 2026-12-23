@@ -318,7 +318,7 @@ async fn set(o: Options) -> Result<i32> {
     let name = full_name(&secret);
     let value = if let Some(variable) = o.get("--from-env") {
         Zeroizing::new(std::env::var(variable).map_err(|_| usage(format!("no environment variable {variable}, nothing stored")))?)
-    } else if std::io::stdin().is_terminal() {
+    } else if typed::is_possible()? {
         door()?.rules().await?; // before the owner types: does KeyKnock run at all?
         typed::hidden(&format!("Value of {name}: ")).await?
     } else {
@@ -425,7 +425,7 @@ async fn first_setup(o: Options) -> Result<i32> {
         return Err(usage(format!("KeyKnock is already set up in {}", data.root().display())));
     }
     let mut settings = data.load_settings()?;
-    settings.bao_path = setup::find_bao(Some(o.get("--bao").map_or(&*settings.bao_path, Path::new))).map_err(usage)?;
+    settings.bao_path = setup::find_bao(Some(o.get("--bao").map_or(&*settings.bao_path, Path::new)))?;
     if let Some(port) = o.get("--port") {
         settings.port = port.parse().ok().filter(|p| (1024..=65000).contains(p)).ok_or_else(|| usage(format!("--port {port}: use a number from 1024 to 65000")))?;
         settings.hook_port = settings.port + 2;
@@ -435,14 +435,14 @@ async fn first_setup(o: Options) -> Result<i32> {
         Some(phrase) => phrase,
         None => new_phrase().await?,
     };
-    setup::run(&data, &settings, &phrase).await.map_err(usage)?;
+    setup::run(&data, &settings, &phrase).await?;
     say("\nDone. Now start KeyKnock and add records:  kk set acme/jira-viewer#password\nThen switch on the backups: \"Settings...\" in the menu of the KeyKnock icon.");
     Ok(0)
 }
 
 async fn new_phrase() -> Result<Zeroizing<String>> {
     // both: the phrase must be seen by a person, and not land in a file
-    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+    if !typed::is_possible()? || !std::io::stdout().is_terminal() {
         return Err(usage("no console to show the recovery phrase"));
     }
     let phrase = phrase::generate();
@@ -466,10 +466,10 @@ async fn restore(o: Options) -> Result<i32> {
     }
     let phrase = match given_phrase() {
         Some(phrase) => phrase,
-        None if !std::io::stdin().is_terminal() => return Err(usage("no console to ask for the recovery phrase")),
+        None if !typed::is_possible()? => return Err(usage("no console to ask for the recovery phrase")),
         None => typed::hidden("Recovery phrase: ").await?,
     };
-    setup::restore(&data, o.get("--bao").map(Path::new), Path::new(&o.positional[0]), &phrase).await.map_err(usage)?;
+    setup::restore(&data, o.get("--bao").map(Path::new), Path::new(&o.positional[0]), &phrase).await?;
     say(format!("Restored into {}. Now start KeyKnock.", data.root().display()));
     Ok(0)
 }

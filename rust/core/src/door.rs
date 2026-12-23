@@ -245,9 +245,6 @@ impl Host {
             let secret: SecretRef = secret.parse()?;
             records.entry(secret.name.clone()).or_default().push(secret);
         }
-        if records.len() > MOST_RECORDS {
-            return Err(Error::BadInput(format!("more than {MOST_RECORDS} records at once")));
-        }
         let mut bao = self.login_of(&order.client, &order.event(AccessKind::Read, "")).await?;
         let outcome = self.read_with(&mut bao, order, &records, from).await;
         bao.logout().await; // whatever came of it: a login that is left behind stays in OpenBao for weeks
@@ -281,7 +278,14 @@ impl Host {
             let kind = if !every_time && self.is_always(&e) { AccessKind::Allowed } else { self.decide(e.clone(), &asker, every_time).await? };
             Ok::<_, Error>((e, kind))
         };
-        let decided = try_join_all(records.keys().map(decide)).await?;
+        let mut decided = vec![];
+        // more would not fit into one window: the next question comes when this one is allowed
+        for some in records.keys().collect::<Vec<_>>().chunks(MOST_RECORDS) {
+            decided.extend(try_join_all(some.iter().map(|record| decide(record))).await?);
+            if decided.iter().any(|(_, kind)| !may_pass(*kind)) {
+                break;
+            }
+        }
         let refused: Vec<_> = decided.iter().filter(|(_, kind)| !may_pass(*kind)).map(|(e, kind)| (e.secret.clone(), *kind)).collect();
         if !refused.is_empty() {
             return Ok(ReadOutcome::Refused(refused));
@@ -334,19 +338,22 @@ impl Door {
     }
 
     async fn call<T: DeserializeOwned>(&self, what: &str, body: &impl Serialize) -> Result<T> {
-        let failed = |x: reqwest::Error| if x.is_connect() { not_running() } else { x.into() };
+        let failed = |x: reqwest::Error| match x.is_connect() {
+            true => not_running(),
+            false => Error::Connection(format!("KeyKnock stopped answering, its history says what was done ({})", Error::from(x))),
+        };
         let question = new_password();
         let hello = self.http.post(format!("{}/hello", self.address)).timeout(Duration::from_secs(10)).body(question.to_string());
-        let answer = hello.send().await.map_err(failed)?.bytes().await?;
+        let answer = hello.send().await.map_err(failed)?.bytes().await.map_err(failed)?;
         if !same(&answer, proof(&self.key, &question).as_bytes()) {
             return Err(Error::State(format!("another program than KeyKnock answers at {}", self.address)));
         }
         let request = self.http.post(format!("{}/{what}", self.address)).header(DOOR_HEADER, self.key.as_str()).json(body);
         let response = request.send().await.map_err(failed)?;
         match response.status() {
-            StatusCode::OK => Ok(response.json().await?),
-            StatusCode::BAD_REQUEST => Err(Error::BadInput(response.text().await?)),
-            _ => Err(Error::State(response.text().await?)),
+            StatusCode::OK => response.json().await.map_err(failed),
+            StatusCode::BAD_REQUEST => Err(Error::BadInput(response.text().await.map_err(failed)?)),
+            _ => Err(Error::State(response.text().await.map_err(failed)?)),
         }
     }
 

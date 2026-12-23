@@ -16,7 +16,7 @@ const TOGETHER_AT_MOST: Duration = Duration::from_millis(1500);
 const GRANT: TimeDelta = TimeDelta::hours(1);
 
 /// More than the owner can look through: the rest is refused without a question.
-pub const MOST_RECORDS: usize = 50;
+pub(crate) const MOST_RECORDS: usize = 50;
 /// Questions at the same time, of one program and of all: nobody can cover the screen with windows.
 const MOST_OF_A_PROGRAM: usize = 5;
 const MOST_QUESTIONS: usize = 20;

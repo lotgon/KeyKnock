@@ -80,6 +80,34 @@ pub fn rewrite_env(text: &str, mut replace: impl FnMut(&EnvLine) -> Option<Strin
     output.trim_end_matches('\n').to_owned() + "\n"
 }
 
+/// Lines whose value can not be moved safely. They are named by number only: such a line may be a part of a secret.
+pub fn unclear_env_lines(text: &str) -> Vec<String> {
+    let mut result = vec![];
+    for (number, line) in text.split('\n').map(clean).enumerate().map(|(i, line)| (i + 1, line)) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some(e) = parse_env_line(line) else {
+            result.push(format!("line {number} is not NAME=VALUE"));
+            continue;
+        };
+        let value = line.split_once('=').map_or("", |(_, value)| value.trim());
+        let Some(quote) = value.chars().next().filter(|q| "\"'`".contains(*q)) else { continue };
+        let Some((inside, rest)) = value[1..].split_once(quote) else {
+            result.push(format!("line {number} opens a quote that it does not close"));
+            break; // the next lines belong to the value
+        };
+        if !rest.trim().is_empty() && !rest.trim().starts_with('#') {
+            result.push(format!("line {number} goes on after the closing quote"));
+        } else if quote == '`' {
+            result.push(format!("line {number} has a value in ` quotes"));
+        } else if quote == '"' && inside.contains('\\') && looks_secret(&e.key) {
+            result.push(format!("line {number} has a backslash in double quotes, which programs read in different ways"));
+        }
+    }
+    result
+}
+
 /// True when the name says the value is a password, a token or a key.
 pub fn looks_secret(key: &str) -> bool {
     const WORDS: [&str; 10] = ["PASSWORD", "PASSWD", "PASS", "PWD", "TOKEN", "SECRET", "KEY", "PAT", "CREDENTIAL", "CREDENTIALS"];

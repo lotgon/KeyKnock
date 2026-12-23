@@ -39,13 +39,14 @@ Last updated: 2026-12-23. Update this file in the same commit as the work.
 | Corner window | seen by the owner on 2026-12-21 (demo on made-up data); at the owner's wish it is now semi-transparent (opacity 0.75) |
 | Nightly backup, the phrase, the weekly restore check, `kk backup`, `kk restore` (issues 4, 5) | tests against a real OpenBao: only the phrase opens the file; a changed file, a missing folder and a backup that does not open are noticed; a restore from file and phrase alone gives back values, ask rules and clients, with a new owner password; a program that reads from the copy during the check gets no value. The windows and the `kk` commands: driven on a temporary store and seen as pictures. The schedule itself (03:00, after a night off) only as a calculation. Not used by the owner yet |
 
-`dotnet test` with `KEYKNOCK_BAO` set: 106 tests pass (2026-12-23, with files written by the Rust version).
+`dotnet test` with `KEYKNOCK_BAO` set: 107 tests pass (2026-12-23, with files written by the Rust version).
 
-**The Rust version** (`rust/`, not in use yet, see [rust.md](rust.md)): the core, 42 tests pass with `KEYKNOCK_BAO` set (Windows, 2026-12-23), 13 of them with a real OpenBao: first read
+**The Rust version** (`rust/`, not in use yet, see [rust.md](rust.md)): the core, 43 tests pass with `KEYKNOCK_BAO` set (Windows, 2026-12-23), 13 of them with a real OpenBao: first read
 and permissions, the door, changes, attacks around it, a frozen OpenBao, backups and their check, the KeePass copy (read by the `keepass` crate too), the phrase,
 closing in the middle of the work. One store was used by both versions in turn: made by C#, opened and changed by Rust, opened again by C#, and each restored a backup
 of the other. `kk`: 9 more tests, three of them run it as a program of its own against a real KeyKnock and OpenBao (every command, exit codes, masked output, import, setup and
-restore). By hand in a console of Windows: the first setup with typed words that do not show, Ctrl+C while typing, output that is not UTF-8. No window in Rust yet.
+restore). By hand on Windows: the first setup with typed words that do not show, Ctrl+C while typing, output that is not UTF-8,
+`kk run` without any console, the window of Git Bash. No window in Rust yet.
 
 ## Never verified
 

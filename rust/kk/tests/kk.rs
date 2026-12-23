@@ -7,11 +7,13 @@ use common::*;
 use keyknock_core::*;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 /// Not a test: what a program started by `kk run` does.
 #[test]
+#[allow(clippy::zombie_processes)] // "leave" does just that
 fn a_program() {
     let var = |name: &str| std::env::var(name).unwrap_or("none".into());
     match &*var("KK_TEST_DO") {
@@ -38,10 +40,41 @@ fn a_program() {
         }
         "wait" => {
             println!("PID {}=", std::process::id());
-            std::thread::sleep(std::time::Duration::from_secs(60));
+            std::thread::sleep(Duration::from_secs(60));
+        }
+        // ends, but something it started still holds its output
+        "leave" => {
+            Command::new(me()).args(["a_program", "--exact", "--nocapture"]).env("KK_TEST_DO", "wait").spawn().unwrap();
         }
         _ => {}
     }
+}
+
+/// Everything up to this text, and the rest of the stream. A test must fail, not hang, when it never comes.
+fn read_until(mut out: ChildStdout, end: &'static str) -> (String, ChildStdout) {
+    let (done, wait) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut text = vec![];
+        let mut one = [0];
+        while !text.ends_with(end.as_bytes()) && out.read_exact(&mut one).is_ok() {
+            text.push(one[0]);
+        }
+        done.send((String::from_utf8_lossy(&text).into_owned(), out))
+    });
+    let (text, out) = wait.recv_timeout(Duration::from_secs(30)).unwrap_or_else(|_| panic!("'{end}' never came"));
+    assert!(text.ends_with(end), "no '{end}' in: {text}");
+    (text, out)
+}
+
+fn wait(mut child: Child) -> ExitStatus {
+    for _ in 0..300 {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    child.kill().unwrap();
+    panic!("kk does not end");
 }
 
 #[cfg(windows)]
@@ -173,12 +206,14 @@ async fn the_output_goes_through_as_it_is() {
     // when nobody reads any more, the program notices it
     let file = folder.path().join("noticed");
     let mut child = kk.command(&run_args(&[])).env("KK_TEST_DO", "endless").env("KK_TEST_FILE", &file).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
-    let mut out = child.stdout.take().unwrap();
-    out.read_exact(&mut [0; 5000]).unwrap();
-    drop(out);
-    let ended = tokio::time::timeout(std::time::Duration::from_secs(20), tokio::task::spawn_blocking(move || child.wait())).await;
-    ended.expect("kk ends too").unwrap().unwrap();
+    drop(read_until(child.stdout.take().unwrap(), "xxxxx"));
+    wait(child);
     assert!(file.exists());
+
+    // a bare name is not looked for in this folder, and kk says what to write
+    kk.file("tool.cmd", "");
+    let here = if cfg!(windows) { r"write .\tool.cmd" } else { "write ./tool.cmd" };
+    has(&kk.run(&["run", "--", "tool.cmd"]).await, 2, &["cannot start tool.cmd", here]);
 }
 
 #[cfg(windows)]
@@ -201,18 +236,24 @@ async fn a_signal_to_end_reaches_the_program() {
     let folder = tempfile::tempdir().unwrap();
     let kk = Kk::new(&folder.path().join("store"), folder.path());
     kk.file("keyknock.env", "PLAIN=1\n");
-    let mut child = kk.command(&run_args(&[])).env("KK_TEST_DO", "wait").stdout(Stdio::piped()).spawn().unwrap();
-    let mut out = child.stdout.take().unwrap();
-    let mut text = String::new();
-    while !text.contains('=') {
-        let mut one = [0];
-        out.read_exact(&mut one).unwrap();
-        text.push(one[0] as char);
-    }
-    let program = text.split("PID ").nth(1).unwrap().trim_end_matches('=').to_owned();
-    assert!(Command::new("kill").arg(child.id().to_string()).status().unwrap().success());
-    assert_eq!(Some(128 + 15), child.wait().unwrap().code());
-    assert!(!Command::new("kill").args(["-0", &program]).status().unwrap().success(), "it still runs");
+    let kill = |args: &[&str]| Command::new("kill").args(args).stderr(Stdio::null()).status().unwrap().success();
+    let start = |what| {
+        let mut child = kk.command(&run_args(&[])).env("KK_TEST_DO", what).stdout(Stdio::piped()).spawn().unwrap();
+        let (text, out) = read_until(child.stdout.take().unwrap(), "=");
+        (child, text.split("PID ").nth(1).unwrap().trim_end_matches('=').to_owned(), out)
+    };
+    let (child, program, _out) = start("wait");
+    assert!(kill(&[&child.id().to_string()]));
+    assert_eq!(Some(128 + 15), wait(child).code());
+    assert!(!kill(&["-0", &program]), "it still runs");
+
+    // the program has ended and left something behind that holds its output: then the signal is for kk
+    let (mut child, left, _out) = start("leave");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(child.try_wait().unwrap().is_none());
+    assert!(kill(&[&child.id().to_string()]));
+    assert_eq!(Some(0), wait(child).code());
+    assert!(kill(&[&left]));
 }
 
 // ---- with a store ----------------------------------------------------------------------------------
@@ -276,21 +317,10 @@ async fn a_program_gets_its_secrets_and_nobody_sees_them() {
     // what looks like the start of a secret is held back, but not for ever: a prompt must be seen
     let mut command = kk.command(&run_args(&["--file", "a.env"]));
     let mut child = command.env("KK_TEST_DO", "prompt").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    let mut out = child.stdout.take().unwrap();
-    let prompt = tokio::task::spawn_blocking(move || {
-        let mut text = vec![];
-        while !text.ends_with(b"PROMPT fake-") {
-            let mut one = [0];
-            out.read_exact(&mut one).unwrap();
-            text.push(one[0]);
-        }
-        out
-    });
-    let mut out = prompt.await.unwrap();
+    let (_, out) = read_until(child.stdout.take().unwrap(), "PROMPT fake-");
     child.stdin.take().unwrap().write_all(b"fake-viewer-pass\n").unwrap();
-    let mut rest = String::new();
-    out.read_to_string(&mut rest).unwrap();
-    assert!(rest.contains("ANSWER ***") && child.wait().unwrap().success(), "{rest}");
+    let (_, _out) = read_until(out, "ANSWER ***");
+    assert!(wait(child).success());
 
     // something is missing: nothing is read and nothing starts
     let before = all_lines(&host).len();
@@ -396,6 +426,34 @@ async fn changes_go_through_the_owner() {
     has(&kk.run(&import("web", "second.env")).await, 2, &["nothing was changed", "web/one-token already holds another value"]);
     assert!(!kk.folder.join("second.env").exists() && owner.changes.lock().unwrap().is_empty());
     has(&kk.run(&import("web/two", "second.env")).await, 0, &["Not compared with these records", "SAME_TOKEN: stored as web/two/same-token"]);
+
+    // what can not be moved whole is not moved at all, and nothing of it is shown
+    kk.file("broken.env", "A_TOKEN=fake-1\nB_KEY=\"-----BEGIN\nFAKEBODY==\n-----END\"\n");
+    let output = kk.run(&["import", "broken.env", "--to", "broken", "--out", "third.env"]).await;
+    has(&output, 2, &["nothing was changed", "line 2 opens a quote that it does not close"]);
+    assert!(!output.text.contains("FAKEBODY"));
+    // the file is written before the owner is asked, and does not stay after a no
+    has(&kk.run(&["import", ".env", "--to", "web/three", "--out", "nowhere/third.env"]).await, 2, &[]);
+    owner.changes.lock().unwrap().clear();
+    owner.change.lock().unwrap().replace(false);
+    has(&kk.run(&["import", ".env", "--to", "web/three", "--out", "third.env"]).await, 5, &["nothing was changed"]);
+    assert_eq!(1, owner.changes.lock().unwrap().drain(..).count(), "one question, not one about the folder that is not there");
+    assert_eq!(Vec::<PathBuf>::new(), files_in(&kk.folder, "third"));
+    owner.change.lock().unwrap().replace(true);
+
+    // more records than one question holds: one question after the other, and "always" holds for all of them
+    let many: String = (1..=51).map(|i| format!("T{i}_TOKEN=fake-many-{i}\n")).collect();
+    kk.file("51.env", &many);
+    has(&kk.run(&["import", "51.env", "--to", "big", "--out", "big.env"]).await, 0, &["T51_TOKEN: stored as big/t51-token"]);
+    owner.asked.lock().unwrap().clear();
+    has(&kk.show("T51_TOKEN", &["--file", "big.env"]).await, 5, &["the owner denied big/"]);
+    assert_eq!(50, owner.question().records.len());
+    owner.say(Answer::Always);
+    has(&kk.show("T51_TOKEN", &["--file", "big.env"]).await, 7, &["SHOWN T51_TOKEN=***"]);
+    assert_eq!(vec![50, 1], owner.asked.lock().unwrap().drain(..).map(|q| q.records.len()).collect::<Vec<_>>());
+    owner.say(Answer::Deny);
+    has(&kk.show("T51_TOKEN", &["--file", "big.env"]).await, 7, &["SHOWN T51_TOKEN=***"]);
+    owner.no_question();
 
     has(&kk.run(&["list"]).await, 0, &["  acme/jira-viewer   password, url\n", "  acme/jira-admin   password   (asks the owner)", "  made/by-click   password, user\n", "Ask the owner for: acme/jira-admin"]);
     has(&kk.run(&["client", "set", "robot", "--read", "acme/gitlab"]).await, 0, &[]);

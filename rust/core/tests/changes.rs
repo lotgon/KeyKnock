@@ -176,8 +176,6 @@ async fn the_door_gives_what_the_owner_allows() {
         }
     }
 
-    let most: Vec<_> = (0..51).map(|i| format!("acme/r{i}")).collect();
-    assert!(matches!(door.read(&order(""), &most).await, Err(Error::BadInput(_))));
     assert_eq!(403, raw(store.settings.hook_port, "POST", "/audit", &[("X-KeyKnock-Hook", "0123")], &body).0);
 
     // no value in any file KeyKnock writes as text; and a closed KeyKnock says so
