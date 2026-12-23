@@ -5,36 +5,19 @@ using Microsoft.Win32;
 namespace KeyKnock;
 
 /// <summary>
-/// The second kind of backup: all secrets as plain text in a 7z archive with a password. It opens with 7-Zip alone,
+/// The second kind of backup: all secrets as plain text in a 7z archive. It opens with 7-Zip and the recovery phrase,
 /// so a mistake in KeyKnock or a broken OpenBao can not take the secrets away.
 /// </summary>
-/// <param name="Id">Tells the archives of one password apart from others, for file names.</param>
-/// <param name="Password">The archive password, encrypted with the store key, so that KeyKnock can make the copy every night.</param>
-public sealed record ReadableCopy(string Id, byte[] Password)
+/// <param name="Phrase">The recovery phrase, encrypted with the store key: 7-Zip needs the words themselves, every night.</param>
+public sealed record ReadableCopy(byte[] Phrase)
 {
-    public const int MinPassword = 12;
-    /// <summary>7-Zip slows a guess down much less than KeyKnock does, so this password has to be longer than the owner password.</summary>
-    public const string PasswordHint = "At least 12 characters, for example four or more random words. Not the owner password and not the recovery phrase. Keep it on paper: KeyKnock can not show it.";
-
     static readonly byte[] Bound = "KEYKNOCK-READABLE-1"u8.ToArray();
 
-    public static ReadableCopy New(string password, byte[] storeKey) =>
-        new(Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(3)).ToLowerInvariant(), Lock(password, storeKey));
+    public static ReadableCopy New(string phrase, byte[] storeKey) => new(Aes.Encrypt(storeKey, Encoding.UTF8.GetBytes(KeyKnock.Phrase.Normalize(phrase)), Bound));
 
-    static byte[] Lock(string password, byte[] storeKey) => Aes.Encrypt(storeKey, Encoding.UTF8.GetBytes(password), Bound);
-
-    public string OpenPassword(byte[] storeKey) => Encoding.UTF8.GetString(Aes.Decrypt(storeKey, Password, Bound)
-        ?? throw new InvalidDataException("KeyKnock can not open the archive password. Set it again in the settings."));
-
-    /// <summary>For a new store key.</summary>
-    public ReadableCopy Move(byte[] from, byte[] to) => this with { Password = Lock(OpenPassword(from), to) };
-
-    /// <exception cref="ArgumentException"/>
-    public static void CheckPassword(string password)
-    {
-        if (password.Length < MinPassword) throw new ArgumentException($"The archive password must have at least {MinPassword} characters.");
-        if (password != password.Trim() || password.Any(char.IsControl)) throw new ArgumentException("The archive password must not begin or end with a space.");
-    }
+    /// <summary>The password of the archive.</summary>
+    public string Open(byte[] storeKey) => Encoding.UTF8.GetString(Aes.Decrypt(storeKey, Phrase, Bound)
+        ?? throw new InvalidDataException("KeyKnock can not open the phrase for the archive. Switch the readable copy off and on in the settings."));
 
     /// <summary>The text of the archive: one line for a field, the value as it is.</summary>
     public static string Text(IEnumerable<(string Record, IReadOnlyDictionary<string, string> Fields)> records, DateTimeOffset time)

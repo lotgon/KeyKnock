@@ -116,8 +116,6 @@ public sealed record StoreLocks(KeyLock Phrase, KeyLock Password, byte[] Seal)
     /// <exception cref="WrongPhraseException"/>
     public StoreKey OpenWithPhrase(string phrase) => With(KeyKnock.Phrase.Open(Phrase, phrase).Key);
 
-    public bool OpensWithPhrase(string text) => Phrase.Open(Phrase.Stretch(KeyKnock.Phrase.Normalize(text))) != null;
-
     StoreKey With(byte[] key) => new(key, Encoding.UTF8.GetString(Aes.Decrypt(key, Seal, Bound) ?? throw new InvalidDataException("The locks of the store are damaged.")));
 }
 

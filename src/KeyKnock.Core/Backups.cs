@@ -79,23 +79,23 @@ public sealed partial class KeyKnockHost
 
     /// <summary>
     /// From now on every backup comes with a readable copy, see <see cref="ReadableCopy"/>. The first one is made at once.
-    /// It holds everything for whoever knows the archive password, so it takes the owner password.
+    /// The archive opens with the recovery phrase, like the backup itself.
     /// </summary>
-    /// <exception cref="WrongPasswordException">Nothing was changed.</exception>
-    /// <exception cref="ArgumentException">The archive password can not be used. Nothing was changed.</exception>
-    public async Task SwitchOnReadable(string ownerPassword, string archivePassword)
+    /// <exception cref="WrongPhraseException">Nothing was changed.</exception>
+    public async Task SwitchOnReadable(string phrase)
     {
-        ReadableCopy.CheckPassword(archivePassword);
-        if (archivePassword == ownerPassword) throw new ArgumentException("Choose another password than the owner password.");
         if (SevenZip.Find() == null) throw new ArgumentException(No7Zip);
-        if (!await IsOwner(ownerPassword, "readable copy")) throw new WrongPasswordException();
-        // KeyKnock would keep it, and guessing it in the archive is cheaper than in the backup
-        if (StoreLocks.Load(data).OpensWithPhrase(archivePassword)) throw new ArgumentException("Choose another password than the recovery phrase.");
         await _backing.WaitAsync(_stop.Token);
         try
         {
             var state = Backup ?? throw new InvalidOperationException("Switch on the backups first.");
-            await First(state.Folder, ReadableCopy.New(archivePassword, BackupKey));
+            try { await Task.Run(() => Phrase.Open(StoreLocks.Load(data).Phrase, phrase)); }
+            catch (WrongPhraseException)
+            {
+                Record(new(DateTimeOffset.Now, AccessKind.LoginFailed, RecoveryPhrase, "readable copy", "KeyKnock"));
+                throw;
+            }
+            await First(state.Folder, ReadableCopy.New(phrase, BackupKey));
             Record(new(DateTimeOffset.Now, AccessKind.Admin, AccessEvent.TrayUser, "readable copies are on: " + state.Folder, "KeyKnock"));
         }
         finally { _backing.Release(); }
@@ -142,7 +142,7 @@ public sealed partial class KeyKnockHost
                 if (state.Readable is { } copy)
                 {
                     await WriteReadable(state.Folder, copy, text!);
-                    Prune(state.Folder, $"keyknock-{copy.Id}-readable-*.7z", now);
+                    Prune(state.Folder, $"keyknock-{id}-readable-*.7z", now);
                 }
                 Set(state);
                 Record(new(now, AccessKind.Backup, AccessEvent.TrayUser, Path.GetFileName(file), "KeyKnock"));
@@ -211,7 +211,7 @@ public sealed partial class KeyKnockHost
     /// <summary>Makes the archive, reads it back with 7-Zip and compares, and only then puts it into the folder.</summary>
     async Task WriteReadable(string folder, ReadableCopy copy, string text)
     {
-        var password = copy.OpenPassword(BackupKey);
+        var password = copy.Open(BackupKey);
         var exe = SevenZip.Find() ?? throw new FileNotFoundException(No7Zip);
         var local = Path.Combine(data.Root, "readable.7z");
         File.Delete(local);
@@ -220,7 +220,7 @@ public sealed partial class KeyKnockHost
             var plain = Encoding.UTF8.GetBytes(text);
             await SevenZip.Create(exe, local, "secrets.txt", password, plain, _stop.Token);
             if (!(await SevenZip.Read(exe, local, password, _stop.Token)).AsSpan().SequenceEqual(plain)) throw new InvalidDataException("7-Zip reads something else from the readable copy than was written.");
-            var file = Path.Combine(folder, $"keyknock-{copy.Id}-readable-{DateTime.Now:yyyy-MM-dd-HHmmss}.7z");
+            var file = Path.Combine(folder, $"keyknock-{StoreLocks.Load(data).Phrase.Id}-readable-{DateTime.Now:yyyy-MM-dd-HHmmss}.7z");
             var bytes = await File.ReadAllBytesAsync(local, _stop.Token);
             await Place(bytes, file);
             Log.Info($"Readable copy written: {file}, {bytes.Length} bytes");
@@ -313,7 +313,7 @@ public sealed partial class KeyKnockHost
     }
 
     /// <summary>Keeps the newest file of each of the last days and weeks.</summary>
-    /// <param name="files">The id in it is the one of this phrase or archive password, so files of another store or password stay.</param>
+    /// <param name="files">The id in it is the one of this phrase, so files of another store or phrase stay.</param>
     static void Prune(string folder, string files, DateTimeOffset now)
     {
         var all = Directory.GetFiles(folder, files).Select(f => (File: f, Match: BackupName().Match(f))).Where(f => f.Match.Success)
