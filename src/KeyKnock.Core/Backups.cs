@@ -72,19 +72,18 @@ public sealed partial class KeyKnockHost
         var now = DateTimeOffset.Now;
         var names = await Names();
         var (file, bytes, _) = await WriteBackup(folder);
-        var text = await CheckRestore(bytes, names, read: copy != null);
-        if (copy != null) await WriteReadable(folder, copy, text!);
+        var entries = await CheckRestore(bytes, names, read: copy != null);
+        if (copy != null) await WriteReadable(folder, copy, entries!);
         Set(new(folder, now, file, now, null, now, copy));
     }
 
     /// <summary>
     /// From now on every backup comes with a readable copy, see <see cref="ReadableCopy"/>. The first one is made at once.
-    /// The archive opens with the recovery phrase, like the backup itself.
+    /// The copy opens with the recovery phrase, like the backup itself.
     /// </summary>
     /// <exception cref="WrongPhraseException">Nothing was changed.</exception>
     public async Task SwitchOnReadable(string phrase)
     {
-        if (SevenZip.Find() == null) throw new ArgumentException(No7Zip);
         await _backing.WaitAsync(_stop.Token);
         try
         {
@@ -114,8 +113,6 @@ public sealed partial class KeyKnockHost
         finally { _backing.Release(); }
     }
 
-    const string No7Zip = "7-Zip is not installed. Install it from 7-zip.org, KeyKnock uses it to make the archive.";
-
     /// <summary>Makes a backup now. A failure is recorded, shown and thrown.</summary>
     public async Task BackupNow(bool check = false)
     {
@@ -129,20 +126,20 @@ public sealed partial class KeyKnockHost
                 var names = await Names();
                 var (file, bytes, id) = await WriteBackup(state.Folder);
                 state = state with { Last = now, LastFile = file, Tried = now, Error = null };
-                string? text = null;
+                List<KeePassEntry>? entries = null;
                 // the readable copy is made from the restored backup, so with it every backup is checked
                 if (check || state.Readable != null || state.Checked is not { } last || now - last > CheckEvery)
                 {
                     state = state with { Checked = null }; // when the check fails, the next backup is checked again
-                    text = await CheckRestore(bytes, names, read: state.Readable != null);
+                    entries = await CheckRestore(bytes, names, read: state.Readable != null);
                     state = state with { Checked = now };
                 }
                 before = state; // this backup is good, whatever happens to the readable copy
                 Prune(state.Folder, $"keyknock-{id}-*.kkbackup", now);
                 if (state.Readable is { } copy)
                 {
-                    await WriteReadable(state.Folder, copy, text!);
-                    Prune(state.Folder, $"keyknock-{id}-readable-*.7z", now);
+                    await WriteReadable(state.Folder, copy, entries!);
+                    Prune(state.Folder, $"keyknock-{id}-readable-*", now); // also the 7z archives of 2026-12-23
                 }
                 Set(state);
                 Record(new(now, AccessKind.Backup, AccessEvent.TrayUser, Path.GetFileName(file), "KeyKnock"));
@@ -208,25 +205,23 @@ public sealed partial class KeyKnockHost
         return (file, bytes, l.Id);
     }
 
-    /// <summary>Makes the archive, reads it back with 7-Zip and compares, and only then puts it into the folder.</summary>
-    async Task WriteReadable(string folder, ReadableCopy copy, string text)
+    /// <summary>Makes the KeePass file, opens it again and compares, and only then puts it into the folder.</summary>
+    async Task WriteReadable(string folder, ReadableCopy copy, List<KeePassEntry> entries)
     {
-        var password = copy.Open(BackupKey);
-        var exe = SevenZip.Find() ?? throw new FileNotFoundException(No7Zip);
-        var local = Path.Combine(data.Root, "readable.7z");
-        File.Delete(local);
         try
         {
-            var plain = Encoding.UTF8.GetBytes(text);
-            await SevenZip.Create(exe, local, "secrets.txt", password, plain, _stop.Token);
-            if (!(await SevenZip.Read(exe, local, password, _stop.Token)).AsSpan().SequenceEqual(plain)) throw new InvalidDataException("7-Zip reads something else from the readable copy than was written.");
-            var file = Path.Combine(folder, $"keyknock-{StoreLocks.Load(data).Phrase.Id}-readable-{DateTime.Now:yyyy-MM-dd-HHmmss}.7z");
-            var bytes = await File.ReadAllBytesAsync(local, _stop.Token);
+            var password = copy.Open(BackupKey);
+            var bytes = await Task.Run(() =>
+            {
+                var made = KeePassFile.Write("KeyKnock", password, entries, DateTimeOffset.Now);
+                static HashSet<string> All(IEnumerable<KeePassEntry> list) => [.. list.SelectMany(e => e.Fields.Select(f => JsonSerializer.Serialize(new[] { string.Join('/', e.Groups), e.Fields["Title"], f.Key, f.Value })))];
+                return All(KeePassFile.Read(made, password)).SetEquals(All(entries)) ? made : throw new InvalidDataException("The KeePass file holds something else than was written.");
+            }, _stop.Token);
+            var file = Path.Combine(folder, $"keyknock-{StoreLocks.Load(data).Phrase.Id}-readable-{DateTime.Now:yyyy-MM-dd-HHmmss}.kdbx");
             await Place(bytes, file);
             Log.Info($"Readable copy written: {file}, {bytes.Length} bytes");
         }
         catch (Exception x) when (!_stop.IsCancellationRequested) { throw new IOException("The readable copy: " + x.Message, x); }
-        finally { try { File.Delete(local); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { } }
     }
 
     /// <summary>The file is there completely or not at all, and is read again before it counts.</summary>
@@ -262,8 +257,8 @@ public sealed partial class KeyKnockHost
 
     /// <summary>Restores the backup into a temporary store and looks for the names of all records and fields in it.</summary>
     /// <param name="names">What the live store held before the snapshot.</param>
-    /// <param name="read">Also read the values, and return the text of the readable copy. Otherwise no value is read.</param>
-    async Task<string?> CheckRestore(byte[] bytes, HashSet<string> names, bool read)
+    /// <param name="read">Also read the values, and return the entries of the readable copy. Otherwise no value is read.</param>
+    async Task<List<KeePassEntry>?> CheckRestore(byte[] bytes, HashSet<string> names, bool read)
     {
         var folder = new DataFolder(Path.Combine(data.Root, "restore-check"));
         if (Directory.Exists(folder.Root)) Directory.Delete(folder.Root, true);
@@ -287,7 +282,7 @@ public sealed partial class KeyKnockHost
             foreach (var record in restored.Select(n => n[..n.IndexOf('#')]).Distinct())
                 records.Add((record, await Setup.ReadSecret(bao, SecretRef.Parse(record)) ?? throw new InvalidDataException($"The restored backup has no values for {record}.")));
             if (restored.Except(records.SelectMany(r => r.Item2.Keys.Select(f => r.Item1 + "#" + f))).Any()) throw new InvalidDataException("The restored backup lacks values.");
-            return ReadableCopy.Text(records, content.Time);
+            return ReadableCopy.Entries(records);
         }
         finally
         {
@@ -337,7 +332,7 @@ public sealed partial class KeyKnockHost
         catch (Exception x) when (!_stop.IsCancellationRequested) { return Results.Text("the backup failed: " + x.Message, statusCode: 502); }
     }
 
-    [GeneratedRegex(@"-(\d{4}-\d\d-\d\d)-\d{6}\.(?:kkbackup|7z)$")] private static partial Regex BackupName();
+    [GeneratedRegex(@"-(\d{4}-\d\d-\d\d)-\d{6}\.(?:kkbackup|kdbx|7z)$")] private static partial Regex BackupName();
 }
 
 public static partial class Setup

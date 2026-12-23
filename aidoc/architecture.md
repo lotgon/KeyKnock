@@ -140,13 +140,13 @@ The page "Backups" of `SettingsForm`: a folder.
 - **Check:** once a week, and at the next backup after a failed check, the file is restored into `restore-check\` with an OpenBao on a free
   port, and all record and field names from before the snapshot must be there. The copy holds every secret, so it reports to the
   live hook with a secret of its own, and the hook lets only names through (`MayCopy`). About 14 seconds, most of it OpenBao waiting.
-- **Readable copy** (`ReadableCopy.cs`, off until the owner switches it on with the phrase): `keyknock-<id>-readable-<date>-<time>.7z`
-  with `secrets.txt`, all values as plain text; the password of the archive is the recovery phrase (as `Phrase.Normalize` writes it).
+- **Readable copy** (`ReadableCopy.cs`, off until the owner switches it on with the phrase): `keyknock-<id>-readable-<date>-<time>.kdbx`,
+  a KeePass file; its password is the recovery phrase (as `Phrase.Normalize` writes it). `acme/jira-viewer` is the entry `jira-viewer` in the group `acme`;
+  `user`, `password` (or `value`) and `url` are in KeePass's own fields, the notes say which field went where.
   It is made from the restored copy, so with it every backup is checked and every value is read once; the hook lets values out of the
   restored copy only to KeyKnock's own process with a mark of this one run. The live store sees no reads and asks no questions.
-  The installed `7z.exe` makes the archive (from Program Files only, never from PATH) and gets the phrase and the text through its
-  input, so neither is in a file or on a command line. It is read back with 7-Zip and compared before it goes to the folder.
-  7-Zip needs the words themselves, so while the copy is on, the phrase lies in `backup.json`, encrypted with the store key; a new phrase
+  `KeePassFile.cs` writes the format KDBX 4.0 (AES-256, Argon2id with the numbers of `KeyLock`) in memory, reads it back and compares every
+  value before the file goes to the folder. The file needs the words themselves, so while the copy is on, the phrase lies in `backup.json`, encrypted with the store key; a new phrase
   replaces it, a restore on another computer does not bring it back. When only this copy fails, the backup itself counts, and the icon turns orange.
 - **Restore** (`kk restore`, or the button in the setup window): only where there is no store; takes the phrase, and the same ports as before.
 
@@ -203,7 +203,8 @@ The window that follows points to the taskbar settings and to the backups. Then 
 | `src/KeyKnock.Core/Locks.cs`, `words.txt` | Argon2id, the phrase and its words, `StoreLocks`, `StoreKey`, AES |
 | `src/KeyKnock.Core/BackupFile.cs` | the backup file |
 | `src/KeyKnock.Core/Backups.cs` | schedule, writing, check, thinning out, restore |
-| `src/KeyKnock.Core/ReadableCopy.cs` | the text and the phrase of the readable copy, and how 7-Zip is run |
+| `src/KeyKnock.Core/ReadableCopy.cs` | the phrase of the readable copy, and which record becomes which KeePass entry |
+| `src/KeyKnock.Core/KeePassFile.cs` | writes a KeePass file (KDBX 4.0), and reads its own back as a check |
 | `src/KeyKnock.Core/AccessEvent.cs` | audit record → `AccessEvent`; `AccessKind`: Read, NotFound, Ask, AskChange, Allowed, AllowedByGrant, Denied, NoAnswer, Refused, Write, Delete, LoginFailed, Admin, Backup, BackupFailed |
 | `src/KeyKnock.Core/History.cs` | append and read `history.jsonl` |
 | `src/KeyKnock.Core/Setup.cs` | first setup, clients (`default` and restricted ones), records, field names, ask rules, `SecretRef` (`company/service#field`, default field `value`) |

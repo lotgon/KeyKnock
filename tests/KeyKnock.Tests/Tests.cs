@@ -370,10 +370,18 @@ public class BackupWithRealOpenBao
 public class ReadableCopyTests
 {
     [Fact]
-    public void Text_holds_every_value_as_it_is()
+    public void Records_become_entries()
     {
-        var text = ReadableCopy.Text([("b/two", new Dictionary<string, string> { ["key"] = "line 1\nline 2", ["a"] = "x=\"#'\\ пароль " }), ("a/one", new Dictionary<string, string> { ["value"] = "" })], DateTimeOffset.Now);
-        Assert.EndsWith("\n\na/one#value=\n\nb/two#a=x=\"#'\\ пароль \nb/two#key=<<<\nline 1\nline 2\n>>>\n", text);
+        var entries = ReadableCopy.Entries([
+            ("b/x/two", new Dictionary<string, string> { ["user"] = "me", ["password"] = "p", ["value"] = "v", ["url"] = "u", ["Password"] = "capital", ["Notes"] = "n", ["key"] = "k" }),
+            ("a/one", new Dictionary<string, string> { ["value"] = "" })]);
+        Assert.Equal([["a"], ["b", "x"]], entries.Select(e => e.Groups));
+        Assert.Equal(new Dictionary<string, string> { ["Title"] = "one", ["Password"] = "", ["Notes"] = "KeyKnock: a/one\nPassword: field value" }, entries[0].Fields);
+        Assert.Equal(new Dictionary<string, string>
+        {
+            ["Title"] = "two", ["UserName"] = "me", ["Password"] = "p", ["URL"] = "u", ["field Password"] = "capital", ["field Notes"] = "n", ["key"] = "k", ["value"] = "v",
+            ["Notes"] = "KeyKnock: b/x/two\nUserName: field user\nPassword: field password\nURL: field url",
+        }, entries[1].Fields);
     }
 
     [Fact]
@@ -386,22 +394,40 @@ public class ReadableCopyTests
         Assert.DoesNotContain("two", System.Text.Json.JsonSerializer.Serialize(copy));
     }
 
-    [SevenZipFact]
-    public async Task SevenZip_gives_back_what_it_got()
+    /// <summary>Every kind of text a value can be, and more than one block of the file.</summary>
+    internal static List<KeePassEntry> Hard()
     {
-        var file = Path.Combine(Path.GetTempPath(), "keyknock-test-" + Guid.NewGuid().ToString("N") + ".7z");
-        try
+        var random = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(900_000));
+        return [
+            new(["acme"], new Dictionary<string, string> { ["Title"] = "jira <&> \"x\"", ["UserName"] = " me\t", ["Password"] = "пароль ' \" ]]> \0\u0001\r\n end ", ["Notes"] = "line 1\r\nline 2\n" }),
+            new(["acme", "deep", "er"], new Dictionary<string, string> { ["Title"] = "same", ["Password"] = random, ["key 🔑"] = "🔑" }),
+            new(["acme"], new Dictionary<string, string> { ["Title"] = "same", ["Password"] = "", ["URL"] = "https://x.example.com/?a=1&b=2" }),
+            new([], new Dictionary<string, string> { ["Title"] = "at the top", ["Password"] = "last" })];
+    }
+
+    static HashSet<string> All(IEnumerable<KeePassEntry> entries) =>
+        [.. entries.SelectMany(e => e.Fields.Select(f => System.Text.Json.JsonSerializer.Serialize(new[] { string.Join('/', e.Groups), e.Fields["Title"], f.Key, f.Value })))];
+
+    [Fact]
+    public void A_KeePass_file_gives_back_what_it_got()
+    {
+        const string words = "made up \"пароль\"";
+        var hard = Hard();
+        var file = KeePassFile.Write("KeyKnock", words, hard, DateTimeOffset.Now);
+        // for a look with a KeePass app, see working-rules.md
+        if (Environment.GetEnvironmentVariable("KEYKNOCK_TEST_KDBX") is { Length: > 0 } keep) File.WriteAllBytes(keep, file);
+        Assert.Equal(All(hard), All(KeePassFile.Read(file, words)));
+        Assert.Throws<InvalidDataException>(() => KeePassFile.Read(file, "another password"));
+        // a changed byte anywhere is noticed: in the header, its sums, a block, the last block
+        foreach (var at in new[] { 0, 14, 60, 200, 240, 400, file.Length / 2, file.Length - 1 })
         {
-            foreach (var (password, content) in new[] { ("made up \"пароль\" %x -p", Encoding.UTF8.GetBytes(new string('я', 100_000) + "\r\nend")), ("plain-password", "one"u8.ToArray()) })
-            {
-                await SevenZip.Create(SevenZip.Find()!, file, "secrets.txt", password, content, default);
-                Assert.Equal(content, await SevenZip.Read(SevenZip.Find()!, file, password, default));
-                await Assert.ThrowsAsync<IOException>(() => SevenZip.Read(SevenZip.Find()!, file, "another-password", default));
-                Assert.DoesNotContain("secrets", Encoding.Unicode.GetString(File.ReadAllBytes(file)));
-                File.Delete(file);
-            }
+            var bad = file.ToArray();
+            bad[at] ^= 1;
+            Assert.Throws<InvalidDataException>(() => KeePassFile.Read(bad, words));
         }
-        finally { File.Delete(file); }
+        Assert.Throws<InvalidDataException>(() => KeePassFile.Read(file[..^40], words));
+        var text = Encoding.Latin1.GetString(file);
+        foreach (var secret in new[] { "jira", "same", "Password", "KeyKnock" }) Assert.DoesNotContain(secret, text);
     }
 }
 
@@ -423,12 +449,11 @@ public class ReadableCopyWithRealOpenBao
         await host.SwitchOnReadable(" " + phrase.ToUpperInvariant());
         peek.Cancel();
         Assert.Equal(["500"], await stolen);
-        var first = await text(Assert.Single(Copies(target)), phrase);
-        Assert.Contains("\nacme/jira#password=fake-jira-pass\n", first);
-        Assert.Contains("\nacme/prod-db#key=<<<\nfake-line-1\nfake-line-2\n>>>\n", first);
+        var first = text(Assert.Single(Copies(target)), phrase);
+        Assert.Contains("acme/jira#Password=fake-jira-pass", first);
+        Assert.Contains("acme/prod-db#key=fake-line-1\nfake-line-2", first);
 
         // nothing readable stays behind, and no value or phrase is in the files KeyKnock writes
-        Assert.False(File.Exists(Path.Combine(data.Root, "readable.7z")));
         Assert.False(Directory.Exists(Path.Combine(data.Root, "restore-check")));
         foreach (var name in new[] { "backup.json", "history.jsonl" })
             foreach (var secret in new[] { "fake-", phrase }) Assert.DoesNotContain(secret, File.ReadAllText(Path.Combine(data.Root, name)));
@@ -436,15 +461,12 @@ public class ReadableCopyWithRealOpenBao
         // the next backup has the new value; one copy a day stays
         await WithRealOpenBao.WriteWhenReady(owner, "acme/jira#password", "fake-second-pass");
         await Task.Delay(1100);
+        // an archive of the version before is thinned out together with the new files
+        File.WriteAllText(Copies(target)[0][..^"HHmmss.kdbx".Length] + "000000.7z", "");
         await host.BackupNow();
-        Assert.Contains("=fake-second-pass\n", await text(Assert.Single(Copies(target)), phrase));
+        Assert.Contains("acme/jira#Password=fake-second-pass", text(Assert.Single(Copies(target)), phrase));
 
-        // the copy fails: shown, but the backup itself counts
-        var state = host.Backup;
-        using (File.Open(Path.Combine(data.Root, "readable.7z"), FileMode.Create, FileAccess.Write, FileShare.None))
-            await Assert.ThrowsAnyAsync<Exception>(() => host.BackupNow());
-        Assert.True(host.Backup.IsProblem(DateTimeOffset.Now));
-        Assert.True(host.Backup.Last > state.Last);
+        // switched off: backups go on without it, and the file stays
         await host.SwitchOffReadable();
         var made = Copies(target);
         await host.BackupNow();
@@ -452,12 +474,11 @@ public class ReadableCopyWithRealOpenBao
         Assert.False(host.Backup.IsProblem(DateTimeOffset.Now));
     });
 
-    internal static string[] Copies(string folder) => [.. Directory.GetFiles(folder, "*.7z").Order()];
+    internal static string[] Copies(string folder) => [.. Directory.GetFiles(folder, "*-readable-*").Order()];
 
     /// <summary>A store with two records, one of which is asked about.</summary>
-    internal static async Task WithStore(Func<KeyKnockHost, DataFolder, BaoClient, string, string, Func<string, string, Task<string>>, Task> test)
+    internal static async Task WithStore(Func<KeyKnockHost, DataFolder, BaoClient, string, string, Func<string, string, List<string>>, Task> test, Action<DataFolder, string>? before = null)
     {
-        if (SevenZip.Find() is not { } exe) return;
         var root = Path.Combine(Path.GetTempPath(), "keyknock-test-" + Guid.NewGuid().ToString("N"));
         var port = Setup.FreePort();
         var data = new DataFolder(Path.Combine(root, "store"));
@@ -466,6 +487,7 @@ public class ReadableCopyWithRealOpenBao
         {
             var phrase = Phrase.New();
             var key = await Setup.Run(data, settings, WithRealOpenBao.OwnerPassword, phrase);
+            before?.Invoke(data, Directory.CreateDirectory(Path.Combine(root, "target")).FullName);
             await using var host = new KeyKnockHost(data, settings, key);
             await host.Start();
             using var owner = new BaoClient(settings.Address);
@@ -474,10 +496,30 @@ public class ReadableCopyWithRealOpenBao
             await WithRealOpenBao.WriteWhenReady(owner, "acme/prod-db#key", "fake-line-1\nfake-line-2");
             await Setup.WriteAskRules(owner, ["acme/prod-*"]);
             await test(host, data, owner, Directory.CreateDirectory(Path.Combine(root, "target")).FullName, phrase,
-                async (file, words) => Encoding.UTF8.GetString(await SevenZip.Read(exe, file, words, default)));
+                (file, words) => [.. KeePassFile.Read(File.ReadAllBytes(file), words).SelectMany(e => e.Fields.Select(f => $"{string.Join('/', [.. e.Groups, e.Fields["Title"]])}#{f.Key}={f.Value}"))]);
         }
         finally { await WithRealOpenBao.Delete(root); }
     }
+}
+
+public class FailingReadableCopyWithRealOpenBao
+{
+    [BaoFact]
+    public Task When_only_the_copy_fails_the_backup_counts() => ReadableCopyWithRealOpenBao.WithStore(async (host, _, _, target, _, _) =>
+    {
+        // the saved phrase of the copy belongs to another store key
+        var error = await Assert.ThrowsAsync<IOException>(() => host.BackupNow());
+        Assert.Contains("readable copy", error.Message);
+        Assert.True(host.Backup!.IsProblem(DateTimeOffset.Now)); // the owner sees it
+        Assert.NotNull(host.Backup.Last);
+        Assert.NotNull(host.Backup.Checked);
+        Assert.Equal(host.Backup.LastFile, Assert.Single(Directory.GetFiles(target)));
+
+        await host.SwitchOffReadable();
+        await host.BackupNow();
+        Assert.False(host.Backup.IsProblem(DateTimeOffset.Now));
+        Assert.Empty(ReadableCopyWithRealOpenBao.Copies(target));
+    }, (data, target) => new BackupState(target, Readable: ReadableCopy.New(Phrase.New(), new byte[32])).Save(data));
 }
 
 public class MovedReadableCopyWithRealOpenBao
@@ -490,22 +532,17 @@ public class MovedReadableCopyWithRealOpenBao
         var second = Directory.CreateDirectory(Path.Combine(target, "second")).FullName;
         await host.SwitchOnBackups(second);
         var old = Assert.Single(ReadableCopyWithRealOpenBao.Copies(second));
-        Assert.Contains("=fake-jira-pass\n", await text(old, phrase));
+        Assert.Contains("acme/jira#Password=fake-jira-pass", text(old, phrase));
 
         // the new phrase opens the new archive, the old one still opens the old archive
         var newPhrase = Phrase.New();
         await host.SetPhrase(WithRealOpenBao.OwnerPassword, newPhrase);
         await host.BackupNow();
         var made = Assert.Single(ReadableCopyWithRealOpenBao.Copies(second), f => f != old);
-        Assert.Contains("=fake-jira-pass\n", await text(made, newPhrase));
-        await Assert.ThrowsAsync<IOException>(() => text(made, phrase));
-        Assert.Contains("=fake-jira-pass\n", await text(old, phrase));
+        Assert.Contains("acme/jira#Password=fake-jira-pass", text(made, newPhrase));
+        Assert.Throws<InvalidDataException>(() => text(made, phrase));
+        Assert.Contains("acme/jira#Password=fake-jira-pass", text(old, phrase));
     });
-}
-
-public sealed class SevenZipFactAttribute : FactAttribute
-{
-    public SevenZipFactAttribute() { if (SevenZip.Find() == null) Skip = "7-Zip is not installed"; }
 }
 
 public class HangingOpenBaoTests

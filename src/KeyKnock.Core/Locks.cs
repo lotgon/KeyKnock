@@ -20,14 +20,18 @@ public sealed record KeyLock(string Id, int MemoryKb, int Iterations, int Lanes,
     /// <returns>The lock, and what Argon2id made from the text.</returns>
     public static (KeyLock Lock, byte[] Stretched) New(string text, byte[] key)
     {
-        var id = Convert.ToHexString(RandomNumberGenerator.GetBytes(3)).ToLowerInvariant();
-        var l = new KeyLock(id, UsualMemoryKb, 3, 4, RandomNumberGenerator.GetBytes(16), []);
+        var l = Fresh() with { Id = Convert.ToHexString(RandomNumberGenerator.GetBytes(3)).ToLowerInvariant() };
         var stretched = l.Stretch(text);
         return (l with { Key = Aes.Encrypt(stretched, key, Bound) }, stretched);
     }
 
+    /// <summary>The usual numbers and a new salt, no key yet.</summary>
+    public static KeyLock Fresh() => new("", UsualMemoryKb, 3, 4, RandomNumberGenerator.GetBytes(16), []);
+
     /// <summary>Takes most of a second and 256 MB, on purpose: so does every guess of a thief.</summary>
-    public byte[] Stretch(string text)
+    public byte[] Stretch(string text) => Stretch(Encoding.UTF8.GetBytes(text));
+
+    public byte[] Stretch(byte[] text)
     {
         // the numbers come from a file: do not let a damaged one take all memory
         if (MemoryKb is < 8 or > 4 * UsualMemoryKb || Iterations is < 1 or > 20 || Lanes is < 1 or > 16) throw new InvalidDataException("The file is damaged.");
@@ -35,7 +39,7 @@ public sealed record KeyLock(string Id, int MemoryKb, int Iterations, int Lanes,
         argon.Init(new Argon2Parameters.Builder(Argon2Parameters.Argon2id).WithVersion(Argon2Parameters.Version13)
             .WithSalt(Salt).WithMemoryAsKB(MemoryKb).WithIterations(Iterations).WithParallelism(Lanes).Build());
         var result = new byte[32];
-        argon.GenerateBytes(Encoding.UTF8.GetBytes(text), result);
+        argon.GenerateBytes(text, result);
         return result;
     }
 
