@@ -34,6 +34,9 @@ After a change of a file format write the exchange files again, first C#, then R
 
 ## Demo on made-up data
 
+**No demo windows on the owner's screen without asking** (2026-12-23: they came up over a game). Look at the windows of the Rust version as picture files:
+`egui_kittest` with the features `wgpu` and `snapshot` in a copy of the project draws them without a screen.
+
 Never use the real data folder for a demo. Use a temporary folder and made-up values:
 
 ```powershell

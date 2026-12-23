@@ -1,0 +1,355 @@
+//! KeyKnock: the icon near the clock and its windows. While it runs, OpenBao runs; when it exits, no secret is given out.
+#![windows_subsystem = "windows"]
+
+mod corner;
+mod history;
+mod icon;
+mod link;
+mod look;
+mod phrase_pages;
+mod question;
+mod quiet;
+mod settings;
+mod setup;
+mod system;
+#[cfg(test)]
+mod tests;
+mod texts;
+mod windows;
+
+use corner::Corner;
+use eframe::egui::{self, ViewportBuilder, ViewportCommand, ViewportId};
+use icon::{Look, Tray};
+use keyknock_core::{AccessEvent, AccessKind, DataFolder, Error, Host, Result, log};
+use link::{Link, Menu, Msg};
+use quiet::Quiet;
+use settings::{Page, SettingsWindow, Wanted};
+use setup::{Message, SetupWindow, UnlockWindow};
+use std::fs::TryLockError;
+use std::sync::{Arc, atomic::{AtomicU64, Ordering}, mpsc};
+use std::time::Duration;
+use windows::{Kind, Windows};
+
+fn main() {
+    if let Err(x) = run() {
+        log::error("KeyKnock stopped", &*x);
+        message(&format!("KeyKnock stopped: {x}"));
+    }
+}
+
+/// Before there are windows of our own, and when they are the problem.
+fn message(text: &str) {
+    rfd::MessageDialog::new().set_title("KeyKnock").set_description(text).show();
+}
+
+fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let data = DataFolder::usual()?;
+    log::open(&data);
+    let from_variable = std::env::var_os("KEYKNOCK_DATA").is_some_and(|d| !d.is_empty());
+    let program = std::env::current_exe().unwrap_or_default();
+    log::info(&format!(
+        "KeyKnock {} starts: {}, data folder {}{}, set up: {}",
+        env!("CARGO_PKG_VERSION"),
+        program.display(),
+        data.root().display(),
+        if from_variable { " (from KEYKNOCK_DATA)" } else { "" },
+        data.is_set_up()
+    ));
+    std::panic::set_hook(Box::new(|x| log::warn(&format!("A mistake in KeyKnock: {x}"))));
+
+    // the system gives the lock back however KeyKnock ends
+    let lock = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(data.root().join("running.lock"))?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => {
+            log::info("Another KeyKnock already runs with this data folder; this one exits");
+            message("KeyKnock is already running: its key icon is near the clock (maybe under the ^ arrow), or one of its windows waits for you.");
+            return Ok(());
+        }
+        Err(TryLockError::Error(x)) => return Err(x.into()),
+    }
+
+    let runtime = tokio::runtime::Runtime::new()?;
+    let handle = runtime.handle().clone();
+    // eframe wants a main window. It lies outside the screen and hides itself with its first frame.
+    let main_window = ViewportBuilder::default().with_title("KeyKnock").with_visible(false).with_active(false).with_taskbar(false).with_decorations(false);
+    let main_window = main_window.with_transparent(true).with_inner_size([1.0, 1.0]).with_position([-32000.0, -32000.0]);
+    let options = eframe::NativeOptions { viewport: main_window, ..Default::default() };
+    eframe::run_native("KeyKnock", options, Box::new(move |cc| Ok(Box::new(App::new(cc.egui_ctx.clone(), handle, data, from_variable)))))?;
+    log::info("KeyKnock exits");
+    Ok(())
+}
+
+struct App {
+    link: Link,
+    messages: mpsc::Receiver<Msg>,
+    data: DataFolder,
+    from_variable: bool,
+    tray: Option<Tray>,
+    windows: Windows,
+    corner: Corner,
+    quiet: Quiet,
+    /// `None`: not running yet, or not any more.
+    host: Option<Arc<Host>>,
+    /// Counts the lines of the history.
+    news: Arc<AtomicU64>,
+    wanted: Wanted,
+    /// The main window; eframe shows it after its first frame.
+    is_hidden: bool,
+    has_failed: bool,
+}
+
+impl App {
+    fn new(ctx: egui::Context, runtime: tokio::runtime::Handle, data: DataFolder, from_variable: bool) -> App {
+        look::set_up(&ctx);
+        let (link, messages) = Link::new(ctx, runtime);
+        let settings = data.load_settings().unwrap_or_default(); // when that fails, begin() says so
+        let mut app = App {
+            link,
+            messages,
+            data,
+            from_variable,
+            tray: None,
+            windows: Windows::default(),
+            corner: Corner::default(),
+            quiet: Quiet::new(settings.quiet_in_full_screen),
+            host: None,
+            news: Arc::default(),
+            wanted: Wanted::default(),
+            is_hidden: false,
+            has_failed: false,
+        };
+        if let Err(x) = app.begin() {
+            app.failed(&x);
+        }
+        app
+    }
+
+    /// The store opens and KeyKnock runs, or a window helps to get there.
+    fn begin(&mut self) -> Result<()> {
+        let settings = self.data.load_settings()?;
+        let (link, data) = (self.link.clone(), self.data.clone());
+        if !self.data.is_set_up() {
+            log::info("No store yet: showing the setup window");
+            self.windows.show(&self.link.ctx, Kind::Setup, "KeyKnock: first setup", [640.0, 440.0], || Box::new(SetupWindow::new(link, data, settings)));
+            return Ok(());
+        }
+        let Some(key) = self.data.open()? else {
+            log::info("Waiting for the recovery phrase");
+            self.windows.show(&self.link.ctx, Kind::Unlock, "KeyKnock", [640.0, 330.0], || Box::new(UnlockWindow::new(link, data, settings)));
+            return Ok(());
+        };
+        self.tray = Tray::new(&self.link);
+        self.link.runtime.spawn(system::show_icon_near_clock());
+        self.link.runtime.spawn(async move {
+            let started = Host::start(&data, &settings, key, Arc::new(link.clone())).await;
+            link.send(Msg::Started(started));
+        });
+        Ok(())
+    }
+
+    fn failed(&mut self, x: &Error) {
+        log::error("KeyKnock could not start", x);
+        self.has_failed = true;
+        let text = format!("{x}\n\nDetails are in {}", self.data.app_log_file().display());
+        self.windows.show(&self.link.ctx, Kind::Message, "KeyKnock", [520.0, 200.0], || {
+            Box::new(Message { title: "KeyKnock could not start".into(), text, act: None, close: "Exit" })
+        });
+    }
+
+    fn started(&mut self, host: Arc<Host>) {
+        log::info("KeyKnock is running");
+        if host.backup().is_none() {
+            self.quiet.note("Backups are off. Switch them on in \"Settings\" in the menu of the key icon near the clock.");
+        }
+        // a store other than the usual one, chosen by a variable of the terminal it was started from
+        if self.from_variable {
+            self.quiet.note(&format!("Uses the data folder from KEYKNOCK_DATA: {}", self.data.root().display()));
+        }
+        self.host = Some(host);
+        self.show_state();
+        if self.tray.is_none() {
+            self.menu(Menu::Settings); // the only way to it is a window
+        }
+    }
+
+    /// The icon says how the backups are, or that the owner is not to be disturbed.
+    fn show_state(&self) {
+        let (Some(tray), Some(host)) = (&self.tray, &self.host) else { return };
+        let now = chrono::Local::now().fixed_offset();
+        match host.backup() {
+            _ if self.quiet.chosen => tray.set(Look::Quiet, "KeyKnock. Do not disturb: every question is refused"),
+            Some(state) => tray.set(if state.is_problem(now) { Look::Warning } else { Look::Usual }, &format!("KeyKnock. {}", state.text(now))),
+            None => tray.set(Look::Usual, "KeyKnock. Backups are off"),
+        }
+    }
+
+    fn take(&mut self, message: Msg) {
+        match message {
+            Msg::Started(Ok(host)) => self.started(host),
+            Msg::Started(Err(x)) => self.failed(&x),
+            Msg::Problem(text) => self.quiet.note(&text),
+            Msg::BackupChanged => {
+                self.show_state();
+                self.windows.repaint(&self.link.ctx, Kind::Settings);
+            }
+            Msg::Event(e) => {
+                self.news.fetch_add(1, Ordering::Relaxed);
+                self.windows.repaint(&self.link.ctx, Kind::History);
+                self.windows.repaint(&self.link.ctx, Kind::Settings);
+                // the question has its own window, and "allowed" is followed by the read itself
+                if !matches!(e.kind, AccessKind::Ask | AccessKind::AskChange | AccessKind::Allowed | AccessKind::AllowedByGrant | AccessKind::Backup) && !self.quiet.is_on() {
+                    self.corner.event(e);
+                }
+            }
+            // the reply is dropped with the question: no answer
+            Msg::Ask(question) if self.quiet.is_on() => self.miss(&question.event, &question.records.join(", ")),
+            Msg::Change(question) if self.quiet.is_on() => self.miss(&question.event, "a change"),
+            Msg::Ask(question) => self.windows.ask(&question::Ask::title(&question), Box::new(question::Ask::new(question, self.answer_seconds()))),
+            Msg::Change(question) => self.windows.ask(&question::AskChange::title(&question), Box::new(question::AskChange::new(question, self.answer_seconds()))),
+            Msg::OtherPassword => {
+                self.wanted.password();
+                self.show_settings();
+            }
+            Msg::Menu(item) => self.menu(item),
+            Msg::Stopped => {
+                self.windows.close_all();
+                self.corner.clear();
+                self.link.ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
+            }
+        }
+    }
+
+    fn miss(&mut self, e: &AccessEvent, what: &str) {
+        log::info(&format!("Do not disturb: a question of {} was not shown", texts::app_name(&e.app)));
+        self.quiet.miss(format!("{}, {what}", texts::app_name(&e.app)));
+    }
+
+    /// The first question can come before the news that everything runs.
+    fn answer_seconds(&self) -> u64 {
+        self.data.load_settings().unwrap_or_default().answer_seconds
+    }
+
+    fn menu(&mut self, item: Menu) {
+        let ctx = self.link.ctx.clone();
+        match item {
+            Menu::Exit => {
+                let link = self.link.clone();
+                let exit = Box::new(move || link.send(Msg::Menu(Menu::ExitNow)));
+                let text = "While KeyKnock is closed, nobody gets any secret.".into();
+                self.windows.show(&ctx, Kind::Message, "KeyKnock", [420.0, 160.0], || {
+                    Box::new(Message { title: "Exit KeyKnock?".into(), text, act: Some(("Exit", exit)), close: "Stay" })
+                });
+            }
+            Menu::ExitNow => {
+                log::info("Exit chosen in the menu");
+                self.stop();
+            }
+            Menu::Quiet => {
+                self.quiet.chosen = !self.quiet.chosen;
+                log::info(&format!("Do not disturb: {}", if self.quiet.chosen { "on" } else { "off" }));
+                self.show_state();
+            }
+            // the rest needs a running KeyKnock
+            Menu::History => {
+                if let Some(host) = self.host.clone() {
+                    let news = self.news.clone();
+                    self.windows.show(&ctx, Kind::History, "KeyKnock: history", [1200.0, 600.0], || Box::new(history::HistoryWindow::new(host, news)));
+                }
+            }
+            Menu::Permissions => {
+                self.wanted.page(Page::Permissions);
+                self.show_settings();
+            }
+            Menu::Settings => self.show_settings(),
+            Menu::Page => {
+                if let Some(host) = self.host.clone() {
+                    let link = self.link.clone();
+                    self.link.runtime.spawn(async move {
+                        let opened = match host.page_link().await {
+                            Ok(page) => webbrowser::open(&page).map_err(Error::from),
+                            Err(x) => Err(x),
+                        };
+                        match opened {
+                            Ok(()) => {}
+                            Err(Error::OtherPassword) => link.send(Msg::OtherPassword),
+                            Err(x) => {
+                                log::error("Could not open the OpenBao page", &x);
+                                link.send(Msg::Problem(format!("The OpenBao page did not open: {x}")));
+                            }
+                        }
+                    });
+                }
+            }
+        }
+    }
+
+    fn show_settings(&mut self) {
+        if let Some(host) = self.host.clone() {
+            let (link, data, wanted, full) = (self.link.clone(), self.data.clone(), self.wanted.clone(), self.quiet.in_full_screen.clone());
+            self.windows.show(&self.link.ctx, Kind::Settings, "KeyKnock: settings", [800.0, 540.0], || Box::new(SettingsWindow::new(link, data, host, wanted, full)));
+            self.windows.repaint(&self.link.ctx, Kind::Settings);
+        }
+    }
+
+    fn stop(&mut self) {
+        self.tray = None;
+        let link = self.link.clone();
+        match self.host.take() {
+            Some(host) => _ = self.link.runtime.spawn(async move {
+                host.stop().await;
+                link.send(Msg::Stopped);
+            }),
+            None => link.send(Msg::Stopped),
+        }
+    }
+
+    fn closed(&mut self, kind: Kind) {
+        match kind {
+            // the window has made a store that opens, or the owner gave up
+            Kind::Setup | Kind::Unlock => {
+                if self.data.is_set_up() && self.data.open().is_ok_and(|key| key.is_some()) {
+                    if let Err(x) = self.begin() {
+                        self.failed(&x);
+                    }
+                } else {
+                    log::info("The window was closed without a store that opens");
+                    self.stop();
+                }
+            }
+            // it said why KeyKnock does not run; otherwise the owner stays
+            Kind::Message if self.has_failed => self.stop(),
+            _ => {}
+        }
+    }
+}
+
+impl eframe::App for App {
+    /// Runs whenever something is new, also while the main window is hidden, and it always is.
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        while let Ok(message) = self.messages.try_recv() {
+            self.take(message);
+        }
+        for kind in self.windows.draw(ctx) {
+            self.closed(kind);
+            ctx.request_repaint_of(ViewportId::ROOT);
+        }
+        if !self.quiet.is_on() {
+            self.quiet.over().iter().for_each(|text| self.corner.note(text));
+            self.corner.draw(ctx);
+        } else if self.quiet.is_waiting() {
+            ctx.request_repaint_after_for(Duration::from_secs(3), ViewportId::ROOT); // is it over?
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        // once: a command asks for the next frame, and that would go on for as long as any window is open
+        if !std::mem::replace(&mut self.is_hidden, true) {
+            ui.ctx().send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Visible(false));
+        }
+    }
+
+    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4] // the corner window is transparent
+    }
+}
