@@ -11,7 +11,8 @@ public sealed class BaoServer(DataFolder data, Settings settings, string sealKey
     readonly CancellationTokenSource _stop = new();
     readonly Job _job = new();
     readonly Lock _logLock = new();
-    Process? _process;
+    volatile Process? _process;
+    volatile bool _restarting;
     Task? _watch;
 
     /// <summary>The process ended without being asked to; it is being started again.</summary>
@@ -23,6 +24,16 @@ public sealed class BaoServer(DataFolder data, Settings settings, string sealKey
         Launch();
         _watch = Watch();
     }
+
+    /// <summary>Ends a process that does not answer any more; it is started again like one that died.</summary>
+    public void Restart()
+    {
+        _restarting = true;
+        try { _process?.Kill(); } catch (InvalidOperationException) { } // it has just ended
+    }
+
+    /// <summary>The process that runs now, for tests.</summary>
+    public int ProcessId => _process?.Id ?? 0;
 
     void WriteConfig()
     {
@@ -97,8 +108,12 @@ public sealed class BaoServer(DataFolder data, Settings settings, string sealKey
         {
             var started = DateTime.UtcNow;
             try { await _process!.WaitForExitAsync(_stop.Token); } catch (OperationCanceledException) { return; }
-            KeyKnock.Log.Warn($"OpenBao exited by itself with code {_process.ExitCode}; its output is in {data.LogFile}");
-            Crashed?.Invoke(_process.ExitCode);
+            if (_restarting) _restarting = false;
+            else
+            {
+                KeyKnock.Log.Warn($"OpenBao exited by itself with code {_process.ExitCode}; its output is in {data.LogFile}");
+                Crashed?.Invoke(_process.ExitCode);
+            }
             if (DateTime.UtcNow - started > TimeSpan.FromMinutes(1)) pause = TimeSpan.FromSeconds(1);
             while (true)
             {

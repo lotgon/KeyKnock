@@ -99,6 +99,19 @@ public sealed class BaoClient(string address) : IDisposable
         catch (HttpRequestException) { return 0; }
     }
 
+    /// <summary>
+    /// false: OpenBao took the request and gave no answer. Not sys/health, which goes on answering while everything else hangs.
+    /// This path is not audited, so it does not wait for the owner's answer to a question. No connection counts as an answer: the process ended.
+    /// </summary>
+    public async Task<bool> Answers(TimeSpan limit, CancellationToken ct = default)
+    {
+        using var end = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        end.CancelAfter(limit);
+        try { using var r = await _http.GetAsync("sys/seal-status", end.Token); return true; }
+        catch (HttpRequestException) { return true; }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return false; }
+    }
+
     public async Task WaitFor(int[] health, TimeSpan limit, CancellationToken ct = default)
     {
         var end = DateTime.UtcNow + limit;

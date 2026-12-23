@@ -31,6 +31,9 @@ and OpenBao refuses a request when no audit device accepted the record. So:
 
 Details that matter (`KeyKnockHost.cs`):
 
+- `bao.exe` is started again when it ends, and also when it hangs: every 5 seconds KeyKnock asks `sys/seal-status`, and after three times
+  10 seconds without an answer it ends the process (about 35 seconds). That path is not audited, so a question that waits for the owner does not
+  look like a hang. Not during the setup or a restore, which block OpenBao for a while.
 - The hook checks the header `X-KeyKnock-Hook` against a secret generated at every start and
   passed to `bao.exe` in the environment: only the OpenBao that KeyKnock started can report.
 - Decisions are cached by `request.id`, because OpenBao may send the records of one request more
