@@ -124,8 +124,8 @@ sealed class SettingsForm : PagedForm
     {
         var on = _host.Backup?.Readable != null;
         y = Line("A copy that opens without KeyKnock" + (on ? ": on" : ": off"), y, 26, _chosen);
-        y = Line(on ? "Next to every backup there is a 7z archive with all secrets as plain text. It opens with 7-Zip and your recovery phrase."
-            : "All secrets as plain text in a 7z archive. It opens with 7-Zip and your recovery phrase, so a mistake in KeyKnock can not take them away.", y, 46);
+        y = Line(on ? "Next to every backup there is a KeePass file with all secrets. It opens with KeePassXC and your recovery phrase."
+            : "All secrets in a KeePass file. It opens with KeePassXC and your recovery phrase, so a mistake in KeyKnock can not take them away.", y, 46);
         if (!on) ButtonAt("Switch on...", 0, y + 2, 150, () => Open(() => new ReadableForm(_host, _icon), ShowBackups));
         else ButtonAt("Switch off", 0, y + 2, 150, async () => await Work("Working...", _host.SwitchOffReadable, () =>
         {
