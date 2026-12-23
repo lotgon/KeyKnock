@@ -7,6 +7,7 @@ permissions:
   contents: read
 jobs:
   test:
+    name: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -29,7 +30,7 @@ jobs:
           curl -fsSL -o "${{ matrix.file }}" "https://github.com/openbao/openbao/releases/download/v2.7.4/openbao_2.7.4_${{ matrix.file }}"
           echo "${{ matrix.sum }}  ${{ matrix.file }}" > sum
           if command -v sha256sum; then sha256sum -c sum; else shasum -a 256 -c sum; fi
-          case "${{ matrix.file }}" in *.zip) unzip -q "${{ matrix.file }}" ;; *) tar xzf "${{ matrix.file }}" ;; esac
+          case "${{ matrix.file }}" in *.zip) 7z x -bd "${{ matrix.file }}" ;; *) tar xzf "${{ matrix.file }}" ;; esac
           program="$PWD/bao"
           if [ "$RUNNER_OS" = Windows ]; then program="$(cygpath -m "$PWD/bao.exe")"; fi
           echo "KEYKNOCK_BAO=$program" >> "$GITHUB_ENV"
