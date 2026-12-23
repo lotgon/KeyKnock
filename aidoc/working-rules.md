@@ -10,6 +10,16 @@ $env:KEYKNOCK_BAO = "C:\path\to\bao.exe"; dotnet test
 dotnet publish src/kk -c Release -o publish; dotnet publish src/KeyKnock -c Release -o publish
 ```
 
+The Rust version, in `rust/` (Windows: `%USERPROFILE%\.cargo\bin` may be missing in PATH). GitHub runs both commands on Windows, Linux and macOS:
+
+```
+cargo test
+cargo clippy --all-targets -- -D warnings
+```
+
+After a change of a file format write the exchange files again, first C#, then Rust, and run both suites: `KEYKNOCK_WRITE_FIXTURES=1 dotnet test --filter Writes_files`,
+`cargo test --test files -- --ignored`.
+
 - `KEYKNOCK_TEST_KDBX=<file>` with the test `A_KeePass_file_gives_back_what_it_got` keeps its file, with made-up values and the password `made up "пароль"`.
   Open it with a KeePass app after a change of `KeePassFile.cs`: our own reader could repeat a mistake of our writer.
 - Without `KEYKNOCK_BAO` the test against a real OpenBao is skipped: a green run then proves

@@ -1,0 +1,22 @@
+[package]
+name = "keyknock-core"
+description = "KeyKnock without windows: records, locks, backups"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aes-gcm = "0.11"
+argon2 = "0.6"
+base64 = "0.23"
+getrandom = "0.4"
+hmac = "0.13"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+thiserror = "2"
+zeroize = "1"

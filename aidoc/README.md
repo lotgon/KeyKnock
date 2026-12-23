@@ -7,6 +7,7 @@ These files are written for the AI that continues the work. Documentation for pe
 |---|---|---|
 | [goals.md](goals.md) | What the owner wants, in the owner's order of importance; what is out of scope | always, first |
 | [architecture.md](architecture.md) | How KeyKnock is built: processes, the audit hook, data folder, users and rights, code map, `kk` commands | before touching code |
+| [rust.md](rust.md) | The rewrite in Rust: rules, stages, what was tried | before any work in `rust/` or a new feature |
 | [openbao-notes.md](openbao-notes.md) | Facts about OpenBao that were checked by experiment, and traps | before changing anything that talks to OpenBao |
 | [decisions.md](decisions.md) | Decisions already made and the alternatives that were rejected, with reasons | before proposing a different approach |
 | [status.md](status.md) | What works, what was verified and how, what was never verified, known defects, the list of issues | at the start of a task |

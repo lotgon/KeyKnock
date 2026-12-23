@@ -1,0 +1,2 @@
+# files with exact bytes: made by one version, read by the other
+rust/core/tests/data/* -text
