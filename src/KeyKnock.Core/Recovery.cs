@@ -34,7 +34,8 @@ public sealed partial class KeyKnockHost
         var page = settings.Address + "/ui/";
         if (StoreLocks.SavedOwnerPassword(data) is not { } password) return page;
         using var bao = new BaoClient(settings.Address) { Program = "KeyKnock", Why = "the OpenBao page" };
-        try { return page + "vault/auth?with=token&wrapped_token=" + await bao.LoginOnce(Setup.OwnerUser, password, TimeSpan.FromMinutes(1)); }
+        // "logout" first: with an old login in the browser the page would not take the link
+        try { return page + "vault/logout?wrapped_token=" + await bao.LoginOnce(Setup.OwnerUser, password, TimeSpan.FromMinutes(1)); }
         catch (BaoException x) when (x.Status == 400)
         {
             throw new InvalidOperationException("OpenBao has another owner password than KeyKnock. Set one again in Settings, \"Password and phrase\".", x);

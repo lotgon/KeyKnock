@@ -107,6 +107,7 @@ owner password  --Argon2id--> /          \-> backups
   `RecoverOwner(phrase, null)`). A new phrase replaces the store key in it. It is never in a backup.
   The tray menu then opens the page with a link that logs in (`PageLink`): OpenBao wraps the login (`X-Vault-Wrap-TTL`) and its page
   unwraps `?wrapped_token=`, once and within a minute, so the address in the browser history is of no use later.
+  The address is the page's `logout`: it drops an old login first and then takes the link. On `auth` an expired login wins, "Not authorized".
   A program of the same Windows user can read `open.bin` and with it everything, past the questions; it could also decrypt the seal key.
   When the file does not open the store, `UnlockForm` comes, and the phrase sets a password or none again.
 - **Forgotten password:** `RecoverForm`, from the settings or from `UnlockForm` (then OpenBao runs for a moment, `RecoverLocked`).
