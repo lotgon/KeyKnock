@@ -37,10 +37,10 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - name: Test
         if: runner.os != 'Linux'
-        run: cargo test --locked
+        run: cargo test --locked --no-fail-fast
       # the saved key lies in the keyring of the desktop, so there has to be one
       - name: Test with a keyring
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q gnome-keyring dbus
-          dbus-run-session -- bash -c 'echo -n test | gnome-keyring-daemon --unlock --components=secrets && cargo test --locked'
+          dbus-run-session -- bash -c 'echo -n test | gnome-keyring-daemon --unlock --components=secrets && cargo test --locked --no-fail-fast'

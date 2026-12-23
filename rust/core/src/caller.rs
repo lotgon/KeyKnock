@@ -137,7 +137,7 @@ mod tests {
             ("ps", r"C:\Windows\System32\x\ps.exe", cfg!(windows)),
             ("tool", r"D:\git\project\target\debug\tool.exe", false),
             ("git-bash", r"C:\Program Files\Git\git-bash.exe", true),
-            ("x", r"C:\Users\x\scoop\apps\git\2.50.0\usr\bin\x.exe", true),
+            ("x", r"C:\Users\x\scoop\apps\git\2.50.0\usr\bin\x.exe", cfg!(windows)),
             ("tool", r"D:\git\project\bin\tool.exe", false),
             ("tool", r"C:\Windows\Temp\tool.exe", false),
             ("x", r"C:\WindowsX\x.exe", false),
