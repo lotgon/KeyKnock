@@ -116,8 +116,8 @@ impl Corner {
         act(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// Like [`windows::Windows::draw`].
-    pub fn draw(&self, ctx: &egui::Context) {
+    /// Like [`windows::Windows::draw`]. `beside`: there is a question in the corner.
+    pub fn draw(&self, ctx: &egui::Context, beside: bool) {
         let now = Instant::now();
         let (height, next, is_new) = self.rows(|rows| {
             let before = rows.0.len();
@@ -128,7 +128,7 @@ impl Corner {
         let Some(next) = next else { return };
         ctx.request_repaint_after_for(next - now + Duration::from_millis(20), ViewportId::ROOT);
         let rows = self.0.clone();
-        ctx.show_viewport_deferred(windows::corner_id(), windows::corner_builder(Vec2::new(WIDTH, height)), move |ui, _| {
+        ctx.show_viewport_deferred(windows::corner_id(), windows::corner_builder(Vec2::new(WIDTH, height), beside), move |ui, _| {
             let mut rows = rows.lock().unwrap_or_else(PoisonError::into_inner);
             ui.style_mut().visuals = egui::Visuals::dark(); // whatever the other windows are
             ui.painter().rect_filled(ui.max_rect(), 6.0, windows::CORNER);

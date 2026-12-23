@@ -12,6 +12,11 @@ pub trait Window: Send {
     fn is_working(&self) -> bool {
         false
     }
+
+    /// A question that needs no answer any more: it closes with its next frame.
+    fn is_over(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -40,6 +45,8 @@ struct Slot {
     fits: bool,
     /// The height that was asked for last. The system may not give it, and must not be asked again and again.
     asked: f32,
+    /// Of a question: its left side, top and bottom on the screen.
+    at: Option<(f32, f32, f32)>,
     closed: bool,
 }
 
@@ -57,11 +64,33 @@ fn picture() -> IconData {
     IconData { rgba: icon::picture(icon::Look::Usual), width: icon::SIZE, height: icon::SIZE }
 }
 
-/// In the middle of the screen, a little lower and further right for every question that is there already.
-fn place(builder: ViewportBuilder, size: Vec2, others: usize) -> ViewportBuilder {
+/// In the middle of the screen.
+fn place(builder: ViewportBuilder, size: Vec2) -> ViewportBuilder {
     let Some(area) = system::work_area() else { return builder };
-    let place = Rect::from_center_size(area.center(), size).min + Vec2::splat(28.0) * (others % 6) as f32;
+    let place = Rect::from_center_size(area.center(), size).min;
     builder.with_inner_size(size).with_position(place.max(area.min))
+}
+
+const QUESTION: Vec2 = Vec2::new(500.0, 320.0);
+/// Between the windows in the corner and the edges of the screen.
+const GAP: f32 = 16.0;
+
+/// The question in the corner of the screen, above those that are there already. When there is no room, a little up and left.
+fn place_question(area: Rect, others: &[(f32, f32, f32)]) -> (f32, f32, f32) {
+    let left = area.right() - GAP - QUESTION.x;
+    let height = QUESTION.y + TITLE_BAR;
+    let at = |left: f32, bottom: f32| (left, (bottom - height).max(area.top()), bottom);
+    let lowest = area.bottom() - GAP;
+    let mut bottoms: Vec<_> = others.iter().map(|(_, top, _)| top - GAP / 2.0).chain([lowest]).filter(|b| b - height >= area.top()).collect();
+    bottoms.sort_by(|a, b| b.total_cmp(a));
+    let is_free = |bottom: &f32| others.iter().all(|(_, top, b)| *bottom <= *top || bottom - height >= *b);
+    match bottoms.into_iter().find(is_free) {
+        Some(bottom) => at(left, bottom),
+        None => {
+            let shift = 28.0 * (others.len() % 6) as f32;
+            at((left - shift).max(area.left()), lowest - shift)
+        }
+    }
 }
 
 impl Windows {
@@ -76,21 +105,27 @@ impl Windows {
         let builder = if kind == Kind::History { builder.with_min_inner_size([500.0, 200.0]) } else { builder.with_resizable(false).with_maximize_button(false) };
         // egui does not run a minimized window, and KeyKnock waits for what these say
         let builder = builder.with_minimize_button(matches!(kind, Kind::History | Kind::Settings));
-        self.add(kind, place(builder, size.into(), 0), make(), matches!(kind, Kind::Message | Kind::Failed), String::new());
+        self.add(kind, place(builder, size.into()), make(), matches!(kind, Kind::Message | Kind::Failed), String::new());
     }
 
-    /// A question comes up on top of everything, but the keys that the owner is typing go on to their program.
+    /// A question comes up in the corner, on top of everything, but the keys that the owner is typing go on to their program.
     pub fn ask(&mut self, title: &str, about: String, window: Box<dyn Window>) {
-        let others = self.open.iter().filter(|o| matches!(o.kind, Kind::Question(_))).count();
+        let place_of = |o: &Open| {
+            let slot = o.slot.lock().unwrap_or_else(PoisonError::into_inner);
+            slot.at.filter(|_| !slot.closed && !slot.window.is_over())
+        };
+        let others: Vec<_> = self.open.iter().filter_map(place_of).collect();
         self.questions += 1;
-        let size = [640.0, 360.0];
-        let builder = ViewportBuilder::default().with_title(title).with_inner_size(size).with_icon(picture());
+        let at = system::work_area().map(|area| place_question(area, &others));
+        let builder = ViewportBuilder::default().with_title(title).with_inner_size(QUESTION).with_icon(picture());
+        let builder = if let Some((left, top, _)) = at { builder.with_position([left, top]) } else { builder };
         let builder = builder.with_resizable(false).with_maximize_button(false).with_minimize_button(false).with_always_on_top().with_active(false);
-        self.add(Kind::Question(self.questions), place(builder, size.into(), others), window, true, about);
+        self.add(Kind::Question(self.questions), builder, window, true, about);
+        self.open.last_mut().expect("just added").slot.lock().unwrap_or_else(PoisonError::into_inner).at = at;
     }
 
     fn add(&mut self, kind: Kind, builder: ViewportBuilder, window: Box<dyn Window>, fits: bool, about: String) {
-        self.open.push(Open { kind, builder, about, slot: Arc::new(Mutex::new(Slot { window, fits, asked: 0.0, closed: false })) });
+        self.open.push(Open { kind, builder, about, slot: Arc::new(Mutex::new(Slot { window, fits, asked: 0.0, at: None, closed: false })) });
     }
 
     pub fn is_open(&self, kind: Kind) -> bool {
@@ -170,12 +205,20 @@ fn frame(ui: &mut Ui, slot: &mut Slot) -> bool {
         if (has.y - needs).abs() > 1.0 && (slot.asked - needs).abs() > 1.0 {
             slot.asked = needs;
             ui.ctx().send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(has.x, needs)));
-            // it grows downwards, and the buttons are at the bottom
-            if let (Some(area), Some(now)) = (area, ui.input(|i| i.viewport().outer_rect))
-                && now.top() + needs + TITLE_BAR > area.bottom()
+            let (outer, inner) = ui.input(|i| (i.viewport().outer_rect, i.viewport().inner_rect));
+            let height = needs + outer.zip(inner).map_or(TITLE_BAR, |(outer, inner)| outer.height() - inner.height());
+            if let (Some(area), Some((left, top, bottom))) = (area, &mut slot.at) {
+                // a question stands on its lower edge, but where the owner has moved it to
+                if let Some(now) = outer.filter(|now| (now.top() - *top).abs() > 2.0 || (now.left() - *left).abs() > 2.0) {
+                    (*left, *bottom) = (now.left(), now.bottom());
+                }
+                *top = (*bottom - height).max(area.top());
+                ui.ctx().send_viewport_cmd(ViewportCommand::OuterPosition(Pos2::new(*left, *top)));
+            } else if let (Some(area), Some(now)) = (area, outer)
+                && now.top() + height > area.bottom()
             {
-                let top = (area.bottom() - needs - TITLE_BAR).max(area.top());
-                ui.ctx().send_viewport_cmd(ViewportCommand::OuterPosition(Pos2::new(now.left(), top)));
+                // the others grow downwards, and the buttons are at the bottom
+                ui.ctx().send_viewport_cmd(ViewportCommand::OuterPosition(Pos2::new(now.left(), (area.bottom() - height).max(area.top()))));
             }
         }
         drawn.inner.inner
@@ -192,11 +235,31 @@ pub fn corner_id() -> ViewportId {
     ViewportId::from_hash_of("corner")
 }
 
-pub fn corner_builder(size: Vec2) -> ViewportBuilder {
+/// `beside`: left of the questions.
+pub fn corner_builder(size: Vec2, beside: bool) -> ViewportBuilder {
     let builder = ViewportBuilder::default().with_title("KeyKnock").with_inner_size(size).with_decorations(false).with_resizable(false).with_transparent(true);
     let builder = builder.with_taskbar(false).with_active(false).with_always_on_top().with_window_type(egui::X11WindowType::Notification);
     match system::work_area() {
-        Some(area) => builder.with_position(area.max - size - Vec2::splat(16.0)),
+        Some(area) => builder.with_position((area.max - size - Vec2::splat(GAP) - Vec2::new(if beside { QUESTION.x + GAP } else { 0.0 }, 0.0)).max(area.min)),
         None => builder,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn questions_stand_in_the_corner_and_do_not_cover_each_other() {
+        let area = Rect::from_min_max(Pos2::ZERO, Pos2::new(1920.0, 1040.0));
+        let first = place_question(area, &[]);
+        assert_eq!((1920.0 - GAP - QUESTION.x, 1040.0 - GAP), (first.0, first.2));
+        let second = place_question(area, &[first]);
+        assert!(second.2 <= first.1 && second.1 >= 0.0, "{second:?} {first:?}");
+        // no room for a third: it covers, but the others can still be seen
+        let third = place_question(area, &[first, second]);
+        assert!(third.0 < first.0 && third.2 < first.2, "{third:?}");
+        // the lower one was answered: its place is free
+        assert_eq!(first, place_question(area, &[second]));
     }
 }

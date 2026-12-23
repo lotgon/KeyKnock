@@ -19,7 +19,7 @@ unless a line says otherwise. Check again when the OpenBao version changes.
   non-200.
 - **The hook may hold the `request` record.** Held for 70 seconds: the read then returned 200 with
   the value. A second read by another client during the hold took 6 ms: nothing else is blocked.
-  **Longer than 70 seconds was never tested.**
+  Held for 115 seconds with `default_max_request_duration` set (its default is 90 seconds): the value too (2026-12-23).
 - Hook answers 403 at the `request` stage: the client gets 500 `internal error`, no value. After
   that OpenBao sends the request and response records of that request once more, so decisions
   must be cached by `request.id`.

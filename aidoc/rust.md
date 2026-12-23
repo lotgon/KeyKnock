@@ -90,7 +90,13 @@ windows and back (a window never waits), one file for every window. `system.rs` 
   full screen counts too, therefore the setting. A question or a note that is on the screen when it begins goes away within a second; the question counts as refused.
 - A question does not take the keyboard focus. Its buttons that allow something work only after 0.7 seconds: a click meant for what lay under the window does nothing.
   The time starts again whenever another question closes, so the second click of a double click can not answer the one below.
-- The seconds left are counted down in the question.
+- **A question waits until it is answered** (owner's wish, 2026-12-23), at the lower right of the screen like that of a firewall, not in the middle. Several stand on top of each
+  other; the corner window moves to their left. Modes in which a question goes away by itself may come later: `QuestionSeconds` in `settings.json` (0: no limit) is there
+  for them and for the tests.
+  - When the program gives up or ends, its question stays and says so: an answer that is kept (1 hour, always) helps the next read, an allowed change is still made.
+  - It gives way when the program asks for the same record again, when there are too many questions, and a change also when any other change waits.
+  - OpenBao ends a request after 90 seconds by itself; `default_max_request_duration` in its configuration is a year for this. A read held for 115 seconds gave the value.
+  - `kk` has no time limit of its own; an AI agent usually has one for its commands.
 - Notes of KeyKnock itself (the backup failed, backups are off) come in the corner window, not as balloons of Windows.
 - A new phrase, the readable copy and "another owner password" are pages of the settings, not windows of their own.
 - Light and dark, as the system is set.

@@ -94,7 +94,7 @@ fn event(app: &str) -> AccessEvent {
 
 fn ask(app: &str, records: &[&str], every_time: bool, seconds: u64) -> (Screen, Receiver<Answer>) {
     let (reply, answer) = Reply::new();
-    let question = ReadQuestion { event: event(app), records: records.iter().map(|r| r.to_string()).collect(), every_time, may_remember: !app.is_empty(), reply };
+    let question = ReadQuestion { event: event(app), records: records.iter().map(|r| r.to_string()).collect(), every_time, may_remember: !app.is_empty(), waits: Waits::default(), reply };
     (Screen::new(Ask::new(question, seconds)), answer)
 }
 
@@ -342,7 +342,7 @@ async fn the_history_can_be_filtered() {
 fn the_second_click_of_a_double_click_answers_nothing() {
     let ask = || {
         let (reply, answer) = Reply::new();
-        (Ask::new(ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], every_time: false, may_remember: true, reply }, 60), answer)
+        (Ask::new(ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], every_time: false, may_remember: true, waits: Waits::default(), reply }, 60), answer)
     };
     let (below, mut answer) = ask();
     let mut screen = Screen::new(below);
@@ -376,11 +376,33 @@ async fn a_typed_phrase_does_not_come_back() {
 #[test]
 fn a_game_takes_the_questions_off_the_screen() {
     let (reply, mut answer) = Reply::new();
-    let question = ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], every_time: false, may_remember: true, reply };
+    let question = ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], every_time: false, may_remember: true, waits: Waits::default(), reply };
     let mut windows = crate::windows::Windows::default();
     windows.ask("a question", "tool.exe, acme/jira".into(), Box::new(Ask::new(question, 60)));
     assert!(windows.has_questions());
     assert_eq!(["tool.exe, acme/jira"], *windows.refuse_questions());
     assert!(!windows.has_questions());
     assert_eq!(Err(TryRecvError::Closed), answer.try_recv());
+}
+
+#[test]
+fn a_question_waits_and_says_when_its_program_is_gone() {
+    let (reply, mut answer) = Reply::new();
+    let waits = Waits(vec![Default::default()]);
+    let program = waits.0[0].clone();
+    let question = ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], every_time: false, may_remember: true, waits, reply };
+    let mut screen = Screen::new(Ask::new(question, 0));
+    std::thread::sleep(A_WHILE);
+    screen.steps();
+    assert!(screen.has("waits for your answer") && !screen.has("does not wait any more"));
+    program.cancel();
+    screen.steps();
+    assert!(screen.is_open() && screen.has("does not wait any more"));
+    // the buttons have moved: a click that was on its way does not count
+    screen.press("Always allow this record");
+    assert_eq!(Err(TryRecvError::Empty), answer.try_recv());
+    std::thread::sleep(A_WHILE);
+    screen.steps();
+    screen.press("Always allow this record");
+    assert_eq!((false, Ok(Answer::Always)), (screen.is_open(), answer.try_recv()));
 }

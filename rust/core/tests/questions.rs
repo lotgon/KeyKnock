@@ -300,6 +300,123 @@ async fn an_openbao_that_does_not_answer_is_started_again() {
     host.stop().await;
 }
 
+/// Until so many questions are open.
+async fn open_questions(owner: &Owner, count: usize) {
+    for _ in 0..200 {
+        if owner.open.lock().unwrap().len() == count {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("not {count} open questions: {:?}", owner.open.lock().unwrap());
+}
+
+/// Until it is so, for 10 seconds.
+async fn soon(what: impl Fn() -> bool) {
+    for _ in 0..200 {
+        if what() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("it never came");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_stays_when_the_program_gives_up() {
+    if no_bao() {
+        return;
+    }
+    let store = Store::new(0).await; // no time limit
+    let owner = &store.owner;
+    let host = store.start().await;
+    let page = store.page(&host).await;
+    for record in ["acme/jira", "acme/gitlab"] {
+        write(&page, record, "fake-1").await;
+    }
+    let order = || Order { client: "default".into(), ..Default::default() };
+    let door = std::sync::Arc::new(Door::new(&store.data).unwrap());
+    let ask = |record: &str| {
+        let (door, order, record) = (door.clone(), order(), record.to_owned());
+        tokio::spawn(async move { door.read(&order, &[record]).await })
+    };
+
+    // the program ends: the question stays, and says that nobody waits
+    let first = ask("acme/jira");
+    open_questions(owner, 1).await;
+    assert!(!owner.open.lock().unwrap()[0].waits.is_over());
+    first.abort();
+    soon(|| owner.open.lock().unwrap()[0].waits.is_over()).await;
+    assert!(!owner.open.lock().unwrap()[0].reply.is_closed());
+
+    // about something else: both stay. The same again: the new question takes the place of the old one
+    let other = ask("acme/gitlab");
+    open_questions(owner, 2).await;
+    let again = ask("acme/jira");
+    open_questions(owner, 3).await;
+    let is_closed: Vec<_> = owner.open.lock().unwrap().iter().map(|q| q.reply.is_closed()).collect();
+    assert_eq!([true, false, false], *is_closed);
+    let last = owner.open.lock().unwrap().pop().unwrap();
+    last.reply.send(Answer::Always);
+    assert!(matches!(again.await.unwrap(), Ok(ReadOutcome::Values(_))));
+
+    // an answer that comes too late for the program still counts for the next read
+    other.abort();
+    soon(|| owner.open.lock().unwrap()[1].waits.is_over()).await;
+    let late = owner.open.lock().unwrap().pop().unwrap();
+    late.reply.send(Answer::Always);
+    soon(|| host.permissions().len() == 2).await;
+    owner.open.lock().unwrap().clear();
+    owner.asked.lock().unwrap().clear();
+    assert!(matches!(ask("acme/gitlab").await.unwrap(), Ok(ReadOutcome::Values(_))));
+    owner.no_question();
+
+    // a change that nobody waits for makes room for the next one
+    *owner.keep_changes.lock().unwrap() = true;
+    let change = |pattern: &str| {
+        let (door, order, change) = (door.clone(), order(), Change::AskAdd(pattern.into()));
+        tokio::spawn(async move { door.change(&order, &[change]).await })
+    };
+    let first = change("acme/a*");
+    soon(|| owner.open_changes.lock().unwrap().len() == 1).await;
+    first.abort();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!owner.open_changes.lock().unwrap()[0].reply.is_closed());
+    let second = change("acme/b*");
+    soon(|| owner.open_changes.lock().unwrap().len() == 2).await;
+    assert!(owner.open_changes.lock().unwrap()[0].reply.is_closed());
+    let question = owner.open_changes.lock().unwrap().pop().unwrap();
+    question.reply.send(true);
+    assert!(matches!(second.await.unwrap(), Ok(ChangeOutcome::Done(_))));
+    assert_eq!(["acme/b*"], *host.ask_rules());
+    host.stop().await;
+}
+
+/// OpenBao itself gives up after 90 seconds when nobody tells it not to.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "takes two minutes"]
+async fn an_answer_may_take_long() {
+    if no_bao() {
+        return;
+    }
+    let store = Store::new(0).await;
+    let host = store.start().await;
+    write(&store.page(&host).await, "acme/jira", "fake-1").await;
+    let client = store.login("default").await;
+    let door = Door::new(&store.data).unwrap();
+    let order = Order { client: "default".into(), folder: "C:/elsewhere".into(), ..Default::default() };
+    let secrets = ["acme/jira#value".to_owned()];
+    let answered = async {
+        open_questions(&store.owner, 1).await; // both reads are of one process
+        tokio::time::sleep(Duration::from_secs(115)).await;
+        store.owner.open.lock().unwrap().drain(..).for_each(|q| q.reply.send(Answer::Once));
+    };
+    let (direct, through_door, ()) = tokio::join!(read(&client, "acme/jira"), door.read(&order, &secrets), answered);
+    assert_eq!("fake-1", direct);
+    assert!(matches!(through_door, Ok(ReadOutcome::Values(_))));
+    host.stop().await;
+}
+
 /// The real hang can not be made at will: here the process stands still, so it takes connections and never answers.
 #[cfg(windows)]
 fn freeze(pid: u32) {

@@ -186,6 +186,9 @@ seal "static" {{
   current_key = "env://{SEAL_VARIABLE}"
 }}
 
+# A read waits as long as the owner needs to answer. Without this OpenBao gives up after 90 seconds.
+default_max_request_duration = "8760h"
+
 # The only audit device: when KeyKnock does not answer, OpenBao refuses every request.
 audit "http" "keyknock" {{
   description = "KeyKnock"

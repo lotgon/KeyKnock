@@ -9,6 +9,7 @@ use crate::{AccessEvent, AccessKind, BaoClient, Caller, Error, Host, Order, Repl
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
+use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 /// One change a program asks for.
@@ -109,7 +110,8 @@ pub enum ChangeOutcome {
 
 impl Host {
     /// Asks the owner and does it. Without a yes nothing changes. Held by the caller: `changing`.
-    pub(crate) async fn carry_out(&self, order: &Order, changes: Vec<Change>, caller: &Caller) -> Result<ChangeOutcome> {
+    /// `gone`: cancelled when the program waits no more.
+    pub(crate) async fn carry_out(&self, order: &Order, changes: Vec<Change>, caller: &Caller, gone: CancellationToken) -> Result<ChangeOutcome> {
         if changes.is_empty() {
             return Err(Error::BadInput("no changes".into()));
         }
@@ -126,10 +128,19 @@ impl Host {
         self.record(e.clone())?;
         let (reply, replied) = Reply::new();
         self.ui.ask_change(ChangeQuestion { event: e.clone(), lines, reply });
-        let kind = match tokio::time::timeout(self.answer_time(), replied).await {
-            Ok(Ok(true)) => AccessKind::Allowed,
-            Ok(Ok(false)) => AccessKind::Denied,
-            Ok(Err(_)) | Err(_) => AccessKind::NoAnswer,
+        // nobody waits for this one any more, and somebody waits for the next
+        let gives_way = async {
+            gone.cancelled().await;
+            let _ = self.in_line.subscribe().wait_for(|count| *count > 0).await;
+        };
+        let kind = tokio::select! {
+            replied = replied => match replied {
+                Ok(true) => AccessKind::Allowed,
+                Ok(false) => AccessKind::Denied,
+                Err(_) => AccessKind::NoAnswer,
+            },
+            _ = self.time_is_up() => AccessKind::NoAnswer,
+            _ = gives_way => AccessKind::NoAnswer,
         };
         if self.record(e.clone().now(kind))? != AccessKind::Allowed {
             return Ok(ChangeOutcome::Refused(kind));

@@ -12,7 +12,9 @@ ever seeing them.
   describe variables anywhere else; point to that file.
 - Run `kk vars` first to see the variables, whether each one is set up on this computer, and whether
   the owner is asked every time it is read.
-- The first read of a record by your program asks the owner in a window, so the first run may wait up to a minute. Give a clear `--why`.
+- The first read of a record by your program asks the owner in a window, so the first run waits for
+  the answer, a minute or much longer. Give a clear `--why`, and run it with a long time limit or in the background. When your time limit ends it, do not
+  repeat it at once: tell the user that a KeyKnock window waits for them.
 - Start every program that needs them as `kk run -- <program> [args]`. `kk run --why "<reason>" -- ...`
   shows your reason to the owner. `--only NAME,NAME` gives the program just those.
 - A variable is put into the environment of the started program, not into your shell. `$NAME` on the
@@ -22,7 +24,7 @@ ever seeing them.
   files. The program's output shows `***` in place of the values; leave it that way.
 - `kk set <company/service#field> --from-env NAME --why "<reason>"` and `kk import` store secrets, `kk ask`
   and `kk client` change rules. The owner sees a window with the changes and allows or denies them; the
-  command waits up to a minute. Make related changes with one command, not with many windows.
+  command waits for the answer. Make related changes with one command, not with many windows.
 - When kk says a variable is missing, that the owner denied it or did not answer, or that the account
   may not read it: stop and tell the user what kk said. Do not work around it.
 ```
