@@ -223,7 +223,7 @@ public class BackupTests
     }
 
     static string Fixture(string name, [System.Runtime.CompilerServices.CallerFilePath] string here = "") =>
-        Path.Combine(Path.GetDirectoryName(here)!, "..", "..", "rust", "core", "tests", "data", name);
+        Path.Combine(Path.GetDirectoryName(here)!, "..", "..", "rust", "core", "tests", "exchange", name);
 
     [Fact]
     public void The_locks_open_with_the_phrase_or_the_password()

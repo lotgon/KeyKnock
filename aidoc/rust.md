@@ -6,7 +6,7 @@ Why: KeyKnock is to run on Windows, Linux and macOS, and those parts change the 
 ## Rules
 
 - **The files stay the same.** The store, the locks, the backups and `keyknock.env` of the C# version open in the Rust version and the other way round, until
-  the switch is done. Each side has test files the other one wrote (`rust/core/tests/data`, made-up values).
+  the switch is done. Each side has test files the other one wrote (`rust/core/tests/exchange`, made-up values).
 - **The C# version (`src/`) stays in use** until the switch and gets fixes only. New features are written in Rust.
 - Every C# test gets its Rust counterpart. A defect found on the way is fixed in both.
 - `unsafe` code only in the small modules that talk to the operating system.

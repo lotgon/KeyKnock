@@ -171,7 +171,7 @@ fn the_locks_open_with_the_phrase_or_the_password() {
 }
 
 fn fixture(name: &str) -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data").join(name)
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/exchange").join(name)
 }
 
 /// Tests.cs has the other half: it reads what `writes_files_for_the_csharp_version` wrote.
