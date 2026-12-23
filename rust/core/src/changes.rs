@@ -5,7 +5,7 @@
 
 use crate::gate::{RULES_PATH, TRAY_USER};
 use crate::setup::{self, Fields};
-use crate::{AccessEvent, AccessKind, BaoClient, Caller, Error, Host, Order, Reply, Result, SecretRef, data_folder::new_password, log, matches};
+use crate::{AccessEvent, AccessKind, BaoClient, Caller, Error, Host, Order, Reply, Result, SecretRef, Waits, data_folder::new_password, log, matches};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
@@ -50,6 +50,7 @@ pub struct ChangeLine {
 pub struct ChangeQuestion {
     pub event: AccessEvent,
     pub lines: Vec<ChangeLine>,
+    pub waits: Waits,
     pub reply: Reply<bool>,
 }
 
@@ -127,7 +128,7 @@ impl Host {
 
         self.record(e.clone())?;
         let (reply, replied) = Reply::new();
-        self.ui.ask_change(ChangeQuestion { event: e.clone(), lines, reply });
+        self.ui.ask_change(ChangeQuestion { event: e.clone(), lines, waits: Waits(vec![gone.clone()]), reply });
         // nobody waits for this one any more, and somebody waits for the next
         let gives_way = async {
             gone.cancelled().await;

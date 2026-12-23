@@ -83,12 +83,17 @@ fn place_question(area: Rect, others: &[(f32, f32, f32)]) -> (f32, f32, f32) {
     let lowest = area.bottom() - GAP;
     let mut bottoms: Vec<_> = others.iter().map(|(_, top, _)| top - GAP / 2.0).chain([lowest]).filter(|b| b - height >= area.top()).collect();
     bottoms.sort_by(|a, b| b.total_cmp(a));
-    let is_free = |bottom: &f32| others.iter().all(|(_, top, b)| *bottom <= *top || bottom - height >= *b);
+    // most are lower than that: then the place of one that was answered can be used again
+    let least = 300.0;
+    let is_free = |bottom: &f32| others.iter().all(|(_, top, b)| *bottom <= *top || bottom - least >= *b);
     match bottoms.into_iter().find(is_free) {
         Some(bottom) => at(left, bottom),
         None => {
-            let shift = 28.0 * (others.len() % 6) as f32;
-            at((left - shift).max(area.left()), lowest - shift)
+            // never with the buttons where those of another one are
+            let place = |step: usize| ((left - 28.0 * step as f32).max(area.left()), lowest - 28.0 * step as f32);
+            let is_taken = |step: &usize| others.iter().any(|(_, _, bottom)| (bottom - place(*step).1).abs() < 14.0);
+            let (left, bottom) = place((1..12).find(|step| !is_taken(step)).unwrap_or(12));
+            at(left, bottom)
         }
     }
 }
@@ -212,7 +217,10 @@ fn frame(ui: &mut Ui, slot: &mut Slot) -> bool {
                 if let Some(now) = outer.filter(|now| (now.top() - *top).abs() > 2.0 || (now.left() - *left).abs() > 2.0) {
                     (*left, *bottom) = (now.left(), now.bottom());
                 }
-                *top = (*bottom - height).max(area.top());
+                *top = *bottom - height;
+                if *bottom > area.top() {
+                    *top = top.max(area.top()); // otherwise the owner has put it on a screen above
+                }
                 ui.ctx().send_viewport_cmd(ViewportCommand::OuterPosition(Pos2::new(*left, *top)));
             } else if let (Some(area), Some(now)) = (area, outer)
                 && now.top() + height > area.bottom()
@@ -259,7 +267,17 @@ mod tests {
         // no room for a third: it covers, but the others can still be seen
         let third = place_question(area, &[first, second]);
         assert!(third.0 < first.0 && third.2 < first.2, "{third:?}");
-        // the lower one was answered: its place is free
+        // the lower one was answered: its place is free, also when it was lower than most
         assert_eq!(first, place_question(area, &[second]));
+        let low = (first.0, first.2 - 330.0, first.2);
+        assert_eq!(first, place_question(area, &[place_question(area, &[low])]));
+        // as long as there is no room, every one has a place of its own
+        let mut all = vec![second, third];
+        all[0].2 += 100.0; // so high that nothing fits below it
+        for _ in 0..8 {
+            let next = place_question(area, &all);
+            assert!(all.iter().all(|other| (other.2 - next.2).abs() > 10.0), "{next:?} {all:?}");
+            all.push(next);
+        }
     }
 }

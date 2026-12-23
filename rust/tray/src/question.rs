@@ -198,7 +198,7 @@ impl Window for AskChange {
     }
 
     fn show(&mut self, ui: &mut Ui) -> bool {
-        let (calm, left) = self.clock.tick(ui, None);
+        let (calm, left) = self.clock.tick(ui, self.question.as_ref().map(|q| &q.waits));
         let Some(question) = &self.question else { return false };
         if left == Some(0) || question.reply.is_closed() {
             return false;
@@ -222,6 +222,9 @@ impl Window for AskChange {
         });
         if lines.iter().any(|l| l.weakens) {
             look::problem(ui, "The red lines weaken the protection: a program gets more, or you are asked less.");
+        }
+        if self.clock.is_over {
+            look::problem(ui, format!("{} does not wait any more. Allowed, the change is still made.", texts::app_name(&question.event.app)));
         }
         ui.add_space(4.0);
         let allow = if lines.len() == 1 { "Allow" } else { "Allow all of these" };

@@ -298,19 +298,35 @@ impl Host {
         let decide = async |record: &String| {
             let e = order.event(AccessKind::Ask, record).by(&caller);
             let every_time = self.asks_every_time(record).await;
-            let kind = if !every_time && self.is_always(&e) { AccessKind::Allowed } else { self.decide(e.clone(), &asker, every_time, gone.clone()).await? };
-            Ok::<_, Error>((e, kind))
+            let is_always = !every_time && self.is_always(&e);
+            let kind = if is_always { AccessKind::Allowed } else { self.decide(e.clone(), &asker, every_time, gone.clone()).await? };
+            Ok::<_, Error>((e, kind, is_always || kind == AccessKind::AllowedByGrant))
         };
         let start = Instant::now();
         let mut decided = vec![];
         // more would not fit into one window: the next question comes when this one is allowed
         for some in records.keys().collect::<Vec<_>>().chunks(MOST_RECORDS) {
             decided.extend(try_join_all(some.iter().map(|record| decide(record))).await?);
-            if decided.iter().any(|(_, kind)| !may_pass(*kind)) {
+            if decided.iter().any(|(_, kind, _)| !may_pass(*kind)) {
                 break;
             }
         }
-        let refused: Vec<_> = decided.iter().filter(|(_, kind)| !may_pass(*kind)).map(|(e, kind)| (e.secret.clone(), *kind)).collect();
+        // while the owner thought about one record, the permission for another may have ended or been taken back
+        while decided.iter().all(|(_, kind, _)| may_pass(*kind)) {
+            let mut ended = vec![];
+            for (i, (e, _, by_permission)) in decided.iter().enumerate() {
+                if *by_permission && !self.has_permission(e).await {
+                    ended.push((i, e.secret.clone()));
+                }
+            }
+            ended.truncate(MOST_RECORDS);
+            if ended.is_empty() {
+                break;
+            }
+            let again = try_join_all(ended.iter().map(|(_, record)| decide(record))).await?;
+            ended.iter().zip(again).for_each(|((i, _), new)| decided[*i] = new);
+        }
+        let refused: Vec<_> = decided.iter().filter(|(_, kind, _)| !may_pass(*kind)).map(|(e, kind, _)| (e.secret.clone(), *kind)).collect();
         if !refused.is_empty() {
             return Ok(ReadOutcome::Refused(refused));
         }
@@ -321,7 +337,7 @@ impl Host {
             std::mem::replace(bao, fresh).logout().await;
         }
         let mut values = BTreeMap::new();
-        for (e, _) in decided {
+        for (e, _, _) in decided {
             let run = self.mark(bao, &e, [format!("secrets/data/{}", e.secret)]);
             let read = setup::read_secret(bao, &e.secret).await;
             drop(run);

@@ -401,7 +401,7 @@ impl Host {
         let decision = {
             let mut asked = self.asked.lock().unwrap();
             if asked.len() > 2000 {
-                asked.clear();
+                asked.retain(|_, decision| decision.peek().is_none()); // OpenBao asks about an open one again
             }
             let host = self.clone();
             let start = || {

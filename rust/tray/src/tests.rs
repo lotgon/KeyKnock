@@ -157,7 +157,7 @@ fn a_change_shows_every_line() {
     for (button, allowed) in [("Allow all of these", true), ("Deny", false)] {
         let (reply, mut answer) = Reply::new();
         let lines = vec![line("New record", "acme/jira", false), line("Stop asking", "*/prod-*", true)];
-        let mut screen = Screen::new(AskChange::new(ChangeQuestion { event: event("kk.exe"), lines, reply }, 60));
+        let mut screen = Screen::new(AskChange::new(ChangeQuestion { event: event("kk.exe"), lines, waits: Waits::default(), reply }, 60));
         assert!(screen.has("Allow these 2 changes?") && screen.has("*/prod-*") && screen.has("The red lines weaken"));
         std::thread::sleep(A_WHILE);
         screen.steps();
@@ -390,7 +390,7 @@ fn a_question_waits_and_says_when_its_program_is_gone() {
     let (reply, mut answer) = Reply::new();
     let waits = Waits(vec![Default::default()]);
     let program = waits.0[0].clone();
-    let question = ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], every_time: false, may_remember: true, waits, reply };
+    let question = ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], every_time: false, may_remember: true, waits: waits.clone(), reply };
     let mut screen = Screen::new(Ask::new(question, 0));
     std::thread::sleep(A_WHILE);
     screen.steps();
@@ -405,4 +405,9 @@ fn a_question_waits_and_says_when_its_program_is_gone() {
     screen.steps();
     screen.press("Always allow this record");
     assert_eq!((false, Ok(Answer::Always)), (screen.is_open(), answer.try_recv()));
+
+    let (reply, _answer) = Reply::new();
+    let lines = vec![ChangeLine { action: "new record".into(), what: "acme/jira".into(), weakens: false }];
+    let screen = Screen::new(AskChange::new(ChangeQuestion { event: event("C:\\tools\\tool.exe"), lines, waits, reply }, 0));
+    assert!(screen.has("Allowed, the change is still made"));
 }

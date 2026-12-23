@@ -371,6 +371,23 @@ async fn a_question_stays_when_the_program_gives_up() {
     assert!(matches!(ask("acme/gitlab").await.unwrap(), Ok(ReadOutcome::Values(_))));
     owner.no_question();
 
+    // while the owner thinks about one record, the permission for the other is taken back: it is asked about too
+    host.take_back(&host.permissions()[0]).await.unwrap(); // acme/gitlab
+    let both = tokio::spawn({
+        let (door, order) = (door.clone(), order());
+        async move { door.read(&order, &["acme/gitlab".into(), "acme/jira".into()]).await }
+    });
+    open_questions(owner, 1).await;
+    host.take_back(&host.permissions()[0]).await.unwrap(); // acme/jira
+    let question = owner.open.lock().unwrap().pop().unwrap();
+    assert_eq!(["acme/gitlab"], *question.records);
+    question.reply.send(Answer::Once);
+    open_questions(owner, 1).await;
+    let question = owner.open.lock().unwrap().pop().unwrap();
+    assert_eq!(["acme/jira"], *question.records);
+    question.reply.send(Answer::Deny);
+    assert!(matches!(both.await.unwrap(), Ok(ReadOutcome::Refused(refused)) if refused == [("acme/jira".into(), AccessKind::Denied)]));
+
     // a change that nobody waits for makes room for the next one
     *owner.keep_changes.lock().unwrap() = true;
     let change = |pattern: &str| {
@@ -380,7 +397,7 @@ async fn a_question_stays_when_the_program_gives_up() {
     let first = change("acme/a*");
     soon(|| owner.open_changes.lock().unwrap().len() == 1).await;
     first.abort();
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    soon(|| owner.open_changes.lock().unwrap()[0].waits.is_over()).await;
     assert!(!owner.open_changes.lock().unwrap()[0].reply.is_closed());
     let second = change("acme/b*");
     soon(|| owner.open_changes.lock().unwrap().len() == 2).await;

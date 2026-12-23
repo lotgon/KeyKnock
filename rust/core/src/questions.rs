@@ -124,6 +124,12 @@ impl Host {
         self.questions.permissions.lock().unwrap().iter().any(|p| p.until.is_none() && p.covers(e))
     }
 
+    /// Covered without a click, now.
+    pub(crate) async fn has_permission(&self, e: &AccessEvent) -> bool {
+        let every_time = self.asks_every_time(&e.secret).await;
+        self.for_an_hour(e).is_some() || !every_time && self.is_always(e)
+    }
+
     fn for_an_hour(&self, e: &AccessEvent) -> Option<DateTime<FixedOffset>> {
         self.questions.permissions.lock().unwrap().iter().filter(|p| p.covers(e)).filter_map(|p| p.until).max()
     }
@@ -159,8 +165,11 @@ impl Host {
                 let of_it = || all().filter(|b| b.app == request.app);
                 // the program gave up and asks for the same again: one question is enough
                 let is_same = |b: &&Arc<Batch>| b.reads.lock().unwrap().iter().any(|r| (&r.who, &r.secret) == (&request.who, &request.secret));
-                of_it().filter(is_same).for_each(|b| _ = b.give_way());
-                of_it().count() >= MOST_OF_A_PROGRAM && !of_it().any(|b| b.give_way()) || all().count() >= MOST_QUESTIONS && !all().any(|b| b.give_way())
+                // only what is on the screen: the others still take reads
+                let open = || waiting.open.iter();
+                open().filter(|b| b.app == request.app).filter(is_same).for_each(|b| _ = b.give_way());
+                of_it().count() >= MOST_OF_A_PROGRAM && !open().any(|b| b.app == request.app && b.give_way())
+                    || all().count() >= MOST_QUESTIONS && !open().any(|b| b.give_way())
             }
         };
         if too_many {
