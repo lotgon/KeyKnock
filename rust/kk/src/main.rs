@@ -1,0 +1,504 @@
+//! kk: the command line of KeyKnock. It asks a running KeyKnock through its door and never talks to OpenBao itself.
+
+mod child;
+mod import;
+mod options;
+mod typed;
+
+use keyknock_core::*;
+use options::Options;
+use std::collections::HashSet;
+use std::ffi::OsString;
+use std::fmt::Display;
+use std::future::Future;
+use std::io::{IsTerminal, Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use zeroize::Zeroizing;
+
+const CLIENT_VARIABLE: &str = "KEYKNOCK_CLIENT";
+/// For scripted setup and tests only. Do not keep the phrase in a file.
+const PHRASE_VARIABLE: &str = "KEYKNOCK_PHRASE";
+const PROJECT_FILE: &str = "keyknock.env";
+
+const HELP: &str = r#"kk: the command line of KeyKnock
+
+In a project folder (keyknock.env lists the variables the project may use):
+  kk run [--why "<text>"] [--only NAME,NAME] [--as <client>] [--file keyknock.env] [--no-mask] -- <program> [args]
+         Starts the program with the variables of keyknock.env. Secret values in its output become ***.
+  kk vars [--as <client>] [--file keyknock.env]
+         Every variable: the record it comes from, set up here or missing, asks every time or not, its comment. No values.
+
+Records (every change waits for the owner's click in a KeyKnock window; --why "<text>" is shown there):
+  kk set <company/service[#field]> [--from-env NAME]
+         Stores a value: typed hidden, read from a pipe, or taken from the environment variable NAME
+         (to move a secret from another tool that puts it there). Field "value" when no #field.
+  kk set --from-env NAME,NAME [--file keyknock.env]
+         Stores these environment variables under the records keyknock.env names for them, with one question.
+  kk list                               All records and their field names, no values.
+  kk import <.env file> --to <company> [--out keyknock.env]
+         Moves the secrets of a .env file into records <company>/<variable> and writes keyknock.env with the
+         same lines and comments. A value that is already stored is reused, whatever record holds it.
+  kk ask [add|remove <pattern>]         Records the owner must allow on every read: acme/jira-admin, */prod-*
+                                        The rules are kept in OpenBao: the owner allows every change of them.
+
+Accounts: kk uses the account "default", which may read every record. A restricted client:
+  kk client set <name> --read <company/service,company/*>    Creates it or replaces what it may read.
+  kk client list | kk client remove <name>
+  Use it with --as <name>, or set KEYKNOCK_CLIENT=<name> in the environment of an AI agent.
+
+  kk backup                             A backup now. They run every night once they are switched on in KeyKnock's settings.
+  kk restore <file.kkbackup> [--bao <path to OpenBao's program>]
+         Makes the store of this computer from a backup. Asks for the recovery phrase. Never over an existing store.
+
+  kk setup [--bao <path to OpenBao's program>] [--port 8200]    First setup. KeyKnock itself must not be running.
+  kk status
+
+Exit codes: 2 wrong use, 3 KeyKnock or OpenBao can not do it now, 4 a variable or record has no value here, 5 refused or no answer.
+"kk run" gives back the exit code of the program.
+There is no command that prints a secret."#;
+
+/// Why kk ends without having done what was asked.
+#[derive(Debug, PartialEq, Eq)]
+struct Stop {
+    code: i32,
+    text: String,
+}
+
+type Result<T> = std::result::Result<T, Stop>;
+
+/// Nothing was done, because this can not be meant.
+fn usage(text: impl Display) -> Stop {
+    Stop { code: 2, text: text.to_string() }
+}
+
+fn refused(text: impl Display) -> Stop {
+    Stop { code: 5, text: text.to_string() }
+}
+
+impl From<Error> for Stop {
+    fn from(x: Error) -> Stop {
+        match x {
+            Error::Connection(text) => Stop { code: 3, text },
+            Error::State(_) | Error::Bao { .. } => Stop { code: 3, text: x.to_string() },
+            _ => usage(x),
+        }
+    }
+}
+
+impl From<std::io::Error> for Stop {
+    fn from(x: std::io::Error) -> Stop {
+        usage(x)
+    }
+}
+
+/// `println!` panics when the reader has gone, as in `kk list | head`.
+fn say(text: impl Display) {
+    let _ = writeln!(std::io::stdout(), "{text}");
+}
+
+fn note(text: impl Display) {
+    let _ = writeln!(std::io::stderr(), "{text}");
+}
+
+fn note_without_line_end(text: &str) {
+    let mut stderr = std::io::stderr();
+    let _ = write!(stderr, "{text}").and_then(|()| stderr.flush());
+}
+
+fn main() {
+    let runtime = tokio::runtime::Runtime::new().expect("threads");
+    let code = runtime.block_on(command(std::env::args_os().skip(1).collect())).unwrap_or_else(|stop| {
+        note(format!("kk: {}", stop.text));
+        stop.code
+    });
+    // not by returning: that waits for a thread that still reads the keyboard
+    std::process::exit(code)
+}
+
+async fn command(mut args: Vec<OsString>) -> Result<i32> {
+    if args.is_empty() {
+        note(HELP);
+        return Ok(2);
+    }
+    let what = args.remove(0).to_string_lossy().into_owned();
+    let options = |with_value: &[&str]| Options::parse(&args, with_value, &[]);
+    match &*what {
+        "run" => run(args).await,
+        "vars" => vars(options(&["--as", "--file"])?).await,
+        "import" => import::command(options(&["--to", "--out", "--why", "--as"])?).await,
+        "set" => set(options(&["--from-env", "--file", "--why", "--as"])?).await,
+        "list" => list(options(&["--as"])?).await,
+        "ask" => ask(options(&["--why", "--as"])?).await,
+        "client" => client(options(&["--read", "--why", "--as"])?).await,
+        "setup" => first_setup(options(&["--bao", "--port"])?).await,
+        "backup" => backup(options(&["--as"])?).await,
+        "restore" => restore(options(&["--bao"])?).await,
+        "status" => status(options(&[])?).await,
+        "help" | "--help" | "-h" => {
+            say(HELP);
+            Ok(0)
+        }
+        _ => Err(usage(format!("no command '{what}'. All commands: kk help"))),
+    }
+}
+
+/// Who asks: --as, KEYKNOCK_CLIENT or the default account.
+fn order(o: &Options, program: &str) -> Order {
+    let from_environment = || std::env::var(CLIENT_VARIABLE).ok().filter(|name| !name.is_empty());
+    Order {
+        client: o.get("--as").map(str::to_owned).or_else(from_environment).unwrap_or(setup::DEFAULT_CLIENT.into()),
+        why: o.get("--why").unwrap_or_default().into(),
+        program: program.into(),
+        folder: std::env::current_dir().unwrap_or_default().display().to_string(),
+    }
+}
+
+fn door() -> Result<Door> {
+    Ok(Door::new(&DataFolder::usual()?)?)
+}
+
+/// The door gives no sign while the owner is asked: say so, or it looks like a hang.
+async fn waiting<T>(work: impl Future<Output = T>) -> T {
+    let mut work = std::pin::pin!(work);
+    match tokio::time::timeout(Duration::from_millis(1500), &mut work).await {
+        Ok(done) => done,
+        Err(_) => {
+            note("kk: waiting for the owner's answer in a KeyKnock window...");
+            work.await
+        }
+    }
+}
+
+/// Asks KeyKnock to make the changes. KeyKnock shows them to the owner and makes them itself after a click.
+async fn change(o: &Options, command: &str, changes: &[Change]) -> Result<()> {
+    match waiting(door()?.change(&order(o, command), changes)).await {
+        Ok(ChangeOutcome::Done(_)) => Ok(()),
+        Ok(ChangeOutcome::Refused(AccessKind::Denied)) => Err(refused("the owner denied it, nothing was changed")),
+        Ok(ChangeOutcome::Refused(_)) => Err(refused("no answer from the owner, nothing was changed")),
+        Err(x @ (Error::BadInput(_) | Error::BadRecordName(_))) => Err(usage(format!("{x}\nNothing was changed."))),
+        Err(x) => Err(x.into()),
+    }
+}
+
+/// A line of keyknock.env and the record it points to, `None` for a plain value.
+type Variable = (EnvLine, Option<SecretRef>);
+
+fn project_file(given: Option<&str>) -> Result<(PathBuf, Vec<Variable>)> {
+    let file = Path::new(given.unwrap_or(PROJECT_FILE));
+    if !file.is_file() {
+        return Err(usage(format!("no {} in this folder: create it with 'kk import', or name it with --file", file.display())));
+    }
+    let mut variables = vec![];
+    for line in parse_env(&fs_err::read_to_string(file)?) {
+        let secret = line.secret().transpose()?;
+        variables.push((line, secret));
+    }
+    Ok((file.into(), variables))
+}
+
+/// "acme/jira-viewer#password", as the door names it.
+fn full_name(secret: &SecretRef) -> String {
+    format!("{}#{}", secret.name, secret.field)
+}
+
+/// As people write it: "acme/gitlab" for the field "value".
+fn short_name(secret: &SecretRef) -> String {
+    secret.to_string()[SecretRef::SCHEME.len()..].into()
+}
+
+fn split_list(names: &str) -> Vec<&str> {
+    names.split(',').map(str::trim).filter(|n| !n.is_empty()).collect()
+}
+
+// ---- run -----------------------------------------------------------------------------------------
+
+async fn run(mut args: Vec<OsString>) -> Result<i32> {
+    const USAGE: &str = "usage: kk run [options] -- <program> [args]";
+    let command = match args.iter().position(|a| a == "--") {
+        Some(split) if split + 1 < args.len() => args.split_off(split).split_off(1),
+        _ => return Err(usage(USAGE)),
+    };
+    let o = Options::parse(&args, &["--as", "--why", "--only", "--file"], &["--no-mask"])?;
+    o.only(0, USAGE)?;
+    let (file, variables) = project_file(o.get("--file"))?;
+    let only = o.get("--only").map(split_list);
+    if let Some(unknown) = only.iter().flatten().find(|name| !variables.iter().any(|(line, _)| line.key == **name)) {
+        return Err(usage(format!("no {unknown} in {}", file.display())));
+    }
+    let wanted: Vec<Variable> = variables.into_iter().filter(|(line, secret)| secret.is_none() || only.as_ref().is_none_or(|only| only.contains(&&*line.key))).collect();
+
+    let program = Path::new(&command[0]).file_name().unwrap_or(&command[0]).to_string_lossy().into_owned();
+    let secrets: Vec<_> = wanted.iter().filter_map(|(_, secret)| secret.as_ref().map(full_name)).collect();
+    // all or nothing: KeyKnock looks first whether everything is there, and then asks one question for all of it
+    let values = if secrets.is_empty() { Default::default() } else { values(&order(&o, &program), &secrets, &wanted).await? };
+    let environment = wanted.into_iter().map(|(line, secret)| match secret {
+        None => (line.key, Zeroizing::new(line.value)),
+        Some(secret) => (line.key, values[&full_name(&secret)].clone()),
+    });
+    let mask = (!o.has("--no-mask")).then(|| OutputMask::new(values.values().map(|v| v.as_str())));
+    child::run(&command, environment.collect(), mask).await
+}
+
+async fn values(order: &Order, secrets: &[String], wanted: &[Variable]) -> Result<std::collections::BTreeMap<String, Zeroizing<String>>> {
+    match waiting(door()?.read(order, secrets)).await? {
+        ReadOutcome::Values(values) => Ok(values),
+        ReadOutcome::NotAllowed(records) => Err(refused(format!("client '{}' may not read: {}. Nothing was started.", order.client, records.join(", ")))),
+        ReadOutcome::Missing(names) => Err(Stop { code: 4, text: missing_text(&names, wanted) }),
+        ReadOutcome::Refused(records) => Err(refused(format!("{}. Nothing was started.", refusals(&records)))),
+    }
+}
+
+fn refusals(records: &[(String, AccessKind)]) -> String {
+    let one = |(record, kind): &(String, AccessKind)| match kind {
+        AccessKind::Denied => format!("the owner denied {record}"),
+        AccessKind::NoAnswer => format!("no answer about {record}"),
+        _ => format!("KeyKnock did not give {record}, see its history"),
+    };
+    records.iter().map(one).collect::<Vec<_>>().join(", ")
+}
+
+fn missing_text(names: &[String], wanted: &[Variable]) -> String {
+    let missing: Vec<_> = wanted.iter().filter_map(|(line, secret)| secret.as_ref().filter(|s| names.contains(&full_name(s))).map(|s| (&line.key, s))).collect();
+    let width = missing.iter().map(|(key, _)| key.len()).max().unwrap_or_default();
+    let lines: String = missing.iter().map(|(key, secret)| format!("  {key:width$}  add it with:  kk set {}\n", short_name(secret))).collect();
+    format!("these variables have no value on this computer, nothing was started:\n{lines}Ask the project's team which account to use, if you do not know.")
+}
+
+// ---- vars ----------------------------------------------------------------------------------------
+
+async fn vars(o: Options) -> Result<i32> {
+    o.only(0, "usage: kk vars [--as <client>] [--file keyknock.env]")?;
+    let (file, variables) = project_file(o.get("--file"))?;
+    let order = order(&o, "kk vars");
+    let secrets: Vec<_> = variables.iter().filter_map(|(_, secret)| secret.as_ref().map(full_name)).collect();
+    let mut checks = door()?.check(&order, &secrets).await?.into_iter();
+
+    let mut rows = vec![];
+    let mut missing = vec![];
+    for (line, secret) in variables {
+        let Some(secret) = secret else {
+            rows.push([line.key, "plain value in the file".into(), String::new(), line.comment]);
+            continue;
+        };
+        let check = checks.next().ok_or(Error::State("KeyKnock did not check every variable".into()))?;
+        let state = match check.state {
+            VarState::Present if check.asks => "set up, asks every time",
+            VarState::Present => "set up",
+            VarState::MissingRecord => "MISSING record",
+            VarState::MissingField => "MISSING field",
+            VarState::NotAllowed => "NOT ALLOWED for this account",
+        };
+        let set = format!("  kk set {}", short_name(&secret));
+        if matches!(check.state, VarState::MissingRecord | VarState::MissingField) && !missing.contains(&set) {
+            missing.push(set);
+        }
+        rows.push([line.key, short_name(&secret), state.into(), line.comment]);
+    }
+    say(format!("{}, account '{}':\n", std::path::absolute(&file)?.display(), order.client));
+    let [a, b, c] = [0, 1, 2].map(|i| rows.iter().map(|r| r[i].chars().count()).max().unwrap_or_default());
+    for [key, record, state, comment] in rows {
+        say(format!("  {key:a$}  {record:b$}  {state:c$}  {comment}").trim_end());
+    }
+    if !missing.is_empty() {
+        say(format!("\nAdd what is missing:\n{}", missing.join("\n")));
+    }
+    say("\nStart programs with: kk run -- <program>");
+    Ok(if missing.is_empty() { 0 } else { 4 })
+}
+
+// ---- records, rules and clients --------------------------------------------------------------------
+
+async fn set(o: Options) -> Result<i32> {
+    if let (0, Some(names)) = (o.positional.len(), o.get("--from-env")) {
+        return set_from_project(&o, &split_list(names)).await;
+    }
+    o.only(1, "usage: kk set <company/service[#field]> [--from-env NAME] | kk set --from-env NAME,NAME [--file keyknock.env]")?;
+    let secret: SecretRef = o.positional[0].parse()?;
+    let name = full_name(&secret);
+    let value = if let Some(variable) = o.get("--from-env") {
+        Zeroizing::new(std::env::var(variable).map_err(|_| usage(format!("no environment variable {variable}, nothing stored")))?)
+    } else if std::io::stdin().is_terminal() {
+        door()?.rules().await?; // before the owner types: does KeyKnock run at all?
+        typed::hidden(&format!("Value of {name}: ")).await?
+    } else {
+        let mut text = Zeroizing::new(String::new());
+        std::io::stdin().read_to_string(&mut text)?;
+        Zeroizing::new(text.trim_start_matches('\u{feff}').trim_end_matches(['\r', '\n']).to_owned())
+    };
+    if value.is_empty() {
+        return Err(usage("empty value, nothing stored"));
+    }
+    change(&o, "kk set", &[Change::Set { secret: name.clone(), value }]).await?;
+    say(format!("stored {name}"));
+    Ok(0)
+}
+
+/// Stores environment variables under the records that keyknock.env names for them: one question for all.
+async fn set_from_project(o: &Options, names: &[&str]) -> Result<i32> {
+    let (file, variables) = project_file(o.get("--file"))?;
+    let mut changes = vec![];
+    let mut seen = HashSet::new();
+    for name in names.iter().filter(|name| seen.insert(**name)) {
+        let secret = variables.iter().find(|(line, _)| line.key == **name).and_then(|(_, secret)| secret.as_ref());
+        let secret = secret.ok_or_else(|| usage(format!("{} has no record for {name}, nothing stored", file.display())))?;
+        let value = std::env::var(name).ok().filter(|v| !v.is_empty()).ok_or_else(|| usage(format!("no environment variable {name}, nothing stored")))?;
+        changes.push(Change::Set { secret: full_name(secret), value: Zeroizing::new(value) });
+    }
+    change(o, "kk set", &changes).await?;
+    for c in &changes {
+        if let Change::Set { secret, .. } = c {
+            say(format!("stored {secret}"));
+        }
+    }
+    Ok(0)
+}
+
+async fn list(o: Options) -> Result<i32> {
+    o.only(0, "usage: kk list [--as <client>]")?;
+    let door = door()?;
+    let records = door.list(&order(&o, "kk list")).await?;
+    let rules = door.rules().await?;
+    if records.is_empty() {
+        say("No records yet: add one with  kk set <company/service#field>");
+    }
+    for r in records {
+        say(format!("  {}   {}{}", r.name, r.fields.join(", "), if r.asks { "   (asks the owner)" } else { "" }));
+    }
+    say(match &*rules {
+        [] => "\nNo record asks the owner. Add a rule with: kk ask add <pattern>".into(),
+        rules => format!("\nAsk the owner for: {}", rules.join(", ")),
+    });
+    Ok(0)
+}
+
+async fn ask(o: Options) -> Result<i32> {
+    match &o.words()[..] {
+        [] => {
+            let rules = door()?.rules().await?;
+            say(if rules.is_empty() { "No record asks the owner.".into() } else { rules.join("\n") });
+        }
+        ["add", pattern] => {
+            change(&o, "kk ask add", &[Change::AskAdd(pattern.trim().into())]).await?;
+            say(format!("added {}", pattern.trim()));
+        }
+        ["remove", pattern] => {
+            change(&o, "kk ask remove", &[Change::AskRemove(pattern.trim().into())]).await?;
+            say(format!("removed {}", pattern.trim()));
+        }
+        _ => return Err(usage("usage: kk ask | kk ask add <pattern> | kk ask remove <pattern>")),
+    }
+    Ok(0)
+}
+
+async fn client(o: Options) -> Result<i32> {
+    match (&o.words()[..], o.get("--read")) {
+        (["list"], None) => {
+            for (name, read) in setup::clients(&DataFolder::usual()?)? {
+                say(format!("{name}\n  {}", read.join("\n  ")));
+            }
+        }
+        (["set", name], Some(read)) => {
+            let read = read.split(',').map(str::to_owned).collect();
+            change(&o, "kk client set", &[Change::ClientSet { name: name.to_string(), read }]).await?;
+            say(format!("client {name} is ready. Use it with --as {name} or {CLIENT_VARIABLE}={name}"));
+        }
+        (["remove", name], None) => {
+            change(&o, "kk client remove", &[Change::ClientRemove(name.to_string())]).await?;
+            say(format!("client {name} removed"));
+        }
+        _ => return Err(usage("usage: kk client set <name> --read <company/service,company/*> | kk client list | kk client remove <name>")),
+    }
+    Ok(0)
+}
+
+// ---- the store -------------------------------------------------------------------------------------
+
+fn given_phrase() -> Option<Zeroizing<String>> {
+    std::env::var(PHRASE_VARIABLE).ok().filter(|p| !p.is_empty()).map(Zeroizing::new)
+}
+
+async fn first_setup(o: Options) -> Result<i32> {
+    o.only(0, "usage: kk setup [--bao <path to OpenBao's program>] [--port 8200]")?;
+    let data = DataFolder::usual()?;
+    if data.is_set_up() {
+        return Err(usage(format!("KeyKnock is already set up in {}", data.root().display())));
+    }
+    let mut settings = data.load_settings()?;
+    settings.bao_path = setup::find_bao(Some(o.get("--bao").map_or(&*settings.bao_path, Path::new))).map_err(usage)?;
+    if let Some(port) = o.get("--port") {
+        settings.port = port.parse().ok().filter(|p| (1024..=65000).contains(p)).ok_or_else(|| usage(format!("--port {port}: use a number from 1024 to 65000")))?;
+        settings.hook_port = settings.port + 2;
+    }
+    say(format!("Data folder: {}\nOpenBao:     {}\n", data.root().display(), settings.bao_path.display()));
+    let phrase = match given_phrase() {
+        Some(phrase) => phrase,
+        None => new_phrase().await?,
+    };
+    setup::run(&data, &settings, &phrase).await.map_err(usage)?;
+    say("\nDone. Now start KeyKnock and add records:  kk set acme/jira-viewer#password\nThen switch on the backups: \"Settings...\" in the menu of the KeyKnock icon.");
+    Ok(0)
+}
+
+async fn new_phrase() -> Result<Zeroizing<String>> {
+    // both: the phrase must be seen by a person, and not land in a file
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        return Err(usage("no console to show the recovery phrase"));
+    }
+    let phrase = phrase::generate();
+    say(format!(
+        "\nRECOVERY PHRASE, shown only now:\n\n    {}\n\n\
+         Write it down on paper. It brings everything back from a backup, when this computer or its system is lost.\n\
+         There is no password: KeyKnock opens by itself after you log in to this computer.",
+        *phrase
+    ));
+    while phrase::normalize(&typed::hidden("Type it from your note: ").await?) != phrase {
+        say("These are not the same words.");
+    }
+    Ok(phrase)
+}
+
+async fn restore(o: Options) -> Result<i32> {
+    o.only(1, "usage: kk restore <file.kkbackup> [--bao <path to OpenBao's program>]")?;
+    let data = DataFolder::usual()?;
+    if data.is_set_up() {
+        return Err(usage(format!("there is a store in {} already: close KeyKnock and move that folder away first", data.root().display())));
+    }
+    let phrase = match given_phrase() {
+        Some(phrase) => phrase,
+        None if !std::io::stdin().is_terminal() => return Err(usage("no console to ask for the recovery phrase")),
+        None => typed::hidden("Recovery phrase: ").await?,
+    };
+    setup::restore(&data, o.get("--bao").map(Path::new), Path::new(&o.positional[0]), &phrase).await.map_err(usage)?;
+    say(format!("Restored into {}. Now start KeyKnock.", data.root().display()));
+    Ok(0)
+}
+
+async fn backup(o: Options) -> Result<i32> {
+    o.only(0, "usage: kk backup")?;
+    say(door()?.backup().await?);
+    Ok(0)
+}
+
+async fn status(o: Options) -> Result<i32> {
+    o.only(0, "usage: kk status")?;
+    let data = DataFolder::usual()?;
+    say(format!("Data folder: {}", data.root().display()));
+    if !data.is_set_up() {
+        say("Not set up: run 'kk setup'");
+        return Ok(1);
+    }
+    let rules = match Door::new(&data) {
+        Ok(door) => door.rules().await,
+        Err(x) => Err(x),
+    };
+    match &rules {
+        Ok(rules) => say(format!("KeyKnock: running\nAsks:     {}", if rules.is_empty() { "nothing".into() } else { rules.join(", ") })),
+        Err(Error::Connection(text)) => say(format!("KeyKnock: not running ({text})")),
+        Err(x) => say(format!("KeyKnock: not ready ({x})")),
+    }
+    say(format!("Clients:  {}", setup::clients(&data)?.into_keys().collect::<Vec<_>>().join(", ")));
+    let backups = BackupState::load(&data)?.map(|b| format!("{}, into {}", b.text(chrono::Local::now().fixed_offset()), b.folder.display()));
+    say(format!("Backups:  {}", backups.unwrap_or("off".into())));
+    Ok(if rules.is_ok() { 0 } else { 1 })
+}

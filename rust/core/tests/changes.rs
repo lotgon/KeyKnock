@@ -76,7 +76,9 @@ async fn the_door_gives_what_the_owner_allows() {
     let looked = door.check(&order(""), &names(&[viewer, admin, "acme/jira-viewer#user", "acme/none"])).await.unwrap();
     let states: Vec<_> = looked.iter().map(|c| (c.state, c.asks)).collect();
     assert_eq!(vec![(VarState::Present, false), (VarState::Present, true), (VarState::MissingField, false), (VarState::MissingRecord, false)], states);
-    assert_eq!(names(&["acme/gitlab", "acme/jira-admin", "acme/jira-viewer", "acme/prod-db"]), door.list(&order("")).await.unwrap());
+    let record = |name: &str, fields: &[&str], asks| RecordInfo { name: name.into(), fields: names(fields), asks };
+    let all = [record("acme/gitlab", &["value"], false), record("acme/jira-admin", &["password"], true), record("acme/jira-viewer", &["password", "url"], false), record("acme/prod-db", &["password"], true)];
+    assert_eq!(all, *door.list(&order("")).await.unwrap());
     assert_eq!(names(&["acme/jira-admin", "*/prod-*"]), door.rules().await.unwrap());
     assert_eq!(before, all_lines(&host).len());
 
@@ -183,7 +185,7 @@ async fn the_door_gives_what_the_owner_allows() {
     for file in [store.data.history_file(), store.data.app_log_file(), store.data.bao_log_file()] {
         assert!(!std::fs::read_to_string(&file).unwrap_or_default().contains("fake-"), "{}", file.display());
     }
-    assert_eq!(Err(Error::Connection("KeyKnock does not run".into())), door.rules().await);
+    assert_eq!(Err(Error::Connection("KeyKnock does not run, start it first".into())), door.rules().await);
 
     // another program at the port of the door gets neither the key nor a new password
     let heard = impostor(store.settings.hook_port);

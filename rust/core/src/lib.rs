@@ -34,7 +34,7 @@ pub use bao_server::BaoServer;
 pub use caller::Caller;
 pub use changes::{Change, ChangeLine, ChangeOutcome, ChangeQuestion};
 pub use data_folder::{DataFolder, Settings};
-pub use door::{Door, Order, ReadOutcome, VarCheck, VarState};
+pub use door::{Door, Order, ReadOutcome, RecordInfo, VarCheck, VarState};
 pub use env_file::{EnvLine, looks_secret, parse_env, parse_env_line, rewrite_env};
 pub use gate::{Verdict, judge};
 pub use history::History;
@@ -43,7 +43,7 @@ pub use keepass_file::{Entry as KeePassEntry, read as read_keepass_file, write a
 pub use locks::{KeyLock, StoreKey, StoreLocks, phrase};
 pub use output_mask::OutputMask;
 pub use permission::{Permission, company};
-pub use questions::{Answer, ReadQuestion};
+pub use questions::{Answer, MOST_RECORDS, ReadQuestion};
 pub use readable_copy::ReadableCopy;
 pub use record::{SecretRef, matches};
 
