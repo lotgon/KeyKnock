@@ -65,7 +65,7 @@ Needs Windows 10 or 11 and the [.NET 10 SDK](https://dotnet.microsoft.com/downlo
    dotnet publish src/kk -c Release -o publish; dotnet publish src/KeyKnock -c Release -o publish
    ```
 3. Put `bao.exe` into `publish\` and start `publish\KeyKnock.exe`. The first time it opens the setup
-   window: write down the **recovery phrase**, five words, on paper. (`kk setup` does the same in a terminal.)
+   window: write down the **recovery phrase**, five words, on paper and in a password manager you can open without this computer. (`kk setup` does the same in a terminal.)
    It brings the whole store back from a backup. There is no password: KeyKnock opens by itself after you log in to Windows.
 4. A key icon appears near the clock; "Start KeyKnock with Windows" is in its menu under "Settings...". Windows 11 may hide it: in
    Settings > Personalization > Taskbar > Other system tray icons, switch KeyKnock on (the setup window

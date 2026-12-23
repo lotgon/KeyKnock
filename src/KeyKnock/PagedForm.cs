@@ -113,14 +113,15 @@ class PagedForm : Form
     protected void AskToWriteDown(string phrase, (string Button, string Hint) last, Action back, Action done)
     {
         var y = Page("Your recovery phrase");
-        y = Line("Write these five words down on paper, or into a password manager on another device:", y, 28);
+        y = Line("Keep these five words in two places, on paper and in a password manager that you can open without this computer:", y, 46);
         Controls.Add(new Label
         {
             Text = phrase, Font = Mono, TextAlign = ContentAlignment.MiddleCenter, BackColor = SystemColors.Window, BorderStyle = BorderStyle.FixedSingle,
             Location = new Point(_left, y + 6), Size = new Size(PageWidth - 48, 56), UseMnemonic = false,
         });
-        y = Line("They bring everything back: from a backup, when this computer or Windows is lost.", y + 78, 46);
-        Hint("Whoever has the words and your files has your secrets. KeyKnock can not show the words again.", y + 4, 40);
+        y = Line("They bring everything back from a backup when this computer or Windows is lost.", y + 78, 46);
+        Hint("For example Google Password Manager: save them there as a normal password, not as a passkey. " +
+             "Whoever has the words and a backup has your secrets. KeyKnock can not show the words again.", y, 40);
         // no AcceptButton: a stray Enter must not skip the words
         BottomButton("I wrote it down", 0, 170, () => AskToType(phrase, last, () => AskToWriteDown(phrase, last, back, done), done));
         CancelButton = BottomButton("Back", 182, 110, back);
