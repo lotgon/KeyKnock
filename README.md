@@ -57,16 +57,16 @@ KeyKnock starts `bao.exe` itself, listens on `127.0.0.1` only, and keeps everyth
 
 ## Install
 
-Needs Windows 10 or 11 and the [.NET 10 SDK](https://dotnet.microsoft.com/download) to build.
+Needs Windows 10 or 11, and [Rust](https://rustup.rs) to build.
 
 1. Download OpenBao for Windows from its [releases](https://github.com/openbao/openbao/releases)
    and [verify the signature](https://openbao.org/docs/install/). KeyKnock is tested with 2.7.4.
 2. Build:
    ```powershell
    git clone https://github.com/lotgon/KeyKnock; cd KeyKnock
-   dotnet publish src/kk -c Release -o publish; dotnet publish src/KeyKnock -c Release -o publish
+   cargo build --release --locked --manifest-path rust/Cargo.toml
    ```
-3. Put `bao.exe` into `publish\` and start `publish\KeyKnock.exe`. The first time it opens the setup
+3. Put `KeyKnock.exe` and `kk.exe` from `rust\target\release\` and `bao.exe` into one folder that stays, and start `KeyKnock.exe`. The first time it opens the setup
    window: write down the **recovery phrase**, five words, on paper and in a password manager you can open without this computer. (`kk setup` does the same in a terminal.)
    It brings the whole store back from a backup. There is no password: KeyKnock opens by itself after you log in to Windows.
 4. A key icon appears near the clock; "Start KeyKnock with Windows" is in its menu under "Settings...". Windows 11 may hide it: in
@@ -140,10 +140,12 @@ You need the newest `.kkbackup` file and the phrase. `kk backup` makes a backup 
 ## Tests
 
 ```powershell
-$env:KEYKNOCK_BAO = "C:\path\to\bao.exe"; dotnet test
+$env:KEYKNOCK_BAO = "C:\path\to\bao.exe"; cargo test --manifest-path rust/Cargo.toml
 ```
 
 Without `KEYKNOCK_BAO` the tests that need a real OpenBao are skipped.
+
+`src/` and `tests/` are the older version in C#; they will be removed.
 
 ## License
 
