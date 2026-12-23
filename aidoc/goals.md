@@ -1,7 +1,21 @@
 # Goals: what the owner wants
 
 The acceptance criteria (B01-B12, from the owner on 2026-12-23) and how far the product is: [review-2026-12-23.md](review-2026-12-23.md).
-New since then: a new integration **asks at its first read**, the answer can be kept, and every permission can be seen and taken back.
+The first read by a program asks, the answer can be kept, and every permission can be seen and taken back (done 2026-12-23).
+
+## Concept 2.0 (owner, 2026-12-23)
+
+"The user sees every access to a secret, even when it is allowed already. From the notification they can open the history, see which rule
+applied, and take the permission back." KeyKnock becomes the control of access in front of **any** OpenBao:
+
+- **On this computer (Managed):** what exists today; KeyKnock runs OpenBao, its backups and its recovery.
+- **On a server of the user, or an OpenBao that exists already (External):** KeyKnock connects with the rights it was given, changes nothing on the server, and moves
+  no secrets. The owner of the server answers for unsealing and backups. No local copy of values. Issue [37](https://github.com/lotgon/KeyKnock/issues/37).
+- **Command line and MCP** go through one check ([39](https://github.com/lotgon/KeyKnock/issues/39)); the corner window gets "open the history" and "take back" ([38](https://github.com/lotgon/KeyKnock/issues/38)).
+- Later stages: several profiles at once, a Docker Compose template, company logins, central audit and policies.
+- Two answers are separate: a permission in KeyKnock never widens the rights on the server, and the server's rights never skip KeyKnock's question.
+
+New checks: E01-E05 (external), N01-N03 (notifications); how far they are: end of [review-2026-12-23.md](review-2026-12-23.md).
 
 The owner is a developer with dozens of projects on one Windows PC. Each project has its own
 `.env` file with connection passwords and tokens, and AI coding agents work in those projects.
@@ -48,7 +62,7 @@ The owner's statements below are translated from Russian.
 ## Limits set by the owner
 
 - **Open source only.** No paid or closed products, also not for parts of the feature set.
-- **Only the owner's own computer.** No separate server, no Docker requirement.
+- **No server is required.** The store on the owner's own computer stays the simplest way, without Docker. Since concept 2.0 a server is possible, by choice.
 - **Protection from a hacker is secondary.** The owner is an administrator of the PC and knows
   that an administrator can get around anything. The aim is order and visibility, not a fortress.
   Do not over-engineer against a local attacker and do not lecture about it.

@@ -34,7 +34,7 @@ They keep their own encrypted vault; none uses OpenBao; none has backups with a 
   `keyknock.env` cannot be used to inject code.
 - A **tamper-evident history** (each line carries a hash of the previous one).
 - An honest **"what it does not protect"** section (the README has a first version).
-- An **MCP server** as another way for agents to ask (not requested by the owner so far).
+- An **MCP server** as another way for agents to ask (a goal since concept 2.0, issue 39).
 
 ## What makes KeyKnock different (use these words in the README and posts)
 

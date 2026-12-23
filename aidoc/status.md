@@ -28,7 +28,7 @@ Last updated: 2026-12-23. Update this file in the same commit as the work.
 | Ask rules (`kk ask add`, patterns with `*`): no answer, Deny, Allow once | test (answers injected); the corner/question windows of this version were not looked at |
 | "This record for 1 hour", "All of acme/* for 1 hour" | test (answers injected) |
 | Who asks (issue 28): process, parents, signer; a claimed name only as claimed; question, answer and read with one request id | tests with real processes (two renamed copies of curl, one through `cmd`); seen in the windows, started from Git Bash under Claude Code |
-| First read asks, always / an hour / once, one permission taken back, kept over a restart, edited on the OpenBao page, an ask rule is stronger, one window for the records of one process, a window that closes when another answer covers it, an older store gets the right by itself (issue 29) | test against a real OpenBao; the windows driven by a test program on a temporary store and seen as pictures (2026-12-23). Not on the owner's store yet, and nobody has used it for a day |
+| First read asks, always / an hour / once, one permission taken back, kept over a restart, edited on the OpenBao page, an ask rule is stronger, one window for the records of one process, a window that closes when another answer covers it, an older store gets the right by itself (issue 29) | test against a real OpenBao; the windows driven by a test program on a temporary store and seen as pictures (2026-12-23). On the owner's store since 2026-12-23, not used for a whole day yet |
 | Ask rules in OpenBao: no program may write them (`default` gets 403); a change is recorded and shown; a new rule holds for the very next read | test |
 | A restricted client (`--as`, `KEYKNOCK_CLIENT`) gets only its list; a refusal starts nothing (exit code 5) | test |
 | The owner is not asked | test |
@@ -95,6 +95,10 @@ independent of the backup work; 10 needs 9.
 | [11](https://github.com/lotgon/KeyKnock/issues/11) | First real use: setup by the owner, moving projects from `.env` | 2, 4, 5, 12 and the owner's "go" |
 | [12](https://github.com/lotgon/KeyKnock/issues/12) | Secrets by company and service, shared project file, one default account | done 2026-12-21; closed |
 | [13](https://github.com/lotgon/KeyKnock/issues/13) | Confirm changes with a click in a window instead of the owner password | done 2026-12-22; used by the owner on 2026-12-22 (15 records in one window, one ask rule) |
-| [28](https://github.com/lotgon/KeyKnock/issues/28) | Show who really asks | done 2026-12-23, not on the owner's store yet |
-| [29](https://github.com/lotgon/KeyKnock/issues/29) | Ask at the first read, remember the answer, take it back | done 2026-12-23, not on the owner's store yet |
+| [28](https://github.com/lotgon/KeyKnock/issues/28) | Show who really asks | done 2026-12-23; on the owner's store since then: one question answered with "once" |
+| [29](https://github.com/lotgon/KeyKnock/issues/29) | Ask at the first read, remember the answer, take it back | done 2026-12-23; on the owner's store since then: one question answered with "once" |
 | [30](https://github.com/lotgon/KeyKnock/issues/30) | Small gaps from the review | |
+| [36](https://github.com/lotgon/KeyKnock/issues/36) | A hang of OpenBao in which `sys/seal-status` still answers | |
+| [37](https://github.com/lotgon/KeyKnock/issues/37) | Connect to an OpenBao that somebody else runs | the owner's choice of the order |
+| [38](https://github.com/lotgon/KeyKnock/issues/38) | Corner window: history and take back | |
+| [39](https://github.com/lotgon/KeyKnock/issues/39) | MCP server | 37 |

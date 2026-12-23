@@ -40,6 +40,7 @@ Do not reopen these without a new fact. When a decision changes, edit the line a
 | The first read of a record by a program asks; the answer can be "always" (issue 29) | The owner's criteria B06-B08 (2026-12-23). For one program and one record, kept in OpenBao; for an hour in memory only. Marked records (ask rules) go on asking every time |
 | A program is known by its file name and signer, without a signature by its path | A name from the client is a claim; the path of a program that updates itself changes with every version, and the owner would be asked again after each update |
 | No learning period for a store in use: it simply asks, but one question for all records a run needs | A period in which everything passes would be remembered as "allowed" without anybody having decided it. The projects in use have few records, so there are few questions |
+| **Proposed, not decided:** programs go through a door of KeyKnock's own, `kk` → KeyKnock → OpenBao (issue 37) | The audit hook works only in an OpenBao that KeyKnock starts; nobody can ask for it on a foreign server. KeyKnock then holds the login, so programs never get a token. For the local store the hook can stay as a second lock against programs that go around the door. Proposed order: the door and one external profile first, in C#, because they change the core; the rewrite for every OS after that |
 | Default answer time 60 s | A hold of 70 s was tested; longer was not |
 | Name KeyKnock, public repository, MIT licence | The owner's choice |
 | Tasks are GitHub issues; knowledge for the AI is in `aidoc/` | The owner starts a new chat with only an issue number |
@@ -63,8 +64,8 @@ the table above):
 | OpenBao Control Groups for approval | OpenBao froze completely in the demo and the cause was never found; no UI for approvals; no way to list pending requests. See `openbao-notes.md` |
 | Infisical | Its audit log needs a paid licence |
 | 1Password and other closed products | Open source only |
-| A server on another machine, or Docker | The owner wants it on his own PC only, with nothing extra to run |
+| A server on another machine, or Docker, as a requirement | The owner wants nothing extra to run on the PC. **Changed on 2026-12-23** (concept 2.0): connecting to a server that exists already is a goal, by choice; see `goals.md` |
 | Approval on an admin web page | The owner wants a popup window |
-| Windows toast notifications instead of an own corner window | An own window is always shown, can list several reads and needs no notification settings |
+| Windows toast notifications instead of an own corner window (concept 2.0 speaks of Windows notifications; what it wants from them, buttons included, fits into the own window) | An own window is always shown, can list several reads and needs no notification settings |
 | Encrypted `.env` files (dotenvx) plus a wrapper script | Works as a stopgap, but there is no central store, no per-project rights, and the wrapper can be bypassed by reading the file |
 | A standalone agent secret broker (see `related-projects.md`) | Young projects with their own encryption and storage, and none has backups |
