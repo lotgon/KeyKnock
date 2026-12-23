@@ -81,8 +81,8 @@ public sealed partial class KeyKnockHost
 
     Task<(Answer Answer, DateTimeOffset? Until)> AskTogether(AccessEvent request, bool everyTime)
     {
-        var process = CallerProgram.Pid(request.RemotePort, settings.Port);
-        var key = $"{request.Who}|{everyTime}|{(process > 0 ? process.ToString() : "port " + request.RemotePort)}";
+        var process = CallerProgram.Pid(request.Client, settings.Port);
+        var key = $"{request.Who}|{everyTime}|{(process > 0 ? process.ToString() : "port " + request.Client)}";
         lock (_collecting)
         {
             if (!_collecting.TryGetValue(key, out var batch))
@@ -223,7 +223,7 @@ public sealed partial class KeyKnockHost
             _mayRemember = !NeedsUpdate && await Tray(Setup.MayRemember);
             if (_mayRemember || NeedsUpdate || StoreLocks.SavedOwnerPassword(data) is not { } password) return;
             using var owner = new BaoClient(settings.Address) { Program = "KeyKnock", Why = "lasting permissions" };
-            await owner.Login(Setup.OwnerUser, password);
+            await Login(owner, Setup.OwnerUser, password);
             await Setup.TrayPolicy(owner);
             await owner.Send(HttpMethod.Post, "auth/token/revoke-self");
             _mayRemember = await Tray(Setup.MayRemember);

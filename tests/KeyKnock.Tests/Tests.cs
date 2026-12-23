@@ -593,7 +593,7 @@ public class HangingOpenBaoTests
         Assert.Fail("no OpenBao to freeze");
     }
 
-    static int ServerOf(DataFolder data) => CallerProgram.Pid(data.LoadSettings().Port);
+    static int ServerOf(DataFolder data) => CallerProgram.Listeners(data.LoadSettings().Port).SingleOrDefault();
 
     [BaoFact]
     public async Task OpenBao_that_does_not_answer_is_started_again()
@@ -937,6 +937,35 @@ public class WithRealOpenBao
         Assert.DoesNotContain("fake-", set.Output);
         Assert.Equal(["new record: many/one#password", "new record: many/one#user", "new record: many/two#value"], asked());
         Assert.Equal(("fake-many-a", "fake-many-b", "fake-many-c"), (await Read(owner, "many/one#password"), await Read(owner, "many/one#user"), await Read(owner, "many/two")));
+
+        // what the owner changes on the OpenBao page while the question is open stays: a yes is about the lines in the window
+        var usual = host.AskChange;
+        async Task<int> While(Func<Task> meanwhile, params string[] command)
+        {
+            host.AskChange = async _ => { await meanwhile(); return true; };
+            Environment.SetEnvironmentVariable("KK_TEST_VALUE", "fake-late");
+            try { return (await Kk(command)).Code; }
+            finally { host.AskChange = usual; Environment.SetEnvironmentVariable("KK_TEST_VALUE", null); }
+        }
+        var rules = await host.ReloadAsk();
+        Assert.Equal(0, await While(() => Setup.WriteAskRules(owner, [.. rules, "made/meanwhile"]), "ask", "add", "made/last"));
+        Assert.Equal([.. rules, "made/meanwhile", "made/last"], await host.ReloadAsk());
+        await Setup.WriteAskRules(owner, rules);
+        await host.ReloadAsk();
+        Assert.NotEqual(0, await While(() => Write(owner, "made/late#user", "fake-user"), "set", "made/late#password", "--from-env", "KK_TEST_VALUE"));
+        Assert.Equal("fake-user", await Read(owner, "made/late#user"));
+        Assert.NotEqual(0, await While(() => Write(owner, "made/late#password", "fake-password"), "set", "made/late#password", "--from-env", "KK_TEST_VALUE"));
+        Assert.Equal("fake-password", await Read(owner, "made/late#password"));
+
+        // kk leaves no login behind
+        async Task<int> LoginCount() => ((System.Text.Json.Nodes.JsonArray)(await owner.Send(new("LIST"), "auth/token/accessors")).Body!["data"]!["keys"]!).Count;
+        await Kk("list");
+        var logins = await LoginCount();
+        for (var i = 0; i < 3; i++) await Kk("list");
+        await Kk("run", "--file", many, "--", "cmd", "/c", "exit 0");
+        await Kk("run", "--file", many, "--as", "nobody", "--", "cmd", "/c", "exit 0");
+        Assert.Equal(logins, await LoginCount());
+        questions.Clear();
 
         // clients: getting more is marked and comes first, getting less is not
         Assert.Equal(0, (await Kk("client", "set", "robot", "--read", "acme/gitlab")).Code);

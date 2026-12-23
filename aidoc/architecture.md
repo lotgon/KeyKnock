@@ -34,6 +34,10 @@ Details that matter (`KeyKnockHost.cs`):
 - `bao.exe` is started again when it ends, and also when it hangs: every 5 seconds KeyKnock asks `sys/seal-status`, and after three times
   10 seconds without an answer it ends the process (about 35 seconds). That path is not audited, so a question that waits for the owner does not
   look like a hang. Not during the setup or a restore, which block OpenBao for a while.
+- **A password goes only to KeyKnock's own OpenBao.** While `bao.exe` is down, any program can take its port. So before every login KeyKnock checks that the
+  process it started, and no other one, listens at 127.0.0.1 with this port (`BaoServer.Check`; somebody at 0.0.0.0 does not matter, Windows prefers the exact address). `kk` logs in by itself and can not check this; in the Rust version it does not log in any more.
+- A login that nobody ends stays in OpenBao, and in every backup, for 32 days. So `kk` logs out when it is done, and a login of a new client lives an hour at most.
+- OpenBao's lockout (five wrong passwords, then the right one is refused too for 15 minutes) is off: any program could shut KeyKnock out, and the passwords are random.
 - The hook checks the header `X-KeyKnock-Hook` against a secret generated at every start and
   passed to `bao.exe` in the environment: only the OpenBao that KeyKnock started can report.
 - Decisions are cached by `request.id`, because OpenBao may send the records of one request more
@@ -60,10 +64,11 @@ Details that matter (`KeyKnockHost.cs`):
 
 ## Who asks, and permissions (`CallerProgram.cs`, `Permissions.cs`)
 
-**Who asks** is what KeyKnock sees, not what the client says. The TCP port of the request leads to a process, that one to its parents
+**Who asks** is what KeyKnock sees, not what the client says. The two ends of the connection, addresses and ports, lead to a process (another
+program can use the same port number at 127.0.0.2), that one to its parents
 (a parent must have started before its child, because Windows reuses numbers). `Chain` is all of them, such as `kk < node < bash < claude`,
-up to Explorer or a service. `App` is the nearest one that is not a go-between: `kk`, shells, interpreters, and everything in the Windows and Git folders
-as well as terminals and editors, only run something for somebody else. When there are only go-betweens (a scheduled task with PowerShell, a command typed in a terminal), the outermost one is taken and
+up to Explorer or a service. `App` is the nearest one that is not a go-between: `kk`, shells, interpreters, the programs of Windows (`System32` and the like,
+not `C:\Windows\Temp`) and those that come with Git (not a project in a folder `git`), as well as terminals and editors, only run something for somebody else. When there are only go-betweens (a scheduled task with PowerShell, a command typed in a terminal), the outermost one is taken and
 the window says in red that a permission holds for everything started through it.
 
 `App` is `claude.exe (signed by Anthropic, PBC)` for a file with a valid Authenticode signature inside, because the path of a program that updates
@@ -88,6 +93,9 @@ look at: `App` is empty, and only "once" is offered.
 - History: question, answer and read have the same `RequestId`.
 
 ## Changes: a click instead of the owner password (`Changes.cs`)
+
+A yes is about the lines in the window. Rules are added to and taken from the list as it is at that moment, and a record or field somebody made while the
+question was open is not replaced. Closing KeyKnock waits until an allowed change is written.
 
 `kk set`, `kk import`, `kk ask add|remove` and `kk client set|remove` do not write to OpenBao. They POST a
 `ChangeOrder` (the changes with their values, reason, program, folder) to `/change` on the hook port, with the

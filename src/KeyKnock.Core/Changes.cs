@@ -3,6 +3,8 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http;
 
+using System.Net;
+
 namespace KeyKnock;
 
 [JsonConverter(typeof(JsonStringEnumConverter<ChangeKind>))]
@@ -44,6 +46,8 @@ public sealed partial class KeyKnockHost
     readonly ConcurrentDictionary<string, Running> _running = new();
     // one change at a time: a program can not cover the screen with windows, and nothing changes behind an open question
     readonly SemaphoreSlim _changing = new(1, 1);
+    // held while an allowed change is carried out, not while the owner is asked; closing KeyKnock waits for it
+    readonly SemaphoreSlim _writing = new(1, 1);
 
     /// <summary>Asks the owner about changes. Without it nothing can be changed.</summary>
     public Func<ChangeQuestion, Task<bool?>>? AskChange { get; set; }
@@ -57,11 +61,15 @@ public sealed partial class KeyKnockHost
         await CheckMayRemember();
     }
 
+    static IPEndPoint? CallerOf(HttpRequest request) =>
+        request.HttpContext.Connection is { RemoteIpAddress: { } address, RemotePort: var port } ? new(address, port) : null;
+
     async Task<IResult> TakeOrder(HttpRequest request)
     {
         try
         {
             // The caller shows the token of its own login: that is who asks. A web page can not send this header.
+            CheckServer(); // another OpenBao could say that anybody is anybody
             using var caller = new BaoClient(settings.Address) { Token = request.Headers[TokenHeader].ToString() };
             var (status, self) = caller.Token.Length == 0 ? (403, null) : await caller.Send(HttpMethod.Get, "auth/token/lookup-self");
             if (status != 200) return Results.Text("log in to OpenBao first", statusCode: 401);
@@ -71,9 +79,10 @@ public sealed partial class KeyKnockHost
             if (NeedsUpdate) return Results.Text("this store was made by an older KeyKnock: make a recovery phrase in KeyKnock's settings (menu of its icon near the clock)", statusCode: 409);
 
             await _changing.WaitAsync(request.HttpContext.RequestAborted);
-            try { return await CarryOut(who, order, CallerProgram.Find(request.HttpContext.Connection.RemotePort, settings.HookPort)); }
+            try { return await CarryOut(who, order, CallerProgram.Find(CallerOf(request), settings.HookPort)); }
             finally { _changing.Release(); }
         }
+        catch (HttpRequestException x) { return Results.Text(x.Message, statusCode: 503); }
         catch (Exception x) when (x is JsonException or ArgumentException or FormatException) { return Results.Text(x.Message, statusCode: 400); }
     }
 
@@ -96,6 +105,7 @@ public sealed partial class KeyKnockHost
         if (kind != AccessKind.Allowed) return Results.Text(kind.ToString(), statusCode: 403);
 
         var done = new List<string>();
+        await _writing.WaitAsync();
         try
         {
             await WriteOwn(e, steps.SelectMany(s => s.Paths), async bao =>
@@ -103,11 +113,12 @@ public sealed partial class KeyKnockHost
                 foreach (var step in steps) { await step.Do(bao); done.Add(step.Name); }
             });
         }
-        catch (Exception x) when (x is BaoException or HttpRequestException or TaskCanceledException or IOException)
+        catch (Exception x) when (x is BaoException or HttpRequestException or TaskCanceledException or IOException or InvalidOperationException)
         {
             Log.Error($"A change failed after: {string.Join(", ", done)}", x);
             return Results.Text($"{x.Message}\nDone before that: {(done.Count == 0 ? "nothing" : string.Join(", ", done))}", statusCode: 500);
         }
+        finally { _writing.Release(); }
         return Results.Text(string.Join('\n', done));
     }
 
@@ -119,7 +130,7 @@ public sealed partial class KeyKnockHost
         try
         {
             using var bao = new BaoClient(settings.Address) { Why = order.Why, Program = order.Program, Folder = order.Folder, Change = number };
-            await bao.Login(AccessEvent.TrayUser, data.LoadSecret("tray"));
+            await Login(bao, AccessEvent.TrayUser, data.LoadSecret("tray"));
             await write(bao);
             await bao.Send(HttpMethod.Post, "auth/token/revoke-self");
         }
@@ -144,7 +155,13 @@ public sealed partial class KeyKnockHost
             steps.Add(new(record.Key,
                 [.. fields.Keys.Select(f => new ChangeLine(existing == null ? "new record" : existing.Contains(f) ? "replace" : "new field", $"{record.Key}#{f}"))],
                 [$"{SecretRef.Mount}/data/{record.Key}"],
-                bao => Setup.WriteFields(bao, record.Key, fields, isNew: existing == null)));
+                async bao =>
+                {
+                    // the owner may have used the OpenBao page while the question was open: what the window called new must not replace anything
+                    if ((await Setup.Fields(bao, record.Key)).Fields is { } now && (existing == null || fields.Keys.Any(f => now.Contains(f) && !existing.Contains(f))))
+                        throw new InvalidOperationException($"somebody changed {record.Key} meanwhile, so it was not written");
+                    await Setup.WriteFields(bao, record.Key, fields, isNew: existing == null);
+                }));
         }
 
         var rules = changes.Where(c => c.Kind is ChangeKind.AskAdd or ChangeKind.AskRemove).ToList();
@@ -164,7 +181,17 @@ public sealed partial class KeyKnockHost
                 else if (now.Remove(c.Name)) lines.Add(new("STOP asking me about", c.Name, Weakens: true));
                 else throw new ArgumentException($"no rule '{c.Name}'; the rules are: {(now.Count == 0 ? "none" : string.Join(", ", now))}");
             }
-            if (lines.Count > 0) steps.Add(new("ask rules", lines, [Setup.RulesPath], bao => Setup.WriteAskRules(bao, now)));
+            if (lines.Count > 0) steps.Add(new("ask rules", lines, [Setup.RulesPath], async bao =>
+            {
+                // only what the window showed: the list may have changed meanwhile
+                var latest = await Setup.ReadAskRules(bao);
+                foreach (var c in rules)
+                {
+                    latest.Remove(c.Name);
+                    if (c.Kind == ChangeKind.AskAdd) latest.Add(c.Name);
+                }
+                await Setup.WriteAskRules(bao, latest);
+            }));
         }
 
         foreach (var c in changes.Where(c => c.Kind is ChangeKind.ClientSet or ChangeKind.ClientRemove))
