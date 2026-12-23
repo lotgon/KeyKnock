@@ -19,6 +19,20 @@ public sealed partial class KeyKnockHost
     /// <summary>false: a store made before there was a phrase. Its files open with the Windows account alone, and it can not make backups.</summary>
     public bool HasPhrase => _key.Key != null;
 
+    /// <summary>Whether KeyKnock asks for the owner password when it starts.</summary>
+    public bool AsksAtStart => HasPhrase && !StoreLocks.OpensByItself(data);
+
+    public async Task AskAtStart(bool ask)
+    {
+        await _locking.WaitAsync(_stop.Token);
+        try
+        {
+            StoreLocks.OpenByItself(data, ask ? null : _key.Key ?? throw new InvalidOperationException("This store has no recovery phrase yet."));
+            Record(new(DateTimeOffset.Now, AccessKind.Admin, AccessEvent.TrayUser, ask ? "the start asks for the owner password" : "the start does not ask for the owner password", "KeyKnock"));
+        }
+        finally { _locking.Release(); }
+    }
+
     bool IsRecovery(AccessEvent e) => _recovering && e.Path == Setup.OwnerPath && CallerProgram.Pid(e.RemotePort) == Environment.ProcessId;
 
     /// <summary>Sets a new owner password, for the OpenBao page and for the start of KeyKnock.</summary>
@@ -99,6 +113,7 @@ public sealed partial class KeyKnockHost
                 await Setup.WritePhraseUser(owner, account);
                 locks.Save(data);
                 _key = key;
+                if (StoreLocks.OpensByItself(data)) StoreLocks.OpenByItself(data, key.Key);
                 foreach (var old in new[] { "seal", "backup", "owner-session" }) data.DeleteSecret(old);
                 await owner.Send(HttpMethod.Post, "auth/token/revoke-self");
                 await CheckVersion();
