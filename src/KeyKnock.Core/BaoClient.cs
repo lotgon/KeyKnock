@@ -82,6 +82,16 @@ public sealed class BaoClient(string address) : IDisposable
         Token = (string?)r?["auth"]?["client_token"] ?? throw new InvalidOperationException("OpenBao returned no token");
     }
 
+    /// <summary>A login for somebody else: OpenBao keeps the token and gives it once, for this text.</summary>
+    public async Task<string> LoginOnce(string user, string password, TimeSpan valid)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"auth/userpass/login/{Uri.EscapeDataString(user)}") { Content = JsonContent.Create(new { password }) };
+        request.Headers.Add("X-Vault-Wrap-TTL", $"{(int)valid.TotalSeconds}s");
+        using var response = await _http.SendAsync(request);
+        if (!response.IsSuccessStatusCode) throw new BaoException((int)response.StatusCode, $"login of {user}: {(int)response.StatusCode}");
+        return (string?)JsonNode.Parse(await response.Content.ReadAsStringAsync())?["wrap_info"]?["token"] ?? throw new InvalidOperationException("OpenBao returned no link");
+    }
+
     /// <summary>501 not initialized, 503 sealed, 200 ready, 0 no connection.</summary>
     public async Task<int> Health(CancellationToken ct = default)
     {

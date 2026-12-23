@@ -483,7 +483,7 @@ public class ReadableCopyWithRealOpenBao
 public class MovedReadableCopyWithRealOpenBao
 {
     [BaoFact]
-    public Task The_copy_goes_on_in_another_folder_and_with_a_new_phrase() => ReadableCopyWithRealOpenBao.WithStore(async (host, data, _, target, phrase, text) =>
+    public Task The_copy_goes_on_in_another_folder_and_with_a_new_phrase() => ReadableCopyWithRealOpenBao.WithStore(async (host, _, _, target, phrase, text) =>
     {
         await host.SwitchOnBackups(target);
         await host.SwitchOnReadable(phrase);
@@ -494,29 +494,12 @@ public class MovedReadableCopyWithRealOpenBao
 
         // the new phrase opens the new archive, the old one still opens the old archive
         var newPhrase = Phrase.New();
-        Assert.True(host.AsksAtStart);
-        Assert.Null(StoreLocks.OpenSaved(data));
-        await host.AskAtStart(false);
-        var before = StoreLocks.OpenSaved(data)!;
         await host.SetPhrase(WithRealOpenBao.OwnerPassword, newPhrase);
-        // a store that opens by itself still does, with the new key
-        Assert.False(host.AsksAtStart);
-        var after = StoreLocks.OpenSaved(data)!;
-        Assert.Equal(before.Seal, after.Seal);
-        Assert.NotEqual(before.Key, after.Key);
-        Assert.Equal(StoreLocks.Load(data).OpenWithPhrase(newPhrase).Key, after.Key);
         await host.BackupNow();
         var made = Assert.Single(ReadableCopyWithRealOpenBao.Copies(second), f => f != old);
         Assert.Contains("=fake-jira-pass\n", await text(made, newPhrase));
         await Assert.ThrowsAsync<IOException>(() => text(made, phrase));
         Assert.Contains("=fake-jira-pass\n", await text(old, phrase));
-
-        // a key of another store opens nothing: the owner password is asked again
-        data.SaveSecret("open", Convert.ToBase64String(before.Key!));
-        Assert.Null(StoreLocks.OpenSaved(data));
-        await host.AskAtStart(true);
-        Assert.True(host.AsksAtStart);
-        Assert.False(data.HasSecret("open"));
     });
 }
 
@@ -936,6 +919,106 @@ public class WithRealOpenBao
         var (status, body) = await client.Send(HttpMethod.Get, s.DataPath);
         Assert.True(status != 200 || body?["wrap_info"] == null);
         return status == 200 ? (string?)body?["data"]?["data"]?[s.Field] ?? "no value" : status.ToString();
+    }
+}
+
+/// <summary>In a class of its own to run in parallel.</summary>
+public class NoPasswordWithRealOpenBao
+{
+    const string Password = "k7m2xq";
+
+    /// <summary>What the browser does with the link. null: OpenBao does not take it.</summary>
+    static async Task<BaoClient?> Follow(Settings settings, string link)
+    {
+        var page = new BaoClient(settings.Address) { Token = link.Split("wrapped_token=")[1] };
+        var (status, body) = await page.Send(HttpMethod.Post, "sys/wrapping/unwrap");
+        page.Token = (string?)body?["auth"]?["client_token"];
+        return status == 200 ? page : null;
+    }
+
+    [BaoFact]
+    public async Task The_phrase_is_all_the_owner_has()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "keyknock-test-" + Guid.NewGuid().ToString("N"));
+        var target = Directory.CreateDirectory(Path.Combine(root, "target")).FullName;
+        var port = Setup.FreePort();
+        var settings = new Settings { Port = port, HookPort = port + 2, AnswerSeconds = 5 };
+        string first = Phrase.New(), second = Phrase.New();
+        try
+        {
+            var data = new DataFolder(Path.Combine(root, "store"));
+            var made = await Setup.Run(data, settings, null, first);
+            var key = StoreLocks.OpenSaved(data)!;
+            Assert.Equal(made.Seal, key.Seal);
+            await using (var host = new KeyKnockHost(data, settings, key))
+            {
+                await host.Start();
+                Assert.False(host.HasPassword);
+                Assert.False(host.AsksAtStart);
+
+                // the link of the menu logs the owner in, once
+                var link = await host.PageLink();
+                using (var page = await Follow(settings, link))
+                {
+                    await WithRealOpenBao.WriteWhenReady(page!, "acme/gitlab", "fake-gitlab-token");
+                    Assert.Equal("fake-gitlab-token", await WithRealOpenBao.Read(page!, "acme/gitlab"));
+                }
+                Assert.Null(await Follow(settings, link));
+
+                // a new phrase without a password: still open, with a new store key
+                await host.SetPhrase(null, second);
+                var after = StoreLocks.OpenSaved(data)!;
+                Assert.Equal(key.Seal, after.Seal);
+                Assert.NotEqual(key.Key, after.Key);
+                Assert.Equal(StoreLocks.Load(data).OpenWithPhrase(second).Key, after.Key);
+                Assert.NotNull(await Follow(settings, await host.PageLink()));
+                await host.SwitchOnBackups(target);
+
+                // a password of the owner's own, and none again; wrong words change nothing
+                await Assert.ThrowsAsync<WrongPhraseException>(() => host.RecoverOwner(first, Password));
+                Assert.False(host.HasPassword);
+                await host.RecoverOwner(second, Password);
+                Assert.True(host.HasPassword);
+                Assert.True(host.AsksAtStart);
+                Assert.Null(StoreLocks.OpenSaved(data));
+                Assert.Equal(settings.Address + "/ui/", await host.PageLink());
+                Assert.True(await host.IsOwner(Password));
+                await Assert.ThrowsAsync<ArgumentException>(() => host.SetPhrase(null, first));
+                await Assert.ThrowsAsync<WrongPhraseException>(() => host.RecoverOwner(first, null));
+                Assert.True(await host.IsOwner(Password));
+                await host.RecoverOwner(second, null);
+                Assert.False(await host.IsOwner(Password));
+                Assert.NotNull(await Follow(settings, await host.PageLink()));
+
+                // changed on the page itself: said, not shown as a login that fails
+                using (var page = await Follow(settings, await host.PageLink()))
+                    await page!.Post(Setup.OwnerPath, new { password = "changed-on-the-page" });
+                await Assert.ThrowsAsync<InvalidOperationException>(host.PageLink);
+                await host.RecoverOwner(second, null);
+                Assert.NotNull(await Follow(settings, await host.PageLink()));
+            }
+            Assert.Throws<WrongPasswordException>(() => StoreLocks.Load(data).OpenWithPassword(Password));
+
+            // the setting of one day: the start does not ask, but the owner has a password
+            var open = StoreLocks.OpenSaved(data)!;
+            data.SaveSecret("open", Convert.ToBase64String(open.Key!));
+            Assert.Equal(open.Key, StoreLocks.OpenSaved(data)!.Key);
+            await using (var host = new KeyKnockHost(data, settings, open)) Assert.Equal((true, false), (host.HasPassword, host.AsksAtStart));
+            // a key of another store opens nothing: the password is asked
+            data.SaveSecret("open", Convert.ToBase64String(key.Key!));
+            Assert.Null(StoreLocks.OpenSaved(data));
+
+            // another computer: the file and the phrase, no password there either
+            var other = new DataFolder(Path.Combine(root, "other"));
+            await Setup.Restore(other, null, Assert.Single(Directory.GetFiles(target)), second, null);
+            await using (var host = new KeyKnockHost(other, other.LoadSettings(), StoreLocks.OpenSaved(other)!))
+            {
+                await host.Start();
+                using var page = await Follow(settings, await host.PageLink());
+                Assert.Equal("fake-gitlab-token", await WithRealOpenBao.Read(page!, "acme/gitlab"));
+            }
+        }
+        finally { await WithRealOpenBao.Delete(root); }
     }
 }
 

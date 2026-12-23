@@ -117,21 +117,26 @@ public sealed record StoreLocks(KeyLock Phrase, KeyLock Password, byte[] Seal)
     public StoreKey OpenWithPhrase(string phrase) => With(KeyKnock.Phrase.Open(Phrase, phrase).Key);
 
     /// <summary>
-    /// The owner chose to start without the owner password: the store key lies in the data folder, under DPAPI. Copied files
-    /// are then as safe as the Windows password.
+    /// The store works without an owner password: the store key lies in the data folder, under DPAPI, together with the random
+    /// password KeyKnock made for the owner's account in OpenBao. Copied files are then as safe as the Windows password.
     /// </summary>
     public static bool OpensByItself(DataFolder data) => data.HasSecret(Saved);
 
-    internal static void OpenByItself(DataFolder data, byte[]? key)
-    {
-        if (key == null) data.DeleteSecret(Saved); else data.SaveSecret(Saved, Convert.ToBase64String(key));
-    }
+    /// <param name="ownerPassword">null: the owner knows it, only the start does not ask (a setting of one day in December 2026).</param>
+    internal static void OpenByItself(DataFolder data, byte[] key, string? ownerPassword) =>
+        data.SaveSecret(Saved, $"{Convert.ToBase64String(key)} {ownerPassword}".TrimEnd());
+
+    internal static void OpenWithPasswordOnly(DataFolder data) => data.DeleteSecret(Saved);
+
+    /// <summary>The password KeyKnock made for the owner. null: the owner has one of their own.</summary>
+    internal static string? SavedOwnerPassword(DataFolder data) =>
+        OpensByItself(data) && data.LoadSecret(Saved).Split(' ') is [_, var password] ? password : null;
 
     /// <summary>The key when the store opens by itself. null: ask for the owner password.</summary>
     public static StoreKey? OpenSaved(DataFolder data)
     {
         if (!OpensByItself(data)) return null;
-        try { return Load(data).With(Convert.FromBase64String(data.LoadSecret(Saved))); }
+        try { return Load(data).With(Convert.FromBase64String(data.LoadSecret(Saved).Split(' ')[0])); }
         catch (Exception x) when (x is InvalidDataException or CryptographicException or FormatException)
         {
             Log.Warn("The saved key does not open the store, KeyKnock asks for the owner password: " + x.Message);

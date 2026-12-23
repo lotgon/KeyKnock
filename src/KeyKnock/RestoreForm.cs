@@ -6,7 +6,7 @@ sealed class RestoreForm : PagedForm
     /// <summary>What opens the restored store; null when nothing was restored.</summary>
     public StoreKey? Key { get; private set; }
 
-    public RestoreForm(DataFolder data, string bao, Icon icon) : base("KeyKnock: restore from a backup", icon, 430)
+    public RestoreForm(DataFolder data, string bao, Icon icon) : base("KeyKnock: restore from a backup", icon, 470)
     {
         var y = Page("Restore from a backup");
         y = Line("Choose the newest .kkbackup file and type the five words of your recovery phrase.", y, 28);
@@ -25,11 +25,12 @@ sealed class RestoreForm : PagedForm
         phrase.Font = new Font("Consolas", 11);
         y = Row("New owner password", password, y);
         y = Row("Once more", again, y);
-        Hint(Setup.PasswordHint, y, 42);
+        y = Hint(Setup.PasswordHint, y, 42);
+        Hint(NoPasswordHint, y, 40);
         AcceptButton = BottomButton("Restore", 0, 150, async () =>
         {
             if (PasswordProblem(password, again) is { } problem) { Say(problem); return; }
-            var (from, words, text) = (file.Text.Trim().Trim('"'), phrase.Text, password.Text);
+            var (from, words, text) = (file.Text.Trim().Trim('"'), phrase.Text, Chosen(password));
             StoreKey? key = null;
             await Work("Restoring...", async () => key = await Setup.Restore(data, bao, from, words, text), () =>
             {

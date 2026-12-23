@@ -367,11 +367,11 @@ public static partial class Setup
 
     /// <summary>
     /// Makes a store from a backup file and its recovery phrase, in a data folder that has none yet. The owner password is
-    /// a new one, so the phrase is all the owner has to have. Nightly backups go on into the folder of the file.
+    /// a new one, or none (null), so the phrase is all the owner has to have. Nightly backups go on into the folder of the file.
     /// </summary>
-    public static async Task<StoreKey> Restore(DataFolder data, string? bao, string file, string phrase, string newPassword, CancellationToken ct = default)
+    public static async Task<StoreKey> Restore(DataFolder data, string? bao, string file, string phrase, string? newPassword, CancellationToken ct = default)
     {
-        CheckOwnerPassword(newPassword);
+        if (newPassword != null) CheckOwnerPassword(newPassword);
         var bytes = await File.ReadAllBytesAsync(file, ct);
         var l = BackupFile.ReadLock(bytes);
         var opened = await Task.Run(() => Phrase.Open(l, phrase).Key, ct);
@@ -383,7 +383,7 @@ public static partial class Setup
         CheckPorts(settings);
         data.Create();
         data.SaveSettings(settings);
-        (await Task.Run(() => StoreLocks.New(l, newPassword, opened, key.Seal), ct)).Save(data);
+        (await Task.Run(() => StoreLocks.New(l, newPassword ?? DataFolder.NewPassword(), opened, key.Seal), ct)).Save(data);
         await using (var host = new KeyKnockHost(data, settings, key))
         {
             await host.Start(ct);

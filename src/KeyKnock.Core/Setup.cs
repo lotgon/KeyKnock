@@ -38,18 +38,21 @@ public static partial class Setup
     }
 
     /// <summary>Creates the store. The owner must have written down the phrase before.</summary>
+    /// <param name="ownerPassword">null: none, KeyKnock opens by itself.</param>
     /// <returns>What opens the store, for the <see cref="KeyKnockHost"/> that runs next.</returns>
-    public static async Task<StoreKey> Run(DataFolder data, Settings settings, string ownerPassword, string phrase, CancellationToken ct = default)
+    public static async Task<StoreKey> Run(DataFolder data, Settings settings, string? ownerPassword, string phrase, CancellationToken ct = default)
     {
-        CheckOwnerPassword(ownerPassword);
+        if (ownerPassword != null) CheckOwnerPassword(ownerPassword);
+        var password = ownerPassword ?? DataFolder.NewPassword();
         if (data.IsSetUp) throw new InvalidOperationException($"KeyKnock is already set up in {data.Root}");
         if (Directory.Exists(data.BaoData)) throw new InvalidOperationException($"{data.Root} holds an unfinished setup. Move that folder away and run the setup again.");
         settings.BaoPath = FindBao(settings.BaoPath);
         CheckPorts(settings);
         data.Create();
         data.SaveSettings(settings);
-        var (locks, key, account) = await Task.Run(() => NewLocks(phrase, ownerPassword, Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant()), ct);
+        var (locks, key, account) = await Task.Run(() => NewLocks(phrase, password, Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant()), ct);
         locks.Save(data);
+        if (ownerPassword == null) StoreLocks.OpenByItself(data, key.Key!, password);
         var trayPassword = DataFolder.NewPassword();
 
         await using var host = new KeyKnockHost(data, settings, key);
@@ -73,7 +76,7 @@ public static partial class Setup
             path "*" { capabilities = ["create", "read", "update", "patch", "delete", "list", "sudo"] }
             """, ct);
         await bao.Post($"auth/userpass/users/{AccessEvent.TrayUser}", new { password = trayPassword, token_policies = new[] { "keyknock-tray" } }, ct);
-        await WriteOwner(bao, ownerPassword, ct);
+        await WriteOwner(bao, password, ct);
         await WritePhraseUser(bao, account, ct);
         // Everything that runs through kk uses this account, so a project needs no setup in the store.
         await WriteClient(bao, data, DefaultClient, ["*"]);

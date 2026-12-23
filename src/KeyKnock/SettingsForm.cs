@@ -71,27 +71,9 @@ sealed class SettingsForm : PagedForm
         autostart.CheckedChanged += (_, _) => TrayContext.Autostart = autostart.Checked;
         Controls.Add(autostart);
         y = Hint("While KeyKnock does not run, no program gets a secret.", y + 28, 30);
-        if (_host.HasPhrase) y = ShowAskAtStart(y);
         y = Line("The key icon near the clock", y + 6, 26);
         y = Hint("Windows may hide it: switch KeyKnock on under \"Other system tray icons\".", y, 26);
         ButtonAt("Open the taskbar settings", 0, y + 4, 220, SetupForm.OpenTaskbarSettings);
-    }
-
-    int ShowAskAtStart(int y)
-    {
-        var ask = new CheckBox { Text = "Ask for the owner password when KeyKnock starts", Checked = _host.AsksAtStart };
-        ask.SetBounds(ListWidth + 24, y, 500, 28);
-        Controls.Add(ask);
-        ask.Click += async (_, _) =>
-        {
-            var on = ask.Checked;
-            if (!on && MessageBox.Show(this, "KeyKnock will open by itself after you log in to Windows.\n\n" +
-                "Whoever copies the files of this computer then has to guess only your Windows password. It should be long and random, not only a PIN.\n\nStop asking?",
-                "KeyKnock", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) { ask.Checked = true; return; }
-            await Work("Working...", () => _host.AskAtStart(on), ShowGeneral);
-            if (!IsDisposed) ask.Checked = _host.AsksAtStart;
-        };
-        return Hint("Without it, copied files are protected by your Windows password alone. Backups open with the recovery phrase either way.", y + 28, 44);
     }
 
     void ShowBackups()
@@ -169,8 +151,11 @@ sealed class SettingsForm : PagedForm
         y = Line("Owner password", y, 26, _chosen);
         if (_host.HasPhrase)
         {
-            y = Line((_host.AsksAtStart ? "KeyKnock asks for it when it starts, and it" : "It") + " opens the OpenBao page. A new one needs your recovery phrase, also when you forgot the old one.", y, 46);
-            ButtonAt("New password...", 0, y + 4, 220, () => Open(() => new RecoverForm(_host.RecoverOwner, _icon), ShowPassword));
+            var has = _host.HasPassword;
+            y = Line(!has ? "There is none. KeyKnock opens by itself after you log in to Windows, and its menu opens the OpenBao page without a login."
+                : (_host.AsksAtStart ? "KeyKnock asks for it when it starts, and it" : "It") + " opens the OpenBao page. A new one needs your recovery phrase, also when you forgot the old one.", y, 46);
+            ButtonAt(has ? "New password..." : "Use a password...", 0, y + 4, 220, () => Open(() => new RecoverForm(_host.RecoverOwner, _icon), ShowPassword));
+            if (has) ButtonAt("Work without a password...", 232, y + 4, 220, () => Open(() => new RecoverForm(_host.RecoverOwner, _icon, remove: true), ShowPassword));
             y += 56;
         }
         else
@@ -178,7 +163,7 @@ sealed class SettingsForm : PagedForm
         y = Line("Recovery phrase", y, 26, _chosen);
         y = Line(_host.HasPhrase
             ? "Five words on paper bring everything back. Make new ones when you lost them, or when somebody has seen them."
-            : "There is none yet. Five words on paper bring back a forgotten password, and all secrets when this computer is lost.", y, 46);
+            : "There is none yet. Five words on paper bring back all secrets, also when this computer is lost.", y, 46);
         ButtonAt(_host.HasPhrase ? "New phrase..." : "Make a recovery phrase...", 0, y + 4, 220, MakePhrase);
     }
 

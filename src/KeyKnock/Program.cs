@@ -85,7 +85,7 @@ sealed class TrayContext : ApplicationContext
 
         var menu = new ContextMenuStrip();
         menu.Items.Add("History", null, (_, _) => ShowHistory());
-        menu.Items.Add("Secrets and rights (OpenBao page)", null, (_, _) => Process.Start(new ProcessStartInfo(_settings.Address + "/ui/") { UseShellExecute = true }));
+        menu.Items.Add("Secrets and rights (OpenBao page)", null, async (_, _) => await OpenPage());
         menu.Items.Add("Cancel the 1-hour permissions", null, (_, _) => _host.ForgetGrants());
         menu.Items.Add("Settings...", null, (_, _) => ShowSettings());
         menu.Items.Add(new ToolStripSeparator());
@@ -183,6 +183,16 @@ sealed class TrayContext : ApplicationContext
         // The question has its own window, and "allowed" is followed by the read itself.
         if (e.Kind is not (AccessKind.Ask or AccessKind.AskChange or AccessKind.Allowed or AccessKind.AllowedByGrant or AccessKind.Backup)) _corner.Add(e);
         if (_historyWindow is { IsDisposed: false }) _historyWindow.Reload();
+    }
+
+    async Task OpenPage()
+    {
+        try { Process.Start(new ProcessStartInfo(await _host.PageLink()) { UseShellExecute = true }); }
+        catch (Exception x)
+        {
+            Log.Error("Could not open the OpenBao page", x);
+            MessageBox.Show("The OpenBao page did not open: " + x.Message, "KeyKnock", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     SettingsForm ShowSettings()

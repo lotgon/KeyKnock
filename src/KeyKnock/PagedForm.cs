@@ -72,9 +72,15 @@ class PagedForm : Form
         Problem.Text = text;
     }
 
-    /// <summary>Two passwords as typed: what is wrong with them, or null.</summary>
+    /// <summary>For the windows where the owner may also choose to have no password.</summary>
+    protected const string NoPasswordHint = "Or leave both empty: then there is no password. KeyKnock opens by itself after you log in to Windows, and copied files are as safe as your Windows password.";
+
+    protected static string? Chosen(TextBox password) => password.Text.Length == 0 ? null : password.Text;
+
+    /// <summary>Two passwords as typed: what is wrong with them, or null. Both empty: no password.</summary>
     protected static string? PasswordProblem(TextBox password, TextBox again) =>
-        password.Text.Length < Setup.MinOwnerPassword ? $"The owner password must have at least {Setup.MinOwnerPassword} characters."
+        password.Text.Length == 0 && again.Text.Length == 0 ? null
+        : password.Text.Length < Setup.MinOwnerPassword ? $"The owner password must have at least {Setup.MinOwnerPassword} characters."
         : password.Text != again.Text ? "The two passwords differ." : null;
 
     /// <summary>Runs something slow in the background. "done" runs only when it worked.</summary>
@@ -121,7 +127,7 @@ class PagedForm : Form
             Text = phrase, Font = Mono, TextAlign = ContentAlignment.MiddleCenter, BackColor = SystemColors.Window, BorderStyle = BorderStyle.FixedSingle,
             Location = new Point(_left, y + 6), Size = new Size(PageWidth - 48, 56), UseMnemonic = false,
         });
-        y = Line("They bring everything back: when you forget the owner password, and from a backup when this computer is lost.", y + 78, 46);
+        y = Line("They bring everything back: when a password is forgotten, and from a backup when this computer is lost.", y + 78, 46);
         Hint("Whoever has the words and your files has your secrets. KeyKnock can not show the words again.", y + 4, 40);
         // no AcceptButton: a stray Enter must not skip the words
         BottomButton("I wrote it down", 0, 170, () => AskToType(phrase, last, () => AskToWriteDown(phrase, last, back, done), done));
