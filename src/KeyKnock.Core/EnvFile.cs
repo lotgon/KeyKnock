@@ -116,7 +116,12 @@ public sealed class OutputMask
     public bool HasPending => _pending.Length > 0;
 
     /// <summary>Returns what is safe to print now; the end of the data is kept while it may be the start of a secret.</summary>
-    public byte[] Process(ReadOnlySpan<byte> chunk)
+    public byte[] Process(ReadOnlySpan<byte> chunk) => Mask(chunk, wait: true);
+
+    /// <summary>The end of the data, or a pause in it: nothing is waited for any more.</summary>
+    public byte[] Flush() => Mask([], wait: false);
+
+    byte[] Mask(ReadOnlySpan<byte> chunk, bool wait)
     {
         byte[] data = [.. _pending, .. chunk];
         var output = new MemoryStream(data.Length);
@@ -124,25 +129,20 @@ public sealed class OutputMask
         while (i < data.Length)
         {
             var rest = data.AsSpan(i);
-            var matched = false;
+            byte[]? whole = null;
             var partial = false;
             foreach (var secret in _secrets)
             {
-                if (rest.StartsWith(secret)) { output.Write(Stars); i += secret.Length; matched = true; break; }
                 if (rest.Length < secret.Length && secret.AsSpan().StartsWith(rest)) partial = true;
+                else if (whole == null && rest.StartsWith(secret)) whole = secret;
             }
-            if (matched) continue;
-            if (partial) break;
-            output.WriteByte(data[i++]);
+            // first: a short secret can be the start of a longer one, whose end would be printed
+            if (partial && wait) break;
+            if (whole == null) { output.WriteByte(data[i++]); continue; }
+            output.Write(Stars);
+            i += whole.Length;
         }
         _pending = data[i..];
         return output.ToArray();
-    }
-
-    public byte[] Flush()
-    {
-        var rest = _pending;
-        _pending = [];
-        return rest;
     }
 }

@@ -39,7 +39,7 @@ Last updated: 2026-12-23. Update this file in the same commit as the work.
 | Corner window | seen by the owner on 2026-12-21 (demo on made-up data); at the owner's wish it is now semi-transparent (opacity 0.75) |
 | Nightly backup, the phrase, the weekly restore check, `kk backup`, `kk restore` (issues 4, 5) | tests against a real OpenBao: only the phrase opens the file; a changed file, a missing folder and a backup that does not open are noticed; a restore from file and phrase alone gives back values, ask rules and clients, with a new owner password; a program that reads from the copy during the check gets no value. The windows and the `kk` commands: driven on a temporary store and seen as pictures. The schedule itself (03:00, after a night off) only as a calculation. Not used by the owner yet |
 
-`dotnet test` with `KEYKNOCK_BAO` set: 92 tests pass (2026-12-23, permissions at the first read and the KeePass copy).
+`dotnet test` with `KEYKNOCK_BAO` set: 96 tests pass (2026-12-23, with files written by the Rust version).
 
 ## Never verified
 
@@ -99,6 +99,7 @@ independent of the backup work; 10 needs 9.
 | [29](https://github.com/lotgon/KeyKnock/issues/29) | Ask at the first read, remember the answer, take it back | done 2026-12-23; on the owner's store since then: one question answered with "once" |
 | [30](https://github.com/lotgon/KeyKnock/issues/30) | Small gaps from the review | |
 | [36](https://github.com/lotgon/KeyKnock/issues/36) | A hang of OpenBao in which `sys/seal-status` still answers | |
-| [37](https://github.com/lotgon/KeyKnock/issues/37) | Connect to an OpenBao that somebody else runs | the owner's choice of the order |
+| [37](https://github.com/lotgon/KeyKnock/issues/37) | Connect to an OpenBao that somebody else runs | 41 |
 | [38](https://github.com/lotgon/KeyKnock/issues/38) | Corner window: history and take back | |
 | [39](https://github.com/lotgon/KeyKnock/issues/39) | MCP server | 37 |
+| [41](https://github.com/lotgon/KeyKnock/issues/41) | Rewrite in Rust | stage 1 of 6 done 2026-12-23, see `rust.md` |

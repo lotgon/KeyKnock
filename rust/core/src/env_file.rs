@@ -1,0 +1,95 @@
+//! KEY=VALUE files: a project's old .env, or keyknock.env, the committed list of the variables a project may use,
+//! with record names instead of secret values.
+
+use crate::{Result, SecretRef};
+
+/// A variable with the comment that explains it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnvLine {
+    pub key: String,
+    pub value: String,
+    pub comment: String,
+}
+
+impl EnvLine {
+    /// The record field it points to, or `None` for a plain value.
+    pub fn secret(&self) -> Option<Result<SecretRef>> {
+        self.value.starts_with(SecretRef::SCHEME).then(|| self.value.parse())
+    }
+}
+
+/// The variables in file order. A comment is the block of # lines right above a variable, and the text after " #" on its line.
+pub fn parse_env(text: &str) -> Vec<EnvLine> {
+    let mut result = vec![];
+    let mut comment: Vec<String> = vec![];
+    for raw in text.split('\n') {
+        let line = clean(raw);
+        if line.starts_with('#') {
+            comment.push(comment_text(line));
+            continue;
+        }
+        if let Some(mut e) = parse_env_line(line) {
+            comment.push(e.comment);
+            comment.retain(|c| !c.is_empty());
+            e.comment = comment.join(" ");
+            result.push(e);
+        }
+        comment.clear();
+    }
+    result
+}
+
+/// One KEY=VALUE line, or `None` when the line is something else.
+pub fn parse_env_line(line: &str) -> Option<EnvLine> {
+    let line = clean(line);
+    let line = line.strip_prefix("export ").unwrap_or(line);
+    let (key, value) = line.split_once('=')?;
+    let (key, value) = (key.trim(), value.trim());
+    let first = |c: char| c.is_ascii_alphabetic() || c == '_';
+    if !key.starts_with(first) || !key.chars().all(|c| first(c) || c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    let quoted = value.chars().next().filter(|q| "\"'".contains(*q)).and_then(|q| value[1..].split_once(q));
+    let (value, comment) = match quoted {
+        Some((inside, rest)) => (inside, if rest.trim().starts_with('#') { comment_text(rest.trim()) } else { String::new() }),
+        None => match value.split_once(" #") {
+            Some((value, comment)) => (value.trim_end(), comment.trim().into()),
+            None => (value, String::new()),
+        },
+    };
+    Some(EnvLine { key: key.into(), value: value.into(), comment })
+}
+
+/// Copies a file line by line and lets `replace` give a new value for a variable (`None` keeps the line as it is).
+/// Comments, empty lines and order stay.
+pub fn rewrite_env(text: &str, mut replace: impl FnMut(&EnvLine) -> Option<String>) -> String {
+    let mut output = String::new();
+    for raw in text.replace("\r\n", "\n").split('\n') {
+        let line = if raw.trim_start().starts_with('#') { None } else { parse_env_line(raw) };
+        match line.and_then(|e| replace(&e).map(|value| (e, value))) {
+            None => output += raw,
+            Some((e, value)) => {
+                output += &format!("{}={value}", e.key);
+                if !e.comment.is_empty() {
+                    output += &format!("  # {}", e.comment);
+                }
+            }
+        }
+        output.push('\n');
+    }
+    output.trim_end_matches('\n').to_owned() + "\n"
+}
+
+/// True when the name says the value is a password, a token or a key.
+pub fn looks_secret(key: &str) -> bool {
+    const WORDS: [&str; 10] = ["PASSWORD", "PASSWD", "PASS", "PWD", "TOKEN", "SECRET", "KEY", "PAT", "CREDENTIAL", "CREDENTIALS"];
+    key.split('_').any(|part| WORDS.iter().any(|w| part.eq_ignore_ascii_case(w)))
+}
+
+fn clean(line: &str) -> &str {
+    line.trim().trim_start_matches('\u{feff}').trim_start()
+}
+
+fn comment_text(line: &str) -> String {
+    line.trim_start_matches('#').trim().into()
+}

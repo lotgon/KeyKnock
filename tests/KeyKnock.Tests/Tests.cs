@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Xunit;
 
@@ -95,6 +96,8 @@ public class OutputMaskTests
     [Fact] public void Hides_a_value_split_between_chunks() => Assert.Equal("a *** b", Run(["s3cret-value"], "a s3cr", "et-va", "lue b"));
     [Fact] public void Keeps_text_that_only_starts_like_the_value() => Assert.Equal("a s3cr b", Run(["s3cret-value"], "a s3cr", " b"));
     [Fact] public void Prefers_the_longer_value() => Assert.Equal("***!", Run(["abcd", "abcdefgh"], "abcdefgh!"));
+    [Fact] public void Waits_for_the_longer_value() => Assert.Equal("***!", Run(["abcd", "abcdefgh"], "abcd", "efgh!"));
+    [Fact] public void Hides_the_short_value_when_the_longer_one_never_comes() => Assert.Equal(("***", "***e"), (Run(["abcd", "abcdefgh"], "abcd"), Run(["abcd", "abcdefgh"], "abc", "de")));
     [Fact] public void Leaves_very_short_values() => Assert.Equal("abc", Run(["abc"], "abc"));
 }
 
@@ -191,6 +194,36 @@ public class BackupTests
         Assert.Throws<InvalidDataException>(() => BackupFile.Read(file[..^10], key));
         Assert.Throws<InvalidDataException>(() => Phrase.Open(l with { MemoryKb = int.MaxValue }, "one two three"));
     }
+
+    /// <summary>The Rust version (rust/) reads and writes the same files. rust/core/tests/files.rs has the other half.</summary>
+    [Fact]
+    public void Reads_a_backup_and_locks_written_by_the_Rust_version()
+    {
+        var file = File.ReadAllBytes(Fixture("rust.kkbackup"));
+        var (key, _) = Phrase.Open(BackupFile.ReadLock(file), "one two three");
+        var content = BackupFile.Read(file, key);
+        Assert.Equal([1, 2, 3, 250, 251, 252], content.Snapshot);
+        Assert.Equal(("fake-seal \u00fc+/", 8200, "{}"), (content.Keys["seal"], content.Settings.Port, content.Clients));
+        Assert.Equal(DateTimeOffset.Parse("2026-05-11T03:00:00+02:00"), content.Time);
+        var locks = JsonSerializer.Deserialize<StoreLocks>(File.ReadAllBytes(Fixture("rust-locks.json")))!;
+        Assert.Equal("fake-seal \u00fc+/", locks.OpenWithPassword("Pass w\u00f6rd").Seal);
+        Assert.Equal(File.ReadAllText(Fixture("rust-account.txt")), Phrase.Open(locks.Phrase, "one two three").Account);
+    }
+
+    /// <summary>Makes the files the Rust tests read. Only by hand: set KEYKNOCK_WRITE_FIXTURES=1.</summary>
+    [Fact]
+    public void Writes_files_for_the_Rust_version()
+    {
+        if (Environment.GetEnvironmentVariable("KEYKNOCK_WRITE_FIXTURES") != "1") return;
+        byte[] key = [.. Enumerable.Range(0, 32).Select(i => (byte)i)];
+        var (l, account) = Phrase.Lock("one two three", key);
+        File.WriteAllText(Fixture("csharp-account.txt"), account);
+        File.WriteAllBytes(Fixture("csharp.kkbackup"), BackupFile.Write(l, key, new(DateTimeOffset.Parse("2026-05-11T03:00:00+02:00"), [1, 2, 3, 250, 251, 252], new() { ["seal"] = "fake-seal \u00fc+/" }, new(), "{}")));
+        File.WriteAllText(Fixture("csharp-locks.json"), JsonSerializer.Serialize(StoreLocks.New(l, "Pass w\u00f6rd", key, "fake-seal \u00fc+/")));
+    }
+
+    static string Fixture(string name, [System.Runtime.CompilerServices.CallerFilePath] string here = "") =>
+        Path.Combine(Path.GetDirectoryName(here)!, "..", "..", "rust", "core", "tests", "exchange", name);
 
     [Fact]
     public void The_locks_open_with_the_phrase_or_the_password()
