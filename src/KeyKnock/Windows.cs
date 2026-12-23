@@ -188,11 +188,11 @@ sealed class AskForm : Form
         }
 
         var these = records.Count == 1 ? "this record" : "these records";
-        var companies = records.Select(r => r[..(r.IndexOf('/') + 1)] + "*").Distinct().ToList();
+        var companies = records.Select(KeyKnockHost.Company).Distinct().ToList();
         var known = e.App.Length > 0; // nobody else could be told apart from an unknown program
         var choices = new List<(string, Answer)> { ("Deny", Answer.Deny), ("Allow once", Answer.Once) };
         if (known) choices.Add(($"Allow {these} for 1 hour", Answer.SecretForAnHour));
-        if (known && question.EveryTime && companies.Count == 1) choices.Add(($"Allow all of {companies[0]} for 1 hour", Answer.CompanyForAnHour));
+        if (known && question.EveryTime && companies.Count == 1 && companies[0].EndsWith('*')) choices.Add(($"Allow all of {companies[0]} for 1 hour", Answer.CompanyForAnHour));
         if (!question.EveryTime && question.MayRemember) choices.Add(($"Always allow {these}", Answer.Always));
         Button? deny = null;
         for (var i = 0; i < choices.Count; i++)

@@ -3,6 +3,7 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace KeyKnock;
 
@@ -16,15 +17,21 @@ public sealed record Caller(string App, string Chain, bool GoBetween = false)
 }
 
 /// <summary>Finds the program on this computer that owns a TCP connection, by its local port.</summary>
-public static class CallerProgram
+public static partial class CallerProgram
 {
+    // with a version in the name: python3.12, node20
+    [GeneratedRegex(@"^(python|pypy|node|ruby|perl|php|java)[\d.]*w?\z", RegexOptions.IgnoreCase)] private static partial Regex Interpreter();
+
     sealed record Seen(string Name, string? Path);
 
     // They run something for somebody else, so a permission for one of them would be a permission for everybody.
     static readonly HashSet<string> GoBetweens = new(StringComparer.OrdinalIgnoreCase)
     {
-        "kk", "cmd", "powershell", "pwsh", "bash", "sh", "zsh", "dash", "node", "python", "pythonw", "python3", "py", "uv", "uvx",
-        "bun", "deno", "ruby", "perl", "php", "java", "javaw", "dotnet", "wsl", "git", "make", "curl", "env", "xargs", "timeout",
+        "kk", "cmd", "powershell", "pwsh", "bash", "sh", "zsh", "dash", "fish", "nu", "py", "uv", "uvx",
+        "bun", "deno", "dotnet", "wsl", "git", "make", "curl", "env", "xargs", "timeout",
+        // terminals, and editors with a terminal and extensions
+        "WindowsTerminal", "wt", "OpenConsole", "conhost", "mintty", "alacritty", "wezterm", "wezterm-gui", "ConEmu", "ConEmu64", "ConEmuC", "ConEmuC64", "Tabby", "Hyper",
+        "Code", "Code - Insiders", "VSCodium", "Cursor", "Windsurf", "devenv", "rider64", "idea64", "pycharm64", "webstorm64", "goland64", "clion64", "phpstorm64", "sublime_text", "zed",
     };
     // Windows itself: what stands above them did not ask for anything.
     static readonly HashSet<string> Roots = new(StringComparer.OrdinalIgnoreCase)
@@ -50,7 +57,7 @@ public static class CallerProgram
         return new((app ?? chain[^1]).Path is { } path ? Identity(path) : "", string.Join(" < ", names), app == null);
     }
 
-    public static bool IsGoBetween(string name, string? path) => GoBetweens.Contains(name) || path != null &&
+    public static bool IsGoBetween(string name, string? path) => GoBetweens.Contains(name) || Interpreter().IsMatch(name) || path != null &&
         (path.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\", StringComparison.OrdinalIgnoreCase) || path.Contains(@"\Git\", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The process and those that started it, the nearest first, as far as they still run.</summary>
@@ -89,7 +96,7 @@ public static class CallerProgram
     }
 
     // Path, size and time → identity. Checking a signature reads the whole file.
-    static readonly ConcurrentDictionary<(string, long, DateTime), string> Identities = new();
+    static readonly ConcurrentDictionary<(string, long, DateTime), Lazy<string>> Identities = new();
 
     /// <summary>The signer instead of the path where there is one: the path of a program that updates itself changes with every version.</summary>
     public static string Identity(string path)
@@ -97,7 +104,7 @@ public static class CallerProgram
         try
         {
             var file = new FileInfo(path);
-            return Identities.GetOrAdd((path.ToLowerInvariant(), file.Length, file.LastWriteTimeUtc), _ => Signer(path) is { } s ? $"{Path.GetFileName(path)} (signed by {s})" : path);
+            return Identities.GetOrAdd((path.ToLowerInvariant(), file.Length, file.LastWriteTimeUtc), _ => new(() => Signer(path) is { } s ? $"{Path.GetFileName(path)} (signed by {s})" : path)).Value;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return path; }
     }

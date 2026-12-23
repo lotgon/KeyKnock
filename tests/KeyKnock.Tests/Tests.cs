@@ -1203,7 +1203,18 @@ public class PhraseWithRealOpenBao
                 Assert.True(await Opens(settings, LastPassword));
 
                 // typed for the last time: it opens nothing any more, and the store opens by itself
+                // and a store of an older KeyKnock can keep permissions from then on, without a restart
+                using (var owner = new BaoClient(settings.Address))
+                {
+                    await owner.Login(Setup.OwnerUser, LastPassword);
+                    await owner.Must(HttpMethod.Put, "sys/policies/acl/keyknock-tray", new { policy = $$"""
+                        path "{{Setup.RulesPath}}" { capabilities = ["create", "read", "update"] }
+                        path "secrets/data/*" { capabilities = ["create", "update", "patch"] }
+                        """ });
+                }
+                Assert.False(await host.Tray(Setup.MayRemember));
                 Assert.True(await host.DropPassword(LastPassword));
+                Assert.True(await host.Tray(Setup.MayRemember));
                 Assert.Equal((false, false), (host.HasPassword, host.AsksAtStart));
                 Assert.False(await Opens(settings, LastPassword));
                 Assert.Contains("wrapped_token=", await host.PageLink());

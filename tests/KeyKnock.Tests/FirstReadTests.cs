@@ -30,6 +30,10 @@ public class CallerTests
     [InlineData("bash", @"C:\Program Files\Git\usr\bin\bash.exe", true)]
     [InlineData("sort", @"C:\Program Files\Git\usr\bin\sort.exe", true)]
     [InlineData("NODE", @"D:\x\NODE.exe", true)]
+    [InlineData("python3.12", @"D:\x\python3.12.exe", true)]
+    [InlineData("WindowsTerminal", @"C:\Program Files\WindowsApps\x\WindowsTerminal.exe", true)]
+    [InlineData("Code", @"C:\x\Code.exe", true)]
+    [InlineData("nodepad", @"C:\x\nodepad.exe", false)]
     [InlineData("claude", @"C:\Users\x\claude.exe", false)]
     public void Shells_and_interpreters_only_pass_it_on(string name, string path, bool goBetween) => Assert.Equal(goBetween, CallerProgram.IsGoBetween(name, path));
 
@@ -59,6 +63,11 @@ public class CallerTests
         Assert.False(p.Covers(e with { Who = "agent" }));
         Assert.False(p.Covers(e with { Secret = "acme/jira-admin" }));
         Assert.False((p with { Until = DateTimeOffset.Now.AddSeconds(-1) }).Covers(e));
+        // a pattern works for an hour, never for always
+        Assert.True((p with { Record = "acme/*", Until = DateTimeOffset.Now.AddMinutes(1) }).Covers(e));
+        Assert.False((p with { Record = "acme/*" }).Covers(e));
+        Assert.False((p with { Record = "*" }).Covers(e));
+        Assert.Equal(("acme/*", "alone"), (KeyKnockHost.Company("acme/jira"), KeyKnockHost.Company("alone")));
     }
 }
 
@@ -141,6 +150,12 @@ public class FirstReadWithRealOpenBao
                     Assert.Equal((exe, record), (questions.Single().Event.App, Question().Records.Single()));
                 }
 
+                // a name that would be a pattern is refused, and nobody is asked
+                answer = Answer.Always;
+                foreach (var pattern in new[] { "acme/*", "*", "acme/j*" }) Assert.Equal("500", await Get(one, pattern));
+                Assert.Empty(questions);
+                Assert.Single(host.Permissions);
+
                 // an hour: for this program too, and not kept
                 answer = Answer.SecretForAnHour;
                 Assert.Equal("200", await Get(two, "acme/gitlab"));
@@ -217,6 +232,11 @@ public class FirstReadWithRealOpenBao
                 answer = Answer.Once;
                 Assert.Equal(["fake-acme/gitlab", "fake-acme/jira"], await Task.WhenAll(WithRealOpenBao.Read(client, "acme/gitlab"), WithRealOpenBao.Read(client, "acme/jira")));
                 Assert.Equal(["acme/gitlab", "acme/jira"], Question().Records);
+                // also when they come one after the other
+                var slow = new List<Task<string>>();
+                foreach (var record in new[] { "acme/gitlab", "acme/jira", "acme/none" }) { slow.Add(WithRealOpenBao.Read(client, record)); await Task.Delay(200); }
+                Assert.Equal(["fake-acme/gitlab", "fake-acme/jira", "404"], await Task.WhenAll(slow));
+                Assert.Equal(["acme/gitlab", "acme/jira", "acme/none"], Question().Records);
 
                 // a store of the KeyKnock before this one: its account may not keep permissions
                 await owner.Must(HttpMethod.Put, "sys/policies/acl/keyknock-tray", new { policy = $$"""
@@ -230,7 +250,27 @@ public class FirstReadWithRealOpenBao
                 answer = Answer.Always;
                 Assert.Equal("200", await Get(two, "acme/jira"));
                 Assert.Contains("holds only once", Assert.Single(problems));
-                Assert.Single(host.Permissions);
+                // taken back while OpenBao does not take the new list: it holds at once, and does not come back with the old list
+                await owner.Must(HttpMethod.Put, "sys/policies/acl/keyknock-tray", new { policy = $$"""
+                    path "{{Setup.RulesPath}}" { capabilities = ["create", "read", "update"] }
+                    path "{{Setup.PermissionsPath}}" { capabilities = ["read"] }
+                    """ });
+                await Assert.ThrowsAsync<BaoException>(() => host.TakeBack(Assert.Single(host.Permissions)));
+                Assert.Empty(host.Permissions);
+                await host.ReloadAsk();
+                Assert.Empty(host.Permissions);
+                Assert.Single(await Setup.ReadPermissions(owner));
+                await owner.Must(HttpMethod.Put, "sys/policies/acl/keyknock-tray", new { policy = $$"""
+                    path "{{Setup.RulesPath}}" { capabilities = ["create", "read", "update"] }
+                    path "{{Setup.PermissionsPath}}" { capabilities = ["create", "read", "update"] }
+                    """ });
+                await host.ReloadAsk();
+                Assert.Empty(await Setup.ReadPermissions(owner));
+                await Setup.WritePermissions(owner, [new("default", one, "acme/mail", DateTimeOffset.Now)]);
+                await owner.Must(HttpMethod.Put, "sys/policies/acl/keyknock-tray", new { policy = $$"""
+                    path "{{Setup.RulesPath}}" { capabilities = ["create", "read", "update"] }
+                    path "secrets/data/*" { capabilities = ["create", "update", "patch"] }
+                    """ });
             }
 
             // the next start gives the account the right by itself

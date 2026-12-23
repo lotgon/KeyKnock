@@ -163,7 +163,7 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings, Sto
         {
             var now = await Tray(bao => Setup.ReadAskRules(bao));
             var before = _ask;
-            await ReloadPermissions(first: before == null);
+            await ReloadPermissions();
             _ask = now;
             if (before == null || !before.SequenceEqual(now)) Log.Info($"Ask rules: {(now.Count == 0 ? "none" : string.Join(", ", now))}");
             if (before != null)
@@ -202,6 +202,8 @@ public sealed partial class KeyKnockHost(DataFolder data, Settings settings, Sto
                 {
                     Verdict.OwnerOnly => !IsOwnChange(upcoming) && !IsRecovery(upcoming),
                     Verdict.Root => data.IsSetUp,
+                    // "acme/*" is a pattern in rules and permissions, and no window should show such a name as one record
+                    Verdict.Read => upcoming.Secret.Any(c => c == '*' || char.IsControl(c)),
                     _ => false,
                 };
                 if (!refuse && upcoming.Verdict != Verdict.Read) continue;

@@ -63,7 +63,7 @@ Details that matter (`KeyKnockHost.cs`):
 **Who asks** is what KeyKnock sees, not what the client says. The TCP port of the request leads to a process, that one to its parents
 (a parent must have started before its child, because Windows reuses numbers). `Chain` is all of them, such as `kk < node < bash < claude`,
 up to Explorer or a service. `App` is the nearest one that is not a go-between: `kk`, shells, interpreters, and everything in the Windows and Git folders
-only run something for somebody else. When there are only go-betweens (a scheduled task with PowerShell), the outermost one is taken and
+as well as terminals and editors, only run something for somebody else. When there are only go-betweens (a scheduled task with PowerShell, a command typed in a terminal), the outermost one is taken and
 the window says in red that a permission holds for everything started through it.
 
 `App` is `claude.exe (signed by Anthropic, PBC)` for a file with a valid Authenticode signature inside, because the path of a program that updates
@@ -78,9 +78,11 @@ look at: `App` is empty, and only "once" is offered.
   a lasting permission does not count there.
 - Lasting ones are the record `keyknock/data/permissions` in OpenBao; no program may read or write it. Those for an hour are in memory only. All are listed under Settings >
   Permissions, where one can be taken back; the next read asks again. The owner can also edit the record on the OpenBao page: it is read again at once.
-- **One question for many records:** reads of one process that arrive within 0.3 seconds share a window and an answer, so `kk run` reads all its records at once.
+- **One question for many records:** reads of one process that follow each other within 0.3 seconds (1.5 at most in all) share a window and an answer, so `kk run` reads all its records at once.
   When an answer covers another open question, that window closes by itself.
-- An answer that can not be saved holds once, with a message. A permission is dropped from memory before the file is written, so "take back" holds at once.
+- An answer that can not be saved holds once, with a message. "Take back" holds at once: the permission leaves the memory before OpenBao gets the new list.
+  When OpenBao does not take that list, KeyKnock goes on ignoring the old entry and tries again at every reload, until it is closed.
+- A lasting permission names one record exactly. A read of a name with `*` in it is refused without a question: in rules and hour permissions that is a pattern.
 - A store made before this: at the start KeyKnock logs in with the random owner password it keeps and gives its own account the right to write the record
   (`CheckMayRemember`). When the owner still has a password of their own, that happens after they type it; until then "always" is not offered.
 - History: question, answer and read have the same `RequestId`.

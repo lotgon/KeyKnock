@@ -10,12 +10,12 @@ public enum Answer { NoAnswer, Deny, Once, SecretForAnHour, CompanyForAnHour, Al
 /// <summary>One program may read one record without a question.</summary>
 /// <param name="Who">The account in OpenBao.</param>
 /// <param name="App">The program, see <see cref="Caller.App"/>.</param>
-/// <param name="Record">A record name; for an hour also "acme/*".</param>
+/// <param name="Record">A record name, exactly. Only for an hour also "acme/*".</param>
 /// <param name="Until">null: always, until the owner takes it back. Otherwise kept in memory only.</param>
 public sealed record Permission(string Who, string App, string Record, DateTimeOffset Since, DateTimeOffset? Until = null)
 {
     public bool Covers(AccessEvent e) => App.Length > 0 && Who == e.Who && App.Equals(e.App, StringComparison.OrdinalIgnoreCase)
-        && Setup.Covers(Record, e.Secret) && !(Until <= DateTimeOffset.Now);
+        && (Until == null ? Record == e.Secret : Setup.Covers(Record, e.Secret)) && !(Until <= DateTimeOffset.Now);
 
     public bool IsSame(Permission p) => (Who, App.ToLowerInvariant(), Record, Until) == (p.Who, p.App.ToLowerInvariant(), p.Record, p.Until);
 }
@@ -34,7 +34,8 @@ public sealed record ReadQuestion(AccessEvent Event, IReadOnlyList<string> Recor
 public sealed partial class KeyKnockHost
 {
     public static readonly TimeSpan GrantTime = TimeSpan.FromHours(1);
-    static readonly TimeSpan Together = TimeSpan.FromMilliseconds(300);
+    // a question waits until no more reads of the process have come for so long, but not longer than the second
+    static readonly TimeSpan Together = TimeSpan.FromMilliseconds(300), TogetherAtMost = TimeSpan.FromMilliseconds(1500);
 
     /// <summary>Reads of one process that came at the same moment.</summary>
     sealed class Batch(bool everyTime)
@@ -53,6 +54,10 @@ public sealed partial class KeyKnockHost
     // changed only while _reloading is held
     volatile ImmutableList<Permission> _permissions = [];
     volatile bool _mayRemember;
+    // whether _permissions has what OpenBao has: only then may the whole list be written
+    bool _loaded;
+    // taken back, but OpenBao did not take the new list yet
+    readonly List<Permission> _notSaved = [];
 
     /// <summary>What is allowed now, the lasting ones and those for an hour.</summary>
     public IReadOnlyList<Permission> Permissions => [.. _permissions.Where(p => !(p.Until <= DateTimeOffset.Now)).OrderBy(p => p.App).ThenBy(p => p.Record)];
@@ -65,8 +70,9 @@ public sealed partial class KeyKnockHost
     {
         if (ForAnHour(request) is { } granted) return Record(request with { Kind = AccessKind.AllowedByGrant, Until = granted });
 
+        var asking = AskTogether(request, everyTime); // first: writing the history takes a while when many reads come at once
         Record(request);
-        var (answer, until) = await AskTogether(request, everyTime);
+        var (answer, until) = await asking;
         var kind = answer switch { Answer.NoAnswer => AccessKind.NoAnswer, Answer.Deny => AccessKind.Denied, _ => AccessKind.Allowed };
         var now = DateTimeOffset.Now;
         if (kind != AccessKind.Allowed) _refusals[$"{request.Who}/{request.Secret}"] = (kind, now);
@@ -95,8 +101,18 @@ public sealed partial class KeyKnockHost
         DateTimeOffset? until = null;
         try
         {
-            await Task.Delay(Together);
-            lock (_collecting) { _collecting.Remove(key); _open.Add(batch); }
+            var end = DateTime.UtcNow + TogetherAtMost;
+            for (var count = 0; ;)
+            {
+                await Task.Delay(Together);
+                lock (_collecting)
+                {
+                    if (batch.Reads.Count != count && DateTime.UtcNow < end) { count = batch.Reads.Count; continue; }
+                    _collecting.Remove(key);
+                    _open.Add(batch);
+                    break;
+                }
+            }
             var first = batch.Reads[0];
             var known = first.App.Length > 0;
             // the answer to another question may have come while this one was collected
@@ -125,15 +141,20 @@ public sealed partial class KeyKnockHost
         }
         catch (Exception x)
         {
-            answer = Answer.NoAnswer;
+            (answer, until) = (Answer.NoAnswer, null);
             Log.Error("The question window failed", x);
-            Problem?.Invoke("The question window failed: " + x.Message);
+            try { Problem?.Invoke("The question window failed: " + x.Message); } catch (InvalidOperationException) { } // KeyKnock is being closed
         }
-        lock (_collecting) _open.Remove(batch);
-        batch.Answer.SetResult((answer, until));
+        finally
+        {
+            // whatever happened, the reads that wait get an answer
+            lock (_collecting) { _collecting.Remove(key); _open.Remove(batch); }
+            batch.Answer.SetResult((answer, until));
+        }
     }
 
-    static string Company(string record) => record[..(record.IndexOf('/') + 1)] + "*";
+    /// <summary>"acme/*" for acme/jira. A record without a company stands for itself only.</summary>
+    public static string Company(string record) => record.IndexOf('/') is > 0 and var i ? record[..(i + 1)] + "*" : record;
 
     bool IsSettled(Batch batch) => batch.Reads.All(r => ForAnHour(r) != null || !batch.EveryTime && IsAlways(r));
 
@@ -142,6 +163,7 @@ public sealed partial class KeyKnockHost
         await _reloading.WaitAsync();
         try
         {
+            if (until == null && !_loaded) await ReloadPermissions();
             var added = records.Select(r => new Permission(e.Who, e.App, r, DateTimeOffset.Now, until)).ToList();
             var next = _permissions.RemoveAll(p => p.Until <= DateTimeOffset.Now || added.Any(a => a.IsSame(p))).AddRange(added);
             if (until == null) await SavePermissions(e, next);
@@ -162,24 +184,33 @@ public sealed partial class KeyKnockHost
         {
             if (!_permissions.Any(permission.IsSame)) return;
             var e = new AccessEvent(DateTimeOffset.Now, AccessKind.TakenBack, permission.Who, permission.Record) { App = permission.App };
-            _permissions = _permissions.RemoveAll(permission.IsSame); // holds at once, whatever happens to the file
+            _permissions = _permissions.RemoveAll(permission.IsSame); // holds at once, whatever happens to the list in OpenBao
+            if (permission.Until == null) _notSaved.Add(permission);
             Record(e);
             if (permission.Until == null) await SavePermissions(e, _permissions);
         }
         finally { _reloading.Release(); }
     }
 
-    Task SavePermissions(AccessEvent e, IEnumerable<Permission> all) =>
-        WriteOwn(e, [Setup.PermissionsPath], bao => Setup.WritePermissions(bao, all.Where(p => p.Until == null)));
+    /// <summary>Held: _reloading.</summary>
+    async Task SavePermissions(AccessEvent e, IEnumerable<Permission> all)
+    {
+        await WriteOwn(e, [Setup.PermissionsPath], bao => Setup.WritePermissions(bao, all.Where(p => p.Until == null)));
+        _notSaved.Clear();
+    }
 
     /// <summary>The permissions as OpenBao has them; the owner may have changed them on its page. Held: _reloading.</summary>
-    async Task ReloadPermissions(bool first)
+    async Task ReloadPermissions()
     {
         if (!_mayRemember) return;
         var saved = await Tray(bao => Setup.ReadPermissions(bao));
+        if (saved.RemoveAll(s => _notSaved.Any(s.IsSame)) > 0)
+            try { await SavePermissions(new(DateTimeOffset.Now, AccessKind.TakenBack, "permissions", ""), saved); }
+            catch (Exception x) when (x is BaoException or HttpRequestException or TaskCanceledException) { Log.Error("A permission that was taken back is still in OpenBao; KeyKnock does not go by it and tries again", x); }
+        else _notSaved.Clear();
         var before = _permissions.Where(p => p.Until == null).ToList();
         _permissions = [.. saved, .. _permissions.Where(p => p.Until != null)];
-        if (first) { Log.Info($"Permissions: {saved.Count}"); return; }
+        if (!_loaded) { _loaded = true; Log.Info($"Permissions: {saved.Count}"); return; }
         foreach (var p in before.Where(b => !saved.Any(b.IsSame))) Record(new(DateTimeOffset.Now, AccessKind.TakenBack, p.Who, p.Record) { App = p.App });
         foreach (var p in saved.Where(s => !before.Any(s.IsSame))) Record(new(DateTimeOffset.Now, AccessKind.Admin, "permissions", $"added {p.Record} for {p.App}"));
     }
