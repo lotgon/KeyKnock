@@ -189,7 +189,7 @@ impl Host {
     /// everybody who uses it.
     pub async fn log_in_at(&self, name: &str) -> Result<Option<(ServerInfo, Answered<Session>)>> {
         let Some(mut entry) = self.server_entry(name).await? else { return Ok(None) };
-        let turn = self.server_logins.lock().unwrap().entry(entry.info.id.clone()).or_default().clone();
+        let turn = self.server_logins.lock().unwrap().entry(name.to_owned()).or_default().clone();
         let _turn = if entry.info.user.is_some() {
             let turn = turn.lock().await;
             // the one before may just have been refused
@@ -207,11 +207,12 @@ impl Host {
         let session = Server::new(entry.info.place.clone())?.login(&entry.login).await;
         if entry.info.user.is_some() && matches!(session, Err(Problem::LoginRefused | Problem::MaybeLocked)) {
             let _writing = self.writing.lock().await;
-            // the owner may have typed another one meanwhile
-            if self.server_entry(name).await?.as_ref() == Some(&entry) {
-                entry.info.login_refused = true;
-                self.write_server(&entry).await?;
+            // the owner may have typed another one meanwhile, or changed only the rest
+            if let Some(mut now) = self.server_entry(name).await? && now.login == entry.login && now.info.place.address == entry.info.place.address {
+                now.info.login_refused = true;
+                self.write_server(&now).await?;
             }
+            entry.info.login_refused = true;
         }
         Ok(Some((entry.info, session)))
     }

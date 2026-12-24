@@ -24,7 +24,7 @@ Design of 2026-12-24. Steps 1 and 2 of the steps below are built (`rust/core/src
 | What | Where | Why |
 |---|---|---|
 | Servers (id, address, CA, mount and folder in it, KV version) and their logins | our own OpenBao, `keyknock/data/servers/<name>` | Encrypted and in the backup. No second place for secrets. `kk` and its accounts have no right there, see below for KeyKnock's own |
-| Permissions | where they are now, with the id of the server | One list to look through and to take back |
+| Permissions | where they are now, those for servers in a list of their own (`server_permissions`) with the id of the server | One place to look through and to take back. An older KeyKnock would take one in the same list for a record of the same name here |
 | Ask rules | where they are now | They go by the name |
 
 **The logins need more than a right.** The password of KeyKnock's own account lies in the data folder, and any program of this user can log in with it. So `gate.rs` does

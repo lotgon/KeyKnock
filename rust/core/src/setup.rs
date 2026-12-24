@@ -317,30 +317,30 @@ pub async fn read_permissions(bao: &BaoClient) -> Result<Vec<Permission>> {
     let saved = own_record(bao, PERMISSIONS_PATH).await?;
     // the owner can edit it by hand: an entry that is not complete allows nothing
     let text = |p: &Value, name: &str| p[name].as_str().filter(|t| !t.is_empty()).map(str::to_owned);
-    let permission = |p: &Value| {
-        let server = match &p["server"] {
-            Value::Null => String::new(),
-            server => server.as_str()?.into(),
-        };
+    let permission = |p: &Value, server: String| {
         let since = p["since"].as_str().and_then(|s| DateTime::parse_from_rfc3339(s).ok());
         let since = since.unwrap_or_default();
         Some(Permission { who: text(p, "account")?, app: text(p, "program")?, server, record: text(p, "record")?, since, until: None })
     };
-    Ok(saved["permissions"].as_array().into_iter().flatten().filter_map(permission).collect())
+    let all = |key: &str| saved[key].as_array().into_iter().flatten();
+    let here = all("permissions").filter_map(|p| permission(p, String::new()));
+    Ok(here.chain(all(ON_SERVERS).filter_map(|p| permission(p, text(p, "server")?))).collect())
 }
+
+/// Permissions for records on servers. A list of its own: a KeyKnock that knows no servers would take one for a record of the same name here.
+const ON_SERVERS: &str = "server_permissions";
 
 /// Replaces the lasting permissions; those for an hour are left out.
 pub async fn write_permissions(bao: &BaoClient, all: &[Permission]) -> Result<()> {
-    let lasting = all.iter().filter(|p| p.until.is_none());
-    let entry = |p: &Permission| {
-        let mut entry = json!({ "account": p.who, "program": p.app, "record": p.record, "since": p.since.to_rfc3339() });
-        if !p.server.is_empty() {
-            entry["server"] = p.server.as_str().into();
-        }
+    let entry = |p: &Permission| json!({ "account": p.who, "program": p.app, "record": p.record, "since": p.since.to_rfc3339() });
+    let (here, there): (Vec<_>, Vec<_>) = all.iter().filter(|p| p.until.is_none()).partition(|p| p.server.is_empty());
+    let there = there.into_iter().map(|p| {
+        let mut entry = entry(p);
+        entry["server"] = p.server.as_str().into();
         entry
-    };
-    let entries: Vec<_> = lasting.map(entry).collect();
-    bao.post(PERMISSIONS_PATH, json!({ "data": { "permissions": entries } })).await.map(drop)
+    });
+    let data = json!({ "permissions": here.into_iter().map(entry).collect::<Vec<_>>(), ON_SERVERS: there.collect::<Vec<_>>() });
+    bao.post(PERMISSIONS_PATH, json!({ "data": data })).await.map(drop)
 }
 
 // ---- secrets -----------------------------------------------------------------------------------

@@ -529,6 +529,72 @@ async fn a_refused_password_is_sent_once() {
     host.stop().await;
 }
 
+/// Refuses every login, slowly. How many came.
+fn slow_refusals() -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let count = std::sync::Arc::<std::sync::atomic::AtomicUsize>::default();
+    let all = count.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let all = all.clone();
+            std::thread::spawn(move || {
+                let _ = stream.read(&mut [0; 65536]);
+                all.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                std::thread::sleep(Duration::from_secs(2));
+                let _ = write!(stream, "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: 13\r\nConnection: close\r\n\r\n{{\"errors\":[]}}");
+            });
+        }
+    });
+    (port, count)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_changed_during_a_login_gets_no_password_twice() {
+    if no_bao() {
+        return;
+    }
+    let store = Store::new(0).await;
+    let host = store.start().await;
+    let (port, count) = slow_refusals();
+    let count = || count.load(std::sync::atomic::Ordering::SeqCst);
+    let place = Place { address: format!("http://127.0.0.1:{port}"), mount: "team".into(), ..Place::default() };
+    host.add_server("acme", place.clone(), password("me", "wrong-1")).await.unwrap();
+    let started = async |expected: usize| {
+        for _ in 0..100 {
+            if count() == expected {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("{} logins", count());
+    };
+
+    // only something else than the login is changed: the refusal is still about it
+    let change = async {
+        started(1).await;
+        host.change_server("acme", Place { kv: Kv::V1, ..place.clone() }, None).await.unwrap();
+    };
+    assert_eq!(Err(Problem::LoginRefused), tokio::join!(log_in(&host, "acme"), change).0);
+    assert!(only_server(&host).await.login_refused);
+
+    // another user while some wait for the first: the new password is sent once too, and the old refusal is not about it
+    host.change_server("acme", place.clone(), Some(password("me", "wrong-2"))).await.unwrap();
+    let change = async {
+        started(2).await;
+        tokio::time::sleep(Duration::from_millis(500)).await; // the others wait in line now
+        host.change_server("acme", place.clone(), Some(password("you", "wrong-3"))).await.unwrap();
+        assert!(!only_server(&host).await.login_refused);
+        log_in(&host, "acme").await
+    };
+    let first = futures_util::future::join_all((0..4).map(|_| log_in(&host, "acme")));
+    let (first, last) = tokio::join!(first, change);
+    let refused = first.iter().chain([&last]).filter(|t| **t == Err(Problem::LoginRefused)).count();
+    assert_eq!((3, 2), (count(), refused), "{first:?} {last:?}");
+    host.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn permissions_go_with_the_secrets_behind_the_name() {
     if no_bao() {
@@ -546,6 +612,10 @@ async fn permissions_go_with_the_secrets_behind_the_name() {
         host.reload_rules().await.unwrap();
         assert_eq!(2, host.permissions().len());
     };
+    // an older KeyKnock knows only the first list, and must not take the other for a record here
+    allow("id-x").await;
+    let saved = page.get("keyknock/data/permissions").await.unwrap()["data"]["data"].clone();
+    assert_eq!((1, "id-x"), (saved["permissions"].as_array().unwrap().len(), saved["server_permissions"][0]["server"].as_str().unwrap()));
     let servers = || host.permissions().into_iter().map(|p| p.server).collect::<Vec<_>>();
 
     // the same secrets: another password, another CA

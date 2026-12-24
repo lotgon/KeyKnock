@@ -97,7 +97,7 @@ pub struct Host {
     pub(crate) changing: Arc<tokio::sync::Mutex<()>>,
     /// The same for tokens that are pasted, with the last one: who waited meanwhile for just that has it now.
     pub(crate) pasting: Arc<tokio::sync::Mutex<Option<Pasted>>>,
-    /// The id of a server → held while a password is sent there: when it is refused, nobody else sends it.
+    /// The name of a server → held while a password is sent there: when it is refused, nobody else sends it.
     pub(crate) server_logins: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// How many wait for `pasting`.
     pub(crate) pasting_line: tokio::sync::watch::Sender<usize>,
