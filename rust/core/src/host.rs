@@ -1,6 +1,6 @@
 use crate::changes::{ChangeQuestion, Running};
 use crate::data_folder::new_password;
-use crate::gate::{PERMISSIONS_PATH, RULES_MOUNT, TRAY_USER};
+use crate::gate::{PERMISSIONS_PATH, RULES_MOUNT, SERVERS_DATA, SERVERS_META, TRAY_USER};
 use crate::questions::{Questions, ReadQuestion, Saved};
 use crate::recovery::RECOVERY_PHRASE;
 use crate::{AccessEvent, AccessKind, BackupState, BaoClient, BaoServer, Caller, DataFolder, Error, History, Reported, Result, Settings, StoreKey};
@@ -97,6 +97,8 @@ pub struct Host {
     pub(crate) changing: Arc<tokio::sync::Mutex<()>>,
     /// The same for tokens that are pasted, with the last one: who waited meanwhile for just that has it now.
     pub(crate) pasting: Arc<tokio::sync::Mutex<Option<Pasted>>>,
+    /// The id of a server → held while a password is sent there: when it is refused, nobody else sends it.
+    pub(crate) server_logins: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// How many wait for `pasting`.
     pub(crate) pasting_line: tokio::sync::watch::Sender<usize>,
     /// How many wait for `changing`.
@@ -107,7 +109,7 @@ pub struct Host {
     pub(crate) recovering: AtomicBool,
 
     pub(crate) backup: Mutex<Option<BackupState>>,
-    /// Held while an allowed change is carried out, not while the owner is asked; closing KeyKnock waits for it.
+    /// Held while an allowed change is carried out or a server is written, not while the owner is asked; closing KeyKnock waits for it.
     pub(crate) writing: tokio::sync::Mutex<()>,
     /// One backup at a time; closing KeyKnock waits for it, so that no half-made check folder stays.
     pub(crate) backing: tokio::sync::Mutex<()>,
@@ -140,6 +142,7 @@ impl Host {
             changing: Default::default(),
             pasting: Default::default(),
             pasting_line: Default::default(),
+            server_logins: Mutex::default(),
             in_line: Default::default(),
             locking: Default::default(),
             recovering: AtomicBool::new(false),
@@ -348,8 +351,8 @@ impl Host {
         let order = self.running.lock().unwrap().get(&change).map(|r| r.order.clone());
         let writes = matches!(e.kind, AccessKind::Write | AccessKind::Delete);
         if let Some(order) = order {
-            if path == PERMISSIONS_PATH && writes {
-                return Ok(StatusCode::OK); // the answer of the owner is the line about it
+            if path == PERMISSIONS_PATH && writes || [SERVERS_DATA, SERVERS_META].iter().any(|servers| path.starts_with(servers)) {
+                return Ok(StatusCode::OK); // KeyKnock writes a line of its own about it
             }
             e = AccessEvent { time: e.time, kind: e.kind, secret: e.secret, ..order };
         } else {

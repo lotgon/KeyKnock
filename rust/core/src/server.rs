@@ -33,6 +33,7 @@ pub enum Kv {
     V2,
 }
 
+#[derive(Clone, PartialEq, Eq)]
 pub enum Login {
     Token(Zeroizing<String>),
     Password { user: String, password: Zeroizing<String> },
@@ -55,6 +56,9 @@ pub enum Problem {
     Moved(String),
     #[error("the server refused the login: wrong user or password")]
     LoginRefused,
+    /// Nothing was sent, see [`crate::Host::log_in_at`].
+    #[error("the server refused this login before, and KeyKnock does not send it again by itself: a few wrong passwords lock the account")]
+    RefusedBefore,
     /// Both get the same answer.
     #[error("the server refused the login: the account is locked after wrong passwords (wait 15 minutes), or the server has no login with user and password")]
     MaybeLocked,
@@ -75,7 +79,7 @@ pub enum Problem {
 /// An answer about one record is much smaller. More would only fill the memory of KeyKnock.
 const LARGEST_ANSWER: usize = 4 << 20;
 
-type Answered<T> = std::result::Result<T, Problem>;
+pub type Answered<T> = std::result::Result<T, Problem>;
 
 #[derive(Clone)]
 pub struct Server {

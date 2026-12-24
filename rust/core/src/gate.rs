@@ -11,6 +11,9 @@ pub const TRAY_USER: &str = "keyknock";
 pub const RULES_MOUNT: &str = "keyknock";
 pub const RULES_PATH: &str = "keyknock/data/ask";
 pub const PERMISSIONS_PATH: &str = "keyknock/data/permissions";
+/// The servers with their logins, one record each. Nobody but the owner and this process gets them, so [`judge`] does not know them.
+pub const SERVERS_DATA: &str = "keyknock/data/servers/";
+pub const SERVERS_META: &str = "keyknock/metadata/servers/";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
