@@ -145,7 +145,20 @@ fn a_question_offers_only_what_can_hold() {
     let (screen, _answer) = ask("claude.exe", &["acme/jira", "web/gitlab"], true, 60);
     assert!(!screen.has("/* for 1 hour"));
     let (screen, _answer) = ask("", &["acme/jira"], false, 60);
-    assert!(screen.has("Allow once") && !screen.has("1 hour") && !screen.has("Always allow"));
+    assert!(screen.has("Allow once") && !screen.has("1 hour") && !screen.has("Always allow") && screen.has("can be allowed only once"));
+}
+
+#[test]
+fn a_warning_is_in_sight_without_the_details() {
+    let question = |go_between| {
+        let (reply, answer) = Reply::new();
+        std::mem::forget(answer); // nobody has answered yet
+        let event = AccessEvent { go_between, ..event("claude.exe") };
+        Screen::new(Ask::new(ReadQuestion { event, records: vec!["acme/jira".into()], every_time: false, may_remember: true, waits: Waits::default(), reply }, 0))
+    };
+    let screen = question(true);
+    assert!(screen.has("can not see which one asks. A permission holds for all of them") && !screen.has("Started by"));
+    assert!(!question(false).has("can not see which one asks"));
 }
 
 #[test]
