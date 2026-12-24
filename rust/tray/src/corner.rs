@@ -278,10 +278,12 @@ mod tests {
         // one line has a permission; both have a history
         assert_eq!((1, 2), (screen.query_all_by_label("Take back").count(), screen.query_all_by_label("History").count()));
 
-        // the lines have just moved: the click was meant for another one
+        // the lines have just moved: the click was meant for another one ("just" lasts here, a slow machine draws longer than NO_CLICK)
+        screen.state_mut().0.moved = Some(Instant::now() + Duration::from_secs(600));
         screen.get_by_label("Take back").click();
         screen.run_steps(4);
         assert_eq!(None, screen.state().1);
+        screen.state_mut().0.moved = Some(Instant::now());
         std::thread::sleep(NO_CLICK);
         // the same read again moves nothing, a new line between press and release does
         screen.state_mut().0.event(AccessEvent { always: false, asked: true, ..read("acme/mail") }, false);
