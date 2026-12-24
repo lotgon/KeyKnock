@@ -221,6 +221,9 @@ impl Window for Ask {
         let app = texts::app_name(&e.app);
         if let [record] = &records[..] {
             head(ui, e, &format!("Read {record}?"));
+            if let Some(about) = question.about.get(record) {
+                look::hint(ui, about);
+            }
         } else {
             head(ui, e, &format!("Read {} secrets?", records.len()));
             // every name can be reached: the list scrolls when it is long
@@ -228,6 +231,9 @@ impl Window for Ask {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 for record in records {
                     ui.label(record);
+                    if let Some(about) = question.about.get(record) {
+                        look::hint(ui, about);
+                    }
                 }
             });
         }
@@ -381,6 +387,9 @@ impl AskToken {
             Err(_) => look::problem(ui, "A name is like claude/personal/oauthToken: letters, digits, \"-\", \"_\" and \".\", with \"/\" between."),
             Ok(record) if q.records.contains(&record.name) => look::notable(ui, "There is such a record already. A new token replaces the old one in it."),
             Ok(_) => {}
+        }
+        if !q.wanted.about.is_empty() {
+            look::hint(ui, format!("Description: {}", q.wanted.about));
         }
         if kind.is_pasted() {
             stay(look::wide_field(ui, "The token", &mut self.value, true));

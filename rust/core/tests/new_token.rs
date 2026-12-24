@@ -49,7 +49,7 @@ fn order() -> Order {
 
 fn wanted(kind: TokenKind, github: Option<&str>) -> NewToken {
     let github = github.map(|name| GitHubSecret { repository: "acme/shop".into(), name: name.into() });
-    NewToken { kind, record: "claude/personal/oauthToken".into(), github }
+    NewToken { kind, record: "claude/personal/oauthToken".into(), github, about: "Claude <personal>".into() }
 }
 
 fn yes(store: &Store, record: &str, value: &str) {
@@ -70,6 +70,7 @@ async fn a_token_goes_into_the_store_and_then_to_github() {
     let door = Door::new(&store.data).unwrap();
     let page = store.page(&host).await;
     write(&page, "acme/jira", "fake-1").await;
+    let about = async |record: &str| page.get(&format!("secrets/subkeys/{record}")).await.unwrap()["data"]["metadata"]["custom_metadata"]["description"].clone();
 
     // the owner chooses another record than the program
     yes(&store, "claude/business/oauthToken", "");
@@ -79,6 +80,7 @@ async fn a_token_goes_into_the_store_and_then_to_github() {
     assert_eq!((vec!["acme/jira".to_owned()], false), (asked.records, asked.replaces_copy));
     assert_eq!(Stage::Made { record: "claude/business/oauthToken".into(), not_copied: None }, *asked.stage.borrow());
     assert_eq!(TOKEN, read(&page, "claude/business/oauthToken").await);
+    assert_eq!("Claude <personal>", about("claude/business/oauthToken").await);
     assert_eq!("404", read(&page, "claude/personal/oauthToken").await);
     assert_eq!("GitHub secret CLAUDE_TOKEN of acme/shop", read(&page, "claude/business/oauthToken#copied_to").await);
 
@@ -95,6 +97,7 @@ async fn a_token_goes_into_the_store_and_then_to_github() {
         line(AccessKind::AskChange, "claude/personal/oauthToken"),
         line(AccessKind::Allowed, business),
         line(AccessKind::Write, business),
+        line(AccessKind::Write, "claude/business/oauthToken (description)"),
         line(AccessKind::Read, business),
         line(AccessKind::Write, business),
     ];

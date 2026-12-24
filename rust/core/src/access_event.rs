@@ -144,6 +144,7 @@ impl Reported {
             if mount == RULES_MOUNT && operation == "read" && (!failed || who == TRAY_USER) {
                 return None;
             }
+            let is_about = area == "metadata";
             let names_only = matches!(operation, "list" | "help") || area != "data" && operation == "read";
             let response = &audit["response"];
             let kind = match operation {
@@ -156,7 +157,8 @@ impl Reported {
                 _ if matches!(area, "delete" | "destroy") => AccessKind::Delete,
                 _ => AccessKind::Write,
             };
-            (kind, who, record)
+            // a value stays when its description changes
+            (kind, who, if is_about && kind == AccessKind::Write { format!("{record} (description)") } else { record })
         } else {
             let change = matches!(operation, "create" | "update" | "delete" | "patch");
             let shown = if change { ADMIN.is_match(path) } else { path.starts_with("sys/storage/raft/snapshot") };
@@ -223,5 +225,9 @@ fn record_path(path: &str) -> Option<(&str, &str, String)> {
 
 /// A text a program gave, for one line of a window or the history: no line ends, no invisible signs, not endless.
 pub fn one_line(text: &str) -> String {
-    SPACES.replace_all(text, " ").trim().chars().take(300).collect()
+    all_in_one_line(text).chars().take(300).collect()
+}
+
+pub(crate) fn all_in_one_line(text: &str) -> String {
+    SPACES.replace_all(text, " ").trim().into()
 }

@@ -81,7 +81,8 @@ Needs Windows 10 or 11, and [Rust](https://rustup.rs) to build.
 kk set acme/jira-viewer#password     # asks for the value, hidden; also #url, #user
 kk set acme/gitlab                   # a secret with one value (field "value")
 kk ask add acme/jira-admin           # this one asks you every time, not only the first; patterns work: */prod-*
-kk list                              # records and field names, no values
+kk describe acme/gitlab "GitLab: API token of the bot"   # what it is and what for; or --about with kk set
+kk list                              # records, field names and descriptions, no values
 ```
 
 In a project folder, `keyknock.env` lists every variable the project may use. Commit it: there are no

@@ -356,18 +356,19 @@ impl Host {
         let mark = new_password();
         bao.change = mark.to_string();
         self.copy.lock().unwrap().read = Some(mark);
-        let mut records = BTreeMap::new();
+        let (mut records, mut about) = (BTreeMap::new(), BTreeMap::new());
         for name in &restored {
             let (record, field) = name.split_once('#').unwrap_or((name, ""));
             if !records.contains_key(record) {
                 let values = setup::read_secret(&bao, record).await?.unwrap_or_default();
                 records.insert(record.to_owned(), values);
+                about.insert(record.to_owned(), setup::look(&bao, record).await?.1);
             }
             if !records[record].contains_key(field) {
                 return Err(Error::State(format!("The restored backup has no value for {name}.")));
             }
         }
-        Ok(ReadableCopy::entries(&records))
+        Ok(ReadableCopy::entries(&records, &about))
     }
 
     async fn names(&self) -> Result<BTreeSet<String>> {

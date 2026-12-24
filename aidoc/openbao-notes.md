@@ -118,3 +118,10 @@ KeyKnock does not use these any more (see "The phrase, and no owner password" in
 
 Sealed, not set up, TLS, few rights, KV 1 and 2: the table in [external.md](external.md). **Trap:** "the login has ended" and "no right for this path" are both 403 and
 differ only in the text (`permission denied` alone, or `1 error occurred: * permission denied`).
+
+## Descriptions of records (tried 2026-12-24, 2.7.4)
+
+- `custom_metadata` of a record in KV 2: texts of up to 512 bytes. It belongs to the record, not to a version, so it stays with a new value. The page shows it under
+  "Metadata" of the record, not in the list.
+- `PATCH secrets/metadata/<record>` (merge patch) changes one key and keeps the others; it needs the right `patch` on `metadata`. `null` removes a key.
+- `subkeys` returns it too, so who may look at a record sees its description without a right on `metadata` and without reading a value.

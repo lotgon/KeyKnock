@@ -29,17 +29,18 @@ impl ReadableCopy {
     }
 
     /// The entries of the file. "acme/jira-viewer" is the entry "jira-viewer" in the group "acme"; user, password and url go
-    /// where every KeePass app shows them, the other fields keep their names.
-    pub fn entries(records: &BTreeMap<String, BTreeMap<String, Zeroizing<String>>>) -> Vec<KeePassEntry> {
-        records.iter().map(|(record, fields)| entry(record, fields)).collect()
+    /// where every KeePass app shows them, the other fields keep their names. `about`: the descriptions, in the notes.
+    pub fn entries(records: &BTreeMap<String, BTreeMap<String, Zeroizing<String>>>, about: &BTreeMap<String, String>) -> Vec<KeePassEntry> {
+        records.iter().map(|(record, fields)| entry(record, fields, about.get(record).map_or("", String::as_str))).collect()
     }
 }
 
-fn entry(record: &str, fields: &BTreeMap<String, Zeroizing<String>>) -> KeePassEntry {
+fn entry(record: &str, fields: &BTreeMap<String, Zeroizing<String>>, about: &str) -> KeePassEntry {
     let mut groups: Vec<_> = record.split('/').filter(|p| !p.is_empty()).map(str::to_owned).collect();
     let title = groups.pop().unwrap_or(record.into());
     let mut result = BTreeMap::from([("Title".to_owned(), Zeroizing::new(title))]);
-    let mut notes = format!("KeyKnock: {record}");
+    let mut notes = if about.is_empty() { String::new() } else { format!("{about}\n\n") };
+    notes += &format!("KeyKnock: {record}");
     let mut placed = vec![];
     for (standard, names) in STANDARD {
         if let Some(name) = names.iter().find(|n| fields.contains_key(**n)) {

@@ -104,6 +104,9 @@ pub struct NewToken {
     /// Such as "claude/ultraPersonal/oauthToken".
     pub record: String,
     pub github: Option<GitHubSecret>,
+    /// The description of the record, or empty.
+    #[serde(default)]
+    pub about: String,
 }
 
 /// What came of it.
@@ -179,6 +182,7 @@ impl Host {
     pub(crate) async fn make_token(self: &Arc<Self>, order: &Order, wanted: NewToken, caller: &Caller, gone: CancellationToken) -> Result<TokenOutcome> {
         let arrived = Instant::now();
         let secret: SecretRef = wanted.record.parse()?;
+        let wanted = NewToken { about: setup::check_description(&wanted.about)?, ..wanted };
         if let Some(github) = &wanted.github {
             github.check()?;
         }
@@ -264,6 +268,14 @@ impl Host {
             };
             stage.send_replace(Stage::Saving);
             self.save_token(&e, &secret, &token).await.map_err(|x| Error::State(format!("The new token could not be saved, so it is lost. End it on the page of the service. {x}")))?;
+            // the token is safe, so nothing about its description may look like a failure
+            if !wanted.about.is_empty() {
+                let about = Change::Describe { record: secret.name.clone(), text: wanted.about.clone(), only_new: false };
+                let described = async { self.carry(&e, self.plan(vec![about]).await?).await };
+                if let Err(x) = described.await {
+                    log::error("The new token has no description", &x);
+                }
+            }
             let not_copied = match &github {
                 Some((gh, to, _)) => {
                     stage.send_replace(Stage::Copying);

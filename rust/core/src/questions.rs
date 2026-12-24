@@ -4,7 +4,7 @@
 use crate::gate::PERMISSIONS_PATH;
 use crate::{AccessEvent, AccessKind, Host, Permission, Reply, Result, company, log, setup};
 use chrono::{DateTime, FixedOffset, Local, TimeDelta};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::{sync::watch, time::Instant};
@@ -39,6 +39,8 @@ pub struct ReadQuestion {
     pub event: AccessEvent,
     /// The records one program wants at the same moment: one answer for all of them.
     pub records: Vec<String>,
+    /// The descriptions of those that have one.
+    pub about: BTreeMap<String, String>,
     /// An ask rule matches: these are asked about on every read, so there is no "always".
     pub every_time: bool,
     /// The program is known and the store can keep a lasting permission.
@@ -209,6 +211,28 @@ impl Host {
         batch.given.subscribe()
     }
 
+    /// Only a help for the owner: without them the question comes all the same, and soon.
+    async fn descriptions(&self, records: &[String]) -> BTreeMap<String, String> {
+        let read = self.tray(|bao| async move {
+            let mut found = BTreeMap::new();
+            for record in records {
+                let about = setup::look(&bao, record).await?.1;
+                if !about.is_empty() {
+                    found.insert(record.clone(), about);
+                }
+            }
+            Ok(found)
+        });
+        match tokio::time::timeout(Duration::from_secs(2), read).await {
+            Ok(Ok(found)) => found,
+            Ok(Err(x)) => {
+                log::error("Could not read the descriptions for a question", &x);
+                BTreeMap::new()
+            }
+            Err(_) => BTreeMap::new(),
+        }
+    }
+
     async fn ask_soon(self: Arc<Self>, key: String, batch: Arc<Batch>) -> Given {
         let end = Instant::now() + TOGETHER_AT_MOST;
         let mut count = 0;
@@ -226,14 +250,15 @@ impl Host {
         let first = &reads[0];
         let known = !first.app.is_empty();
         let mut answer = Answer::NoAnswer;
+        let mut records: Vec<_> = reads.iter().map(|r| r.secret.clone()).collect();
+        records.sort();
+        records.dedup();
+        let about = self.descriptions(&records).await;
         // the answer to another question may have come while this one was collected
         if !self.is_settled(&batch) {
-            let mut records: Vec<_> = reads.iter().map(|r| r.secret.clone()).collect();
-            records.sort();
-            records.dedup();
             let (reply, replied) = Reply::new();
             let waits = batch.waits.lock().unwrap().clone();
-            self.ui.ask(ReadQuestion { event: first.clone(), records, every_time: batch.every_time, may_remember: known && self.may_remember(), waits, reply });
+            self.ui.ask(ReadQuestion { event: first.clone(), records, about, every_time: batch.every_time, may_remember: known && self.may_remember(), waits, reply });
             tokio::select! {
                 replied = replied => answer = replied.unwrap_or(Answer::NoAnswer),
                 _ = self.time_is_up() => {}

@@ -1,6 +1,7 @@
 //! First setup, and the records and accounts of KeyKnock in OpenBao.
 
 use crate::bao_client::{CHANGE_HEADER, FOLDER_HEADER, PROGRAM_HEADER, WHY_HEADER};
+use crate::access_event::all_in_one_line;
 use crate::data_folder::new_password;
 pub use crate::gate::{OWNER_USER, PERMISSIONS_PATH, RULES_PATH};
 use crate::gate::{RULES_MOUNT, TRAY_USER};
@@ -141,6 +142,7 @@ path "{RULES_PATH}" {{ capabilities = ["create", "read", "update"] }}
 path "{PERMISSIONS_PATH}" {{ capabilities = ["create", "read", "update"] }}
 path "secrets/data/*" {{ capabilities = ["create", "update", "patch"] }}
 path "secrets/subkeys/*" {{ capabilities = ["read"] }}
+path "secrets/metadata/*" {{ capabilities = ["patch"] }}
 path "sys/policies/acl/client-*" {{ capabilities = ["create", "read", "update", "delete"] }}
 path "auth/userpass/users/*" {{ capabilities = ["create", "update", "delete"] }}
 path "{OWNER_PATH}" {{ capabilities = ["deny"] }}
@@ -151,9 +153,9 @@ path "auth/userpass/users/{TRAY_USER}" {{ capabilities = ["deny"] }}
     policy(bao, "keyknock-tray", &text).await
 }
 
-/// Whether KeyKnock's account has all the rights of [`tray_policy`]. Not in a store made before 2026-12-23.
+/// Whether KeyKnock's account has all the rights of [`tray_policy`]. Not in a store made before 2026-12-25.
 pub(crate) async fn is_current(tray: &BaoClient) -> Result<bool> {
-    let rights = [("secrets/data/x", "patch"), (PERMISSIONS_PATH, "update")];
+    let rights = [("secrets/data/x", "patch"), ("secrets/metadata/x", "patch"), (PERMISSIONS_PATH, "update")];
     let answer = tray.post("sys/capabilities-self", json!({ "paths": rights.map(|r| r.0) })).await?;
     Ok(rights.iter().all(|(path, right)| list(&answer["data"][path]).any(|c| c == *right)))
 }
@@ -351,13 +353,41 @@ pub enum Fields {
 }
 
 pub async fn fields(bao: &BaoClient, record: &str) -> Result<Fields> {
+    Ok(look(bao, record).await?.0)
+}
+
+/// With the description of the record, or an empty text.
+pub(crate) async fn look(bao: &BaoClient, record: &str) -> Result<(Fields, String)> {
     let (status, body) = bao.send(Method::GET, &format!("secrets/subkeys/{record}"), None).await?;
     match status {
-        403 => Ok(Fields::NotAllowed),
-        404 => Ok(Fields::Missing),
+        403 => Ok((Fields::NotAllowed, String::new())),
+        404 => Ok((Fields::Missing, String::new())),
         300.. => Err(Error::Bao { status, message: format!("fields of {record}: {status}") }),
-        _ => Ok(Fields::Names(body["data"]["subkeys"].as_object().map(|f| f.keys().cloned().collect()).unwrap_or_default())),
+        _ => {
+            let names = body["data"]["subkeys"].as_object().map(|f| f.keys().cloned().collect()).unwrap_or_default();
+            let description = body["data"]["metadata"]["custom_metadata"][DESCRIPTION].as_str().unwrap_or_default();
+            Ok((Fields::Names(names), all_in_one_line(description)))
+        }
     }
+}
+
+/// Where a record keeps its description: OpenBao's page shows it under "Metadata". It is no secret and stays when the value changes.
+const DESCRIPTION: &str = "description";
+/// OpenBao takes no more, in bytes.
+pub const LONGEST_DESCRIPTION: usize = 512;
+
+pub(crate) fn check_description(text: &str) -> Result<String> {
+    let text = all_in_one_line(text);
+    if text.len() > LONGEST_DESCRIPTION {
+        return Err(Error::BadInput(format!("the description is too long: {} bytes, and {LONGEST_DESCRIPTION} is the most (about 250 letters that are not Latin)", text.len())));
+    }
+    Ok(text)
+}
+
+/// Of a record that is there. An empty text removes it. What else somebody noted there stays.
+pub(crate) async fn write_description(bao: &BaoClient, record: &str, text: &str) -> Result<()> {
+    let text = if text.is_empty() { Value::Null } else { text.into() };
+    bao.must(Method::PATCH, &format!("secrets/metadata/{record}"), Some(&json!({ "custom_metadata": { DESCRIPTION: text } }))).await.map(drop)
 }
 
 /// All fields of one record, or `None` when there is no such record.

@@ -1,6 +1,6 @@
 //! Moves the secrets of a project's .env file into records.
 
-use crate::{PROJECT_FILE, Result, change, door, options::Options, order, say, usage, waiting};
+use crate::{PROJECT_FILE, Result, Variable, change, descriptions, door, options::Options, order, say, usage, waiting};
 use keyknock_core::*;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -119,6 +119,7 @@ impl Plan {
     fn new(source: &str, to: &str, stored: &Stored) -> Plan {
         let (mut names, mut values) = (stored.names.clone(), stored.values.clone());
         let (mut changes, mut report, mut problems) = (vec![], vec![], vec![]);
+        let mut records: HashMap<String, SecretRef> = HashMap::new();
         let text = rewrite_env(source, |e| {
             let key = &e.key;
             if e.value.starts_with("encrypted:") {
@@ -131,6 +132,7 @@ impl Plan {
             }
             if let Some(same) = values.get(&e.value) {
                 report.push(format!("  {key}: already stored as {}#{}, shared", same.name, same.field));
+                records.insert(key.clone(), same.clone());
                 return Some(same.to_string());
             }
             let secret: SecretRef = match format!("{to}/{}", key.to_ascii_lowercase().replace('_', "-")).parse() {
@@ -147,9 +149,18 @@ impl Plan {
             report.push(format!("  {key}: stored as {}", secret.name));
             changes.push(Change::Set { secret: secret.to_string(), value: Zeroizing::new(e.value.clone()) });
             let line = secret.to_string();
+            records.insert(key.clone(), secret.clone());
             values.insert(e.value.clone(), secret);
             Some(line)
         });
+        let lines = parse_env(source);
+        // a comment may be about a value that is a secret
+        let secrets: Vec<_> = lines.iter().filter(|e| looks_secret(&e.key) && e.value.len() > 3).map(|e| e.value.clone()).collect();
+        let described = lines.into_iter().filter(|e| !secrets.iter().any(|value| e.comment.contains(value.as_str())));
+        let described: Vec<Variable> = described.map(|e| (e.clone(), records.get(&e.key).cloned())).collect();
+        if !changes.is_empty() {
+            changes.extend(descriptions(&described));
+        }
         Plan { text: format!("{HEADER}{text}"), changes, report, problems }
     }
 }
@@ -177,7 +188,8 @@ mod tests {
             plan.text
         );
         let set = |secret: &str, value: &str| Change::Set { secret: secret.into(), value: Zeroizing::new(value.into()) };
-        assert_eq!(vec![set("kk:acme/web/one-token", "fake-1"), set("kk:acme/web/two-token", "fake-2")], plan.changes);
+        let first = Change::Describe { record: "acme/web/one-token".into(), text: "first".into(), only_new: true };
+        assert_eq!(vec![set("kk:acme/web/one-token", "fake-1"), set("kk:acme/web/two-token", "fake-2"), first], plan.changes);
         assert!(plan.problems.is_empty() && !plan.report.join("").contains("fake-"));
     }
 

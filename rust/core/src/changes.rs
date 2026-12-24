@@ -19,6 +19,8 @@ use zeroize::Zeroizing;
 pub enum Change {
     /// `secret`: such as "acme/jira-viewer#password".
     Set { secret: String, value: Zeroizing<String> },
+    /// What a record is and what for. An empty text removes it. `only_new`: only when the record is there and has none.
+    Describe { record: String, text: String, only_new: bool },
     AskAdd(String),
     AskRemove(String),
     ClientSet { name: String, read: Vec<String> },
@@ -30,6 +32,7 @@ impl fmt::Debug for Change {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Change::Set { secret, .. } => write!(f, "Set {secret}"),
+            Change::Describe { record, .. } => write!(f, "Describe {record}"),
             Change::AskAdd(pattern) => write!(f, "AskAdd {pattern}"),
             Change::AskRemove(pattern) => write!(f, "AskRemove {pattern}"),
             Change::ClientSet { name, .. } => write!(f, "ClientSet {name}"),
@@ -88,6 +91,7 @@ pub(crate) struct Step {
 enum Act {
     /// `known`: the fields there were when the owner was asked; `None`: a new record.
     Fields { record: String, fields: BTreeMap<String, Zeroizing<String>>, known: Option<Vec<String>> },
+    Describe { record: String, text: String },
     /// `true`: add. Not the whole list: the owner may change it on the OpenBao page while the question is open.
     Rules(Vec<(bool, String)>),
     SetClient { name: String, read: Vec<String> },
@@ -122,7 +126,9 @@ impl Host {
         if steps.is_empty() {
             return Ok(ChangeOutcome::Done(vec![]));
         }
-        let names: Vec<_> = steps.iter().map(|s| &*s.name).collect();
+        let mut names: Vec<_> = steps.iter().map(|s| &*s.name).collect();
+        let mut seen = HashSet::new();
+        names.retain(|name| seen.insert(*name));
         let e = order.event(AccessKind::AskChange, &names.join(", ")).by(caller);
         // what weakens the protection comes first: it must not hide at the end of a long list
         let mut lines: Vec<_> = steps.iter().flat_map(|s| s.lines.clone()).collect();
@@ -197,6 +203,7 @@ impl Host {
                 }
                 setup::write_fields(bao, record, fields, known.is_none()).await
             }
+            Act::Describe { record, text } => setup::write_description(bao, record, text).await,
             Act::Rules(wanted) => {
                 let mut rules = setup::read_ask_rules(bao).await?;
                 for (add, pattern) in wanted {
@@ -231,6 +238,7 @@ impl Host {
     /// Checks the changes and says what each will do now. Changes that change nothing are left out.
     pub(crate) async fn plan(&self, changes: Vec<Change>) -> Result<Vec<Step>> {
         let mut records: Vec<(String, BTreeMap<String, Zeroizing<String>>)> = vec![];
+        let mut descriptions: Vec<(String, String, bool)> = vec![];
         let mut rules = vec![];
         let mut clients = vec![];
         for change in changes {
@@ -249,6 +257,13 @@ impl Host {
                         return Err(Error::BadInput(format!("two values for {secret}")));
                     }
                 }
+                Change::Describe { record, text, only_new } => {
+                    let record = record.parse::<SecretRef>()?.name;
+                    if descriptions.iter().any(|d| d.0 == record) {
+                        return Err(Error::BadInput(format!("two descriptions for {record}")));
+                    }
+                    descriptions.push((record, setup::check_description(&text)?, only_new));
+                }
                 Change::AskAdd(pattern) => rules.push((true, pattern)),
                 Change::AskRemove(pattern) => rules.push((false, pattern)),
                 Change::ClientSet { name, read } => clients.push((name, Some(setup::check_reads(&read)?))),
@@ -262,6 +277,13 @@ impl Host {
             setup::check_client_name(name)?;
         }
 
+        // a description is shown to everybody
+        let values = || records.iter().flat_map(|r| r.1.values()).filter(|value| value.len() > 3);
+        if let Some((record, ..)) = descriptions.iter().find(|(_, text, _)| values().any(|value| text.contains(value.as_str()))) {
+            return Err(Error::BadInput(format!("the description of {record} has a secret value in it")));
+        }
+
+        let made: HashSet<_> = records.iter().map(|r| r.0.clone()).collect();
         let mut steps = vec![];
         for (record, fields) in records {
             let existing = match self.tray(|bao| { let record = record.clone(); async move { setup::fields(&bao, &record).await } }).await? {
@@ -281,11 +303,34 @@ impl Host {
                 act: Act::Fields { known: existing.map(|names| names.into_iter().collect()), record, fields },
             });
         }
+        for (record, text, only_new) in descriptions {
+            steps.extend(self.plan_description(record, text, only_new, &made).await?);
+        }
         steps.extend(self.plan_rules(rules).await?);
         for (name, read) in clients {
             steps.push(self.plan_client(name, read).await?);
         }
         Ok(steps)
+    }
+
+    /// `made`: the records that the same order writes.
+    async fn plan_description(&self, record: String, text: String, only_new: bool, made: &HashSet<String>) -> Result<Option<Step>> {
+        let (fields, before) = self.tray(|bao| { let record = record.clone(); async move { setup::look(&bao, &record).await } }).await?;
+        let is_there = matches!(fields, Fields::Names(_)) || made.contains(&record);
+        if before == text || only_new && (!is_there || !before.is_empty()) {
+            return Ok(None);
+        }
+        if !is_there {
+            return Err(Error::BadInput(format!("there is no record {record} to describe")));
+        }
+        let mut lines = vec![];
+        if !before.is_empty() {
+            lines.push(line(format!("no more the description of {record}"), before));
+        }
+        if !text.is_empty() {
+            lines.push(line(format!("description of {record}"), &text));
+        }
+        Ok(Some(Step { lines, paths: vec![format!("secrets/metadata/{record}")], name: record.clone(), act: Act::Describe { record, text } }))
     }
 
     async fn plan_rules(&self, wanted: Vec<(bool, String)>) -> Result<Option<Step>> {

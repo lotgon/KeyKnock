@@ -96,7 +96,7 @@ fn event(app: &str) -> AccessEvent {
 
 fn ask(app: &str, records: &[&str], every_time: bool, seconds: u64) -> (Screen, Receiver<Answer>) {
     let (reply, answer) = Reply::new();
-    let question = ReadQuestion { event: event(app), records: records.iter().map(|r| r.to_string()).collect(), every_time, may_remember: !app.is_empty(), waits: Waits::default(), reply };
+    let question = ReadQuestion { event: event(app), records: records.iter().map(|r| r.to_string()).collect(), about: [("acme/jira".to_owned(), "Jira of Acme, read only".to_owned())].into(), every_time, may_remember: !app.is_empty(), waits: Waits::default(), reply };
     (Screen::new(Ask::new(question, seconds)), answer)
 }
 
@@ -106,6 +106,7 @@ const A_WHILE: Duration = Duration::from_millis(750);
 fn a_question_takes_one_answer() {
     let (mut screen, mut answer) = ask("claude.exe", &["acme/jira"], false, 60);
     assert!(screen.has("claude.exe") && screen.has("Read acme/jira?") && screen.has("It says:") && screen.has("tests"));
+    assert!(screen.has("Jira of Acme, read only"));
     assert!(!screen.has("acme/* for") && !screen.has("Started by"));
     assert!(!screen.has("only its name"));
     let fake = if cfg!(windows) { r"C:\temp\claude.exe (signed by Example)" } else { "/tmp/claude.exe (signed by Example)" };
@@ -140,7 +141,7 @@ fn a_stray_key_says_no() {
 #[test]
 fn a_question_offers_only_what_can_hold() {
     let (screen, _answer) = ask("claude.exe", &["acme/jira", "acme/gitlab"], true, 60);
-    assert!(screen.has("Read 2 secrets?") && screen.has("acme/gitlab") && screen.has("For 1 hour") && screen.has("acme/* for 1 hour"));
+    assert!(screen.has("Read 2 secrets?") && screen.has("acme/gitlab") && screen.has("Jira of Acme, read only") && screen.has("For 1 hour") && screen.has("acme/* for 1 hour"));
     assert!(!screen.has("Always allow"));
     let (screen, _answer) = ask("claude.exe", &["acme/jira", "web/gitlab"], true, 60);
     assert!(!screen.has("/* for 1 hour"));
@@ -154,7 +155,7 @@ fn a_warning_is_in_sight_without_the_details() {
         let (reply, answer) = Reply::new();
         std::mem::forget(answer); // nobody has answered yet
         let event = AccessEvent { go_between, ..event("claude.exe") };
-        Screen::new(Ask::new(ReadQuestion { event, records: vec!["acme/jira".into()], every_time: false, may_remember: true, waits: Waits::default(), reply }, 0))
+        Screen::new(Ask::new(ReadQuestion { event, records: vec!["acme/jira".into()], about: Default::default(), every_time: false, may_remember: true, waits: Waits::default(), reply }, 0))
     };
     let screen = question(true);
     assert!(screen.has("can not see which one asks. A permission holds for all of them") && !screen.has("Started by"));
@@ -203,7 +204,7 @@ fn ask_token(kind: TokenKind) -> Token {
     let (stage, seen) = tokio::sync::watch::channel(Stage::Asking);
     let stop = tokio_util::sync::CancellationToken::new();
     let github = Some(GitHubSecret { repository: "acme/shop".into(), name: "CLAUDE_TOKEN".into() });
-    let wanted = NewToken { kind, record: "claude/personal/oauthToken".into(), github };
+    let wanted = NewToken { kind, record: "claude/personal/oauthToken".into(), github, about: "Reviews of pull requests".into() };
     let (event, records) = (event("claude.exe"), vec!["claude/old".into()]);
     // the one of the second test has no signature
     let copier = if kind == TokenKind::Claude { "gh.exe (signed by Example)" } else if cfg!(windows) { r"C:\temp\gh.exe" } else { "/tmp/gh.exe" };
@@ -217,7 +218,7 @@ fn ask_token(kind: TokenKind) -> Token {
 #[test]
 fn a_new_token_is_named_by_the_owner_and_never_shown() {
     let Token { mut screen, mut answer, stage, stop } = ask_token(TokenKind::Claude);
-    assert!(screen.has("Make a new Claude token?") && screen.has("GitHub secret CLAUDE_TOKEN of acme/shop, in place of the one there"));
+    assert!(screen.has("Make a new Claude token?") && screen.has("Description: Reviews of pull requests") && screen.has("GitHub secret CLAUDE_TOKEN of acme/shop, in place of the one there"));
     assert!(!screen.has("knows no signature"));
     screen.press("Details");
     assert!(screen.has("Copied by") && screen.has("gh.exe (signed by Example)") && screen.has("Made by"));
@@ -489,7 +490,7 @@ async fn the_history_can_be_filtered() {
 fn the_second_click_of_a_double_click_answers_nothing() {
     let ask = || {
         let (reply, answer) = Reply::new();
-        (Ask::new(ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], every_time: false, may_remember: true, waits: Waits::default(), reply }, 60), answer)
+        (Ask::new(ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], about: Default::default(), every_time: false, may_remember: true, waits: Waits::default(), reply }, 60), answer)
     };
     let (below, mut answer) = ask();
     let mut screen = Screen::new(below);
@@ -523,7 +524,7 @@ async fn a_typed_phrase_does_not_come_back() {
 #[test]
 fn a_game_takes_the_questions_off_the_screen() {
     let (reply, mut answer) = Reply::new();
-    let question = ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], every_time: false, may_remember: true, waits: Waits::default(), reply };
+    let question = ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], about: Default::default(), every_time: false, may_remember: true, waits: Waits::default(), reply };
     let mut windows = crate::windows::Windows::default();
     windows.ask("a question", "tool.exe, acme/jira".into(), Box::new(Ask::new(question, 60)));
     assert!(windows.has_questions());
@@ -537,7 +538,7 @@ fn a_question_waits_and_says_when_its_program_is_gone() {
     let (reply, mut answer) = Reply::new();
     let waits = Waits(vec![Default::default()]);
     let program = waits.0[0].clone();
-    let question = ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], every_time: false, may_remember: true, waits: waits.clone(), reply };
+    let question = ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], about: Default::default(), every_time: false, may_remember: true, waits: waits.clone(), reply };
     let mut screen = Screen::new(Ask::new(question, 0));
     std::thread::sleep(A_WHILE);
     screen.steps();
