@@ -69,6 +69,14 @@ impl Screen {
         self.steps();
     }
 
+    #[track_caller]
+    fn fill_hidden(&mut self, field: &str, text: &str) {
+        let field = self.0.get_by_role_and_label(egui::Role::PasswordInput, field);
+        field.focus();
+        field.type_text(text);
+        self.steps();
+    }
+
     /// Slow work goes on in the background.
     #[track_caller]
     fn wait_for(&mut self, text: &str) {
@@ -213,7 +221,7 @@ fn ask_token(kind: TokenKind) -> Token {
     let (event, records) = (event("claude.exe"), vec!["claude/old".into()]);
     // the one of the second test has no signature
     let copier = if kind == TokenKind::Claude { "gh.exe (signed by Example)" } else if cfg!(windows) { r"C:\temp\gh.exe" } else { "/tmp/gh.exe" };
-    let question = TokenQuestion { event, wanted, maker: "claude.exe (signed by Example)".into(), copier: copier.into(), records, replaces_copy: true, waits: Waits::default(), reply, stage: seen, stop: stop.clone(), is_begun: Default::default() };
+    let question = TokenQuestion { event, wanted, maker: "claude.exe (signed by Example)".into(), copier: copier.into(), records, servers: vec!["acme".into()], replaces_copy: true, waits: Waits::default(), reply, stage: seen, stop: stop.clone(), is_begun: Default::default() };
     let mut screen = Screen::new(AskToken::new(question, 0));
     std::thread::sleep(A_WHILE);
     screen.steps();
@@ -232,6 +240,8 @@ fn a_new_token_is_named_by_the_owner_and_never_shown() {
     screen.fill("Save it as", "no name");
     screen.press("Create");
     assert!(screen.has("A name is like") && matches!(answer.try_recv(), Err(TryRecvError::Empty)));
+    screen.fill("Save it as", "acme/new");
+    assert!(screen.has("used instead of the one on the server acme"));
     screen.fill("Save it as", "claude/old");
     assert!(screen.has("There is such a record already") && screen.has("Description, if it has none: Reviews of pull requests"));
     screen.press("Create");
@@ -459,6 +469,63 @@ async fn the_settings_do_what_they_say() {
     screen.wait_for("KeyKnock can open the OpenBao page again");
     host.page_link().await.unwrap();
     host.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_is_added_checked_changed_and_removed() {
+    if no_bao() {
+        return;
+    }
+    // the server of somebody else is the OpenBao of another KeyKnock
+    let (store, other) = tokio::join!(Store::new(5), Store::new(5));
+    let (host, there) = tokio::join!(store.start(), other.start());
+    let password = other.data.load_secret(&setup::client_secret("default")).unwrap();
+    let mut screen = Screen::new(SettingsWindow::new(link(), store.data.clone(), host.clone(), Wanted::default(), Arc::default()));
+    screen.press("Servers");
+    screen.wait_for("None yet.");
+
+    screen.press("Add a server...");
+    screen.press("Save and check");
+    screen.wait_for("bad name");
+    screen.fill("Name", "acme");
+    screen.fill("Address", &other.settings.address());
+    assert!(screen.has("Without https only for a server on this computer"));
+    screen.fill("Mount", "nothing");
+    screen.fill("User", "default");
+    screen.fill_hidden("Password", &password);
+    screen.press("Save and check");
+    screen.wait_for("does not say that it may read anything at this mount");
+    // the password that is saved stays
+    screen.press("Change acme");
+    assert!(!screen.has("the first part of their names") && screen.has("Empty: the one that is saved stays"));
+    screen.fill("Mount", "secrets");
+    assert!(screen.has("acme/jira is the record jira in secrets on the server."));
+    screen.press("Save and check");
+    screen.wait_for("Saved. The login to acme works as default.");
+    assert!(screen.has(&format!("{}, secrets, user default", other.settings.address())));
+    screen.press("Check acme");
+    screen.wait_for("The login to acme works as default.");
+
+    // a wrong password is sent once, and once more only when the owner says so
+    screen.press("Change acme");
+    screen.fill_hidden("Password", "made-up");
+    screen.press("Save and check");
+    screen.wait_for("Saved. acme: the server refused the login: wrong user or password.");
+    assert!(screen.has("does not send it any more"));
+    screen.press("Try again acme");
+    screen.wait_for("acme: the server refused the login: wrong user or password.");
+    screen.wait_until(|screen| !screen.has("Asking the server..."));
+    let tries = all_lines(&there).iter().filter(|e| e.kind == AccessKind::LoginFailed).count();
+    assert_eq!(2, tries);
+
+    screen.press("Remove acme");
+    assert!(screen.has("Remove acme?"));
+    screen.press("Cancel");
+    screen.press("Remove acme");
+    screen.press("Remove");
+    screen.wait_for("None yet.");
+    assert_eq!(Ok(vec![]), host.servers().await);
+    tokio::join!(host.stop(), there.stop());
 }
 
 #[tokio::test(flavor = "multi_thread")]

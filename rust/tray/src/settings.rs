@@ -7,7 +7,8 @@ use crate::{look, system, windows::Window};
 use chrono::Local;
 use eframe::egui::{self, Panel, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
-use keyknock_core::{DataFolder, Host, Permission, Settings, log};
+use crate::servers_page::ServerForm;
+use keyknock_core::{DataFolder, Host, Permission, ServerInfo, Settings, log};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
 use zeroize::{Zeroize, Zeroizing};
@@ -18,18 +19,24 @@ pub enum Page {
     Backups,
     Phrase,
     Permissions,
+    Servers,
 }
 
-const PAGES: [(Page, &str); 4] = [(Page::General, "General"), (Page::Backups, "Backups"), (Page::Phrase, "Recovery phrase"), (Page::Permissions, "Permissions")];
+const PAGES: [(Page, &str); 5] =
+    [(Page::General, "General"), (Page::Backups, "Backups"), (Page::Phrase, "Recovery phrase"), (Page::Permissions, "Permissions"), (Page::Servers, "Servers")];
 
 /// What a page is in the middle of.
-enum Doing {
+pub(crate) enum Doing {
     Nothing,
     NewPhrase(PhrasePages),
     /// The phrase, to switch on the readable copy.
     Readable(String),
     /// The phrase, to set right the owner's password in OpenBao.
     Password(String),
+    /// A server that is added or changed.
+    Server(Box<ServerForm>),
+    /// Asks once more before this one is removed.
+    RemoveServer(String),
 }
 
 impl Drop for Doing {
@@ -56,17 +63,19 @@ impl Wanted {
 }
 
 pub struct SettingsWindow {
-    link: Link,
+    pub(crate) link: Link,
     data: DataFolder,
     /// See [`crate::quiet::Quiet`].
     in_full_screen: Arc<AtomicBool>,
-    host: Arc<Host>,
+    pub(crate) host: Arc<Host>,
     wanted: Wanted,
     page: Page,
-    doing: Doing,
+    pub(crate) doing: Doing,
     folder: String,
     chosen: Vec<Permission>,
-    work: Work<SettingsWindow>,
+    /// `None`: not read yet, or it failed.
+    pub(crate) servers: Option<Vec<Result<ServerInfo, String>>>,
+    pub(crate) work: Work<SettingsWindow>,
 }
 
 impl SettingsWindow {
@@ -81,6 +90,7 @@ impl SettingsWindow {
             doing: Doing::Nothing,
             folder: backup.as_ref().map(|b| b.folder.display().to_string()).unwrap_or_default(),
             chosen: vec![],
+            servers: None,
             work: Work::default(),
             host,
         };
@@ -95,7 +105,7 @@ impl SettingsWindow {
         self.host.backup().is_none_or(|b| b.is_problem(Local::now().fixed_offset()))
     }
 
-    fn go(&mut self, page: Page) {
+    pub(crate) fn go(&mut self, page: Page) {
         (self.page, self.doing, self.work.line) = (page, Doing::Nothing, Default::default());
     }
 
@@ -377,6 +387,7 @@ impl Window for SettingsWindow {
             }
         }
         let needs_owner = self.backups_need_owner();
+        let mut chosen = wanted.is_some();
         let list = egui::Frame::new().fill(ui.visuals().extreme_bg_color).inner_margin(10);
         Panel::left("pages").exact_size(180.0).resizable(false).frame(list).show(ui, |ui| {
             let list = egui::Layout::top_down_justified(egui::Align::Min);
@@ -387,17 +398,24 @@ impl Window for SettingsWindow {
                     let entry = ui.add(egui::Button::selectable(page == self.page, text).min_size(egui::vec2(0.0, 36.0)));
                     if entry.clicked() {
                         self.go(page);
+                        chosen = true;
                     }
                 }
             }));
         });
+        if chosen && self.page == Page::Servers {
+            self.load_servers(ui);
+        }
         match (&self.doing, self.page) {
             (Doing::Readable(_), _) => self.readable(ui),
             (Doing::Password(_), _) => self.password(ui),
+            (Doing::Server(_), _) => self.server_form(ui),
+            (Doing::RemoveServer(_), _) => self.remove_server(ui),
             (_, Page::General) => self.general(ui),
             (_, Page::Backups) => self.backups(ui),
             (_, Page::Phrase) => self.phrase(ui),
             (_, Page::Permissions) => self.permissions(ui),
+            (_, Page::Servers) => self.servers(ui),
         }
         true
     }
