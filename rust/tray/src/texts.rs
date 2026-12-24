@@ -53,7 +53,8 @@ pub fn app_name(app: &str) -> String {
     }
     match Path::new(app).file_name() {
         Some(name) if Path::new(app).is_absolute() => name.to_string_lossy().into(),
-        _ => app.split_once(" (signed by ").map_or(app, |(name, _)| name).into(),
+        // the last one is KeyKnock's: the name of a file may hold such words too
+        _ => app.rsplit_once(" (signed by ").map_or(app, |(name, _)| name).into(),
     }
 }
 
@@ -65,19 +66,58 @@ pub fn app_in_list(app: &str) -> String {
     }
 }
 
+pub fn is_signed(app: &str) -> bool {
+    app_origin(app).starts_with("signed by ")
+}
+
+/// Beside the name of a program: who has signed it, or else where it lies.
+pub fn app_origin(app: &str) -> String {
+    if Path::new(app).is_absolute() {
+        // no signature, whatever its name says
+        return Path::new(app).parent().map_or(String::new(), |folder| format!("in {}", folder.display()));
+    }
+    app.rsplit_once(" (signed by ").map_or(String::new(), |(_, signer)| format!("signed by {}", signer.strip_suffix(')').unwrap_or(signer)))
+}
+
+/// The head of a question.
+pub struct Head {
+    pub name: String,
+    pub origin: String,
+    /// The name of the file speaks of a signature. Only `origin` tells of a real one.
+    pub pretends: bool,
+}
+
+/// The name and the origin so short that both fit into one line: neither can push the other out.
+pub fn head(app: &str) -> Head {
+    let (full, origin) = (app_name(app), app_origin(app));
+    let said = full.to_lowercase().find("signed by");
+    // in lower case a letter may be longer, so the place is counted in letters
+    let name: Vec<char> = match said {
+        Some(at) => full.chars().take(full.to_lowercase()[..at].chars().count()).collect(),
+        None => full.chars().collect(),
+    };
+    let is_cut = said.is_some() || name.len() > 32;
+    let mut name: String = name.into_iter().take(31 + usize::from(!is_cut)).collect();
+    if is_cut {
+        name = format!("{}\u{2026}", name.trim_end_matches([' ', '(']));
+    }
+    // of a folder the last part tells the most
+    let room = 70 - name.chars().count() * 5 / 4;
+    let letters: Vec<char> = origin.chars().collect();
+    let origin = if origin.starts_with("in ") && letters.len() > room {
+        format!("in \u{2026}{}", letters[letters.len() - (room - 4)..].iter().collect::<String>())
+    } else {
+        origin
+    };
+    Head { name, origin, pretends: said.is_some() }
+}
+
 /// What KeyKnock knows about the program that asks, and apart from that what the program says.
-pub fn who_asks(e: &AccessEvent) -> String {
-    let mut lines = vec![format!("Program: {}", if e.app.is_empty() { "unknown" } else { &e.app })];
-    if !e.chain.is_empty() {
-        lines.push(format!("Started: {}", e.chain));
-    }
-    lines.push(format!("Account: {}", e.who));
-    let said: Vec<_> = [("for", &e.program), ("in", &e.folder)].iter().filter(|(_, text)| !text.is_empty()).map(|(word, text)| format!("{word} {text}")).collect();
-    if !said.is_empty() {
-        lines.push(format!("It says: {}", said.join(", ")));
-    }
-    lines.push(if e.why.is_empty() { "It gives no reason.".into() } else { format!("It says why: {}", e.why) });
-    lines.join("\n")
+pub fn who_asks(e: &AccessEvent) -> Vec<(&'static str, String)> {
+    let mut rows = vec![("Program", if e.app.is_empty() { "unknown".into() } else { e.app.clone() }), ("Started by", e.chain.clone()), ("Account", e.who.clone())];
+    rows.extend([("It says: for", e.program.clone()), ("It says: in", e.folder.clone())]);
+    rows.retain(|(_, text)| !text.is_empty());
+    rows
 }
 
 /// The last part of the working folder: with one shared account it tells the projects apart.
@@ -96,14 +136,33 @@ mod tests {
         assert_eq!(if cfg!(windows) { r"claude.exe (C:\tools)" } else { "claude.exe (/opt)" }, app_in_list(path));
         assert_eq!("claude.exe", app_name("claude.exe (signed by Example, Inc.)"));
         assert_eq!("unknown program", app_name(""));
+        assert_eq!(if cfg!(windows) { r"in C:\tools" } else { "in /opt" }, app_origin(path));
+        assert_eq!("signed by Example, Inc.", app_origin("claude.exe (signed by Example, Inc.)"));
+        assert_eq!("", app_origin(""));
+        // a file can have any name, but not a signer that it does not have
+        let fake = if cfg!(windows) { r"C:\temp\claude (signed by Example)" } else { "/tmp/claude (signed by Example)" };
+        assert_eq!(if cfg!(windows) { r"in C:\temp" } else { "in /tmp" }, app_origin(fake));
+        let renamed = "claude (signed by Example).exe (signed by Another (UK))";
+        assert_eq!(("claude (signed by Example).exe", "signed by Another (UK)"), (&*app_name(renamed), &*app_origin(renamed)));
+        for app in [fake, renamed] {
+            let head = head(app);
+            assert_eq!(("claude\u{2026}", true), (&*head.name, head.pretends));
+        }
+        let head = head(path);
+        assert_eq!(("claude.exe", if cfg!(windows) { r"in C:\tools" } else { "in /opt" }, false), (&*head.name, &*head.origin, head.pretends));
+        assert_eq!("signed by Example, Inc.", super::head("claude.exe (signed by Example, Inc.)").origin);
+        let far = Path::new(path).parent().unwrap().join("deep".repeat(40)).join("last").join("tool".repeat(20));
+        let head = super::head(&far.to_string_lossy());
+        assert!(head.name.chars().count() == 32 && head.origin.starts_with("in \u{2026}") && head.origin.ends_with("last") && head.origin.chars().count() <= 30, "{}", head.origin);
     }
 
     #[test]
     fn what_a_program_says_is_marked_as_that() {
         let mut e = AccessEvent::new(AccessKind::Ask, "default", "acme/jira");
-        assert_eq!("Program: unknown\nAccount: default\nIt gives no reason.", who_asks(&e));
+        assert_eq!([("Program", "unknown".into()), ("Account", "default".into())], *who_asks(&e));
         (e.app, e.chain, e.program, e.folder, e.why) = ("a.exe".into(), "kk < bash".into(), "node".into(), r"C:\work\shop\".into(), "tests".into());
-        assert_eq!("Program: a.exe\nStarted: kk < bash\nAccount: default\nIt says: for node, in C:\\work\\shop\\\nIt says why: tests", who_asks(&e));
+        let said: Vec<_> = who_asks(&e).into_iter().filter(|(name, _)| name.starts_with("It says")).map(|(_, text)| text).collect();
+        assert_eq!(["node", r"C:\work\shop\"], *said);
         assert_eq!("shop", folder_name(&e));
     }
 

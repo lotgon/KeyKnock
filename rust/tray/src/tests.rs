@@ -91,7 +91,7 @@ impl Screen {
 }
 
 fn event(app: &str) -> AccessEvent {
-    AccessEvent { app: app.into(), why: "tests".into(), ..AccessEvent::new(AccessKind::Ask, "default", "acme/jira") }
+    AccessEvent { app: app.into(), chain: "bash < claude".into(), why: "tests".into(), ..AccessEvent::new(AccessKind::Ask, "default", "acme/jira") }
 }
 
 fn ask(app: &str, records: &[&str], every_time: bool, seconds: u64) -> (Screen, Receiver<Answer>) {
@@ -105,14 +105,24 @@ const A_WHILE: Duration = Duration::from_millis(750);
 #[test]
 fn a_question_takes_one_answer() {
     let (mut screen, mut answer) = ask("claude.exe", &["acme/jira"], false, 60);
-    assert!(screen.has("acme/jira") && screen.has("Program: claude.exe") && screen.has("It says why: tests"));
-    assert!(!screen.has("Allow all of acme/*"));
+    assert!(screen.has("claude.exe") && screen.has("Read acme/jira?") && screen.has("It says:") && screen.has("tests"));
+    assert!(!screen.has("acme/* for") && !screen.has("Started by"));
+    assert!(!screen.has("only its name"));
+    let fake = if cfg!(windows) { r"C:\temp\claude.exe (signed by Example)" } else { "/tmp/claude.exe (signed by Example)" };
+    assert!(ask(fake, &["acme/jira"], false, 60).0.has("only its name, not a signature"));
     // it has just come up: the click was meant for what lay under it
-    screen.press("Always allow this record");
+    screen.press("Always allow");
     assert_eq!((true, Err(TryRecvError::Empty)), (screen.is_open(), answer.try_recv()));
     std::thread::sleep(A_WHILE);
     screen.steps();
-    screen.press("Always allow this record");
+    // the details move the buttons, so a click does not count at once either
+    screen.press("Details");
+    assert!(screen.has("Started by") && screen.has("bash < claude") && screen.has("Take it back in Settings"));
+    screen.press("Always allow");
+    assert!(screen.is_open());
+    std::thread::sleep(A_WHILE);
+    screen.steps();
+    screen.press("Always allow");
     assert_eq!((false, Ok(Answer::Always)), (screen.is_open(), answer.try_recv()));
 }
 
@@ -130,10 +140,10 @@ fn a_stray_key_says_no() {
 #[test]
 fn a_question_offers_only_what_can_hold() {
     let (screen, _answer) = ask("claude.exe", &["acme/jira", "acme/gitlab"], true, 60);
-    assert!(screen.has("2 records") && screen.has("acme/gitlab") && screen.has("Allow these records for 1 hour") && screen.has("Allow all of acme/* for 1 hour"));
+    assert!(screen.has("Read 2 secrets?") && screen.has("acme/gitlab") && screen.has("For 1 hour") && screen.has("acme/* for 1 hour"));
     assert!(!screen.has("Always allow"));
     let (screen, _answer) = ask("claude.exe", &["acme/jira", "web/gitlab"], true, 60);
-    assert!(!screen.has("Allow all of"));
+    assert!(!screen.has("/* for 1 hour"));
     let (screen, _answer) = ask("", &["acme/jira"], false, 60);
     assert!(screen.has("Allow once") && !screen.has("1 hour") && !screen.has("Always allow"));
 }
@@ -156,11 +166,11 @@ fn no_answer_is_no() {
 #[test]
 fn a_change_shows_every_line() {
     let line = |action: &str, what: &str, weakens| ChangeLine { action: action.into(), what: what.into(), weakens };
-    for (button, allowed) in [("Allow all of these", true), ("Deny", false)] {
+    for (button, allowed) in [("Allow all", true), ("Deny", false)] {
         let (reply, mut answer) = Reply::new();
         let lines = vec![line("New record", "acme/jira", false), line("Stop asking", "*/prod-*", true)];
         let mut screen = Screen::new(AskChange::new(ChangeQuestion { event: event("kk.exe"), lines, waits: Waits::default(), reply }, 60));
-        assert!(screen.has("Allow these 2 changes?") && screen.has("*/prod-*") && screen.has("The red lines weaken"));
+        assert!(screen.has("Allow these 2 changes?") && screen.has("*/prod-*") && screen.has("The red, bold lines weaken"));
         std::thread::sleep(A_WHILE);
         screen.steps();
         screen.press(button);
@@ -182,7 +192,9 @@ fn ask_token(kind: TokenKind) -> Token {
     let github = Some(GitHubSecret { repository: "acme/shop".into(), name: "CLAUDE_TOKEN".into() });
     let wanted = NewToken { kind, record: "claude/personal/oauthToken".into(), github };
     let (event, records) = (event("claude.exe"), vec!["claude/old".into()]);
-    let question = TokenQuestion { event, wanted, maker: "claude.exe (signed by Example)".into(), copier: "gh.exe (signed by Example)".into(), records, replaces_copy: true, waits: Waits::default(), reply, stage: seen, stop: stop.clone(), is_begun: Default::default() };
+    // the one of the second test has no signature
+    let copier = if kind == TokenKind::Claude { "gh.exe (signed by Example)" } else if cfg!(windows) { r"C:\temp\gh.exe" } else { "/tmp/gh.exe" };
+    let question = TokenQuestion { event, wanted, maker: "claude.exe (signed by Example)".into(), copier: copier.into(), records, replaces_copy: true, waits: Waits::default(), reply, stage: seen, stop: stop.clone(), is_begun: Default::default() };
     let mut screen = Screen::new(AskToken::new(question, 0));
     std::thread::sleep(A_WHILE);
     screen.steps();
@@ -192,8 +204,12 @@ fn ask_token(kind: TokenKind) -> Token {
 #[test]
 fn a_new_token_is_named_by_the_owner_and_never_shown() {
     let Token { mut screen, mut answer, stage, stop } = ask_token(TokenKind::Claude);
-    assert!(screen.has("Make a new Claude token?") && screen.has("A new record") && screen.has("GitHub secret CLAUDE_TOKEN of acme/shop, in place of the one there"));
-    assert!(screen.has("Taken there by gh.exe (signed by Example)"));
+    assert!(screen.has("Make a new Claude token?") && screen.has("GitHub secret CLAUDE_TOKEN of acme/shop, in place of the one there"));
+    assert!(!screen.has("knows no signature"));
+    screen.press("Details");
+    assert!(screen.has("Copied by") && screen.has("gh.exe (signed by Example)") && screen.has("Made by"));
+    std::thread::sleep(A_WHILE);
+    screen.steps();
     screen.fill("Save it as", "no name");
     screen.press("Create");
     assert!(screen.has("A name is like") && matches!(answer.try_recv(), Err(TryRecvError::Empty)));
@@ -208,6 +224,19 @@ fn a_new_token_is_named_by_the_owner_and_never_shown() {
     drop(stage);
     screen.steps();
     assert!(screen.has("In KeyKnock as claude/old") && screen.has("It was not copied to GitHub. GitHub CLI says: no"));
+    let pos = screen.0.get_by_role_and_label(egui::Role::Button, "Copy the name").rect().center();
+    let mouse = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    // all in one frame: only the output of the last one is kept
+    screen.0.hover_at(pos);
+    screen.steps();
+    screen.0.input_mut().events.extend([mouse(true), mouse(false)]);
+    let copied = (0..4).any(|_| {
+        screen.0.step();
+        screen.0.output().platform_output.commands.contains(&egui::OutputCommand::CopyText("claude/old".into()))
+    });
+    screen.steps();
+    assert!(copied, "nothing was copied");
+    assert!(screen.has("Copied") && screen.is_open());
     screen.press("Close");
     assert!(!screen.is_open());
 }
@@ -236,6 +265,7 @@ fn a_new_token_can_be_stopped() {
 #[test]
 fn a_pasted_token_does_not_show() {
     let Token { mut screen, mut answer, stage: _stage, .. } = ask_token(TokenKind::Codex);
+    assert!(screen.has("gh.exe gets the token, and KeyKnock knows no signature"));
     assert!(screen.has("Save a new Codex token?") && screen.has("Open the page where it is made"));
     screen.press("Save");
     assert!(screen.has("Paste the token first.") && screen.is_open());
@@ -498,16 +528,16 @@ fn a_question_waits_and_says_when_its_program_is_gone() {
     let mut screen = Screen::new(Ask::new(question, 0));
     std::thread::sleep(A_WHILE);
     screen.steps();
-    assert!(screen.has("waits for your answer") && !screen.has("does not wait any more"));
+    assert!(screen.is_open() && !screen.has("No answer in") && !screen.has("does not wait any more"));
     program.cancel();
     screen.steps();
     assert!(screen.is_open() && screen.has("does not wait any more"));
     // the buttons have moved: a click that was on its way does not count
-    screen.press("Always allow this record");
+    screen.press("Always allow");
     assert_eq!(Err(TryRecvError::Empty), answer.try_recv());
     std::thread::sleep(A_WHILE);
     screen.steps();
-    screen.press("Always allow this record");
+    screen.press("Always allow");
     assert_eq!((false, Ok(Answer::Always)), (screen.is_open(), answer.try_recv()));
 
     let (reply, _answer) = Reply::new();

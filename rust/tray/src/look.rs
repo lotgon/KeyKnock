@@ -39,6 +39,17 @@ pub fn set_up(ctx: &egui::Context) {
         widgets.inactive.fg_stroke.color = Color32::from_gray(text);
         widgets.inactive.bg_stroke = egui::Stroke::new(1.0, Color32::from_gray(edge));
         style.visuals.weak_text_color = Some(Color32::from_gray(small));
+        // a button with the focus is not the main one: only its edge gets darker
+        let (usual, under_mouse, focus) = if style.visuals.dark_mode { (45, 60, 200) } else { (255, 238, 90) };
+        let widgets = &mut style.visuals.widgets;
+        widgets.inactive.weak_bg_fill = Color32::from_gray(usual);
+        widgets.hovered.weak_bg_fill = Color32::from_gray(under_mouse);
+        widgets.active.weak_bg_fill = Color32::from_gray(under_mouse);
+        widgets.active.bg_stroke = egui::Stroke::new(1.0, Color32::from_gray(focus));
+        widgets.active.fg_stroke.color = Color32::from_gray(text);
+        for state in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active] {
+            state.corner_radius = 6.into();
+        }
     });
 }
 
@@ -58,8 +69,40 @@ pub fn color(ui: &Ui, tone: Tone) -> Color32 {
     }
 }
 
+/// The one button of a window that the owner most likely wants. No other thing has this colour.
+pub fn main_button(ui: &mut Ui, button: egui::Button) -> Response {
+    ui.scope(|ui| {
+        let widgets = &mut ui.visuals_mut().widgets;
+        for (state, fill) in [(&mut widgets.inactive, (0, 95, 184)), (&mut widgets.hovered, (0, 80, 160)), (&mut widgets.active, (0, 80, 160))] {
+            state.weak_bg_fill = Color32::from_rgb(fill.0, fill.1, fill.2);
+            state.fg_stroke.color = Color32::WHITE;
+            state.bg_stroke = egui::Stroke::NONE;
+        }
+        ui.add(button)
+    })
+    .inner
+}
+
+/// The owner may want to tell somebody the name of a record: the texts can be selected and copied. A window with the recovery
+/// phrase never does this, and a hidden field gives nothing.
+pub fn let_copy(ui: &mut Ui) {
+    ui.style_mut().interaction.selectable_labels = true;
+}
+
+/// Words that are not KeyKnock's, with a bar beside them.
+pub fn quote(ui: &mut Ui, text: &str) {
+    let text = egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 0, top: 2, bottom: 2 }).show(ui, |ui| ui.add(Label::new(text).wrap()));
+    let edge = text.response.rect;
+    ui.painter().vline(edge.left() + 1.5, edge.y_range(), egui::Stroke::new(3.0, ui.visuals().widgets.inactive.bg_stroke.color));
+}
+
 pub fn problem(ui: &mut Ui, text: impl Into<String>) {
     let color = color(ui, Tone::Bad);
+    ui.label(RichText::new(text).color(color));
+}
+
+pub fn notable(ui: &mut Ui, text: impl Into<String>) {
+    let color = color(ui, Tone::Notable);
     ui.label(RichText::new(text).color(color));
 }
 
@@ -77,9 +120,14 @@ pub fn field(ui: &mut Ui, name: &str, text: &mut String, width: f32) -> (Respons
     any_field(ui, name, TextEdit::singleline(text), width)
 }
 
-/// The same with dots in place of the letters.
-pub fn hidden_field(ui: &mut Ui, name: &str, text: &mut String, width: f32) -> (Response, bool) {
-    any_field(ui, name, TextEdit::singleline(text).password(true), width)
+/// The name above the field, which is as wide as the window. `true`: Enter was pressed in it.
+pub fn wide_field(ui: &mut Ui, name: &str, text: &mut String, is_hidden: bool) -> (Response, bool) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        let label = ui.label(RichText::new(name).weak());
+        finish(ui, label, TextEdit::singleline(text).password(is_hidden), f32::INFINITY)
+    })
+    .inner
 }
 
 fn any_field(ui: &mut Ui, name: &str, edit: TextEdit, width: f32) -> (Response, bool) {
@@ -87,7 +135,10 @@ fn any_field(ui: &mut Ui, name: &str, edit: TextEdit, width: f32) -> (Response, 
         ui.set_min_width(110.0);
         ui.label(name)
     });
-    let label = label.inner;
+    finish(ui, label.inner, edit, width)
+}
+
+fn finish(ui: &mut Ui, label: Response, edit: TextEdit, width: f32) -> (Response, bool) {
     let edit = ui.add(edit.desired_width(width).margin(egui::vec2(8.0, 6.0))).labelled_by(label.id);
     let entered = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
     forget(ui, &edit);
@@ -102,7 +153,7 @@ pub fn forget(ui: &Ui, edit: &Response) {
     }
 }
 
-/// The bottom of a window: a line about the work, and buttons, the first one at the right edge. Gives back which was pressed.
+/// The bottom of a window: a line about the work, and buttons, the first one, the main one, at the right edge. Gives back which was pressed.
 pub fn bottom(ui: &mut Ui, (line, is_problem): &(String, bool), working: bool, buttons: &[&str]) -> Option<usize> {
     let mut pressed = None;
     Panel::bottom("buttons").show_separator_line(false).frame(egui::Frame::new().inner_margin(MARGIN)).show(ui, |ui| {
@@ -120,7 +171,9 @@ pub fn bottom(ui: &mut Ui, (line, is_problem): &(String, bool), working: bool, b
         ui.add_enabled_ui(!working, |ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 for (i, text) in buttons.iter().enumerate() {
-                    if ui.add(egui::Button::new(*text).min_size(egui::vec2(110.0, 34.0))).clicked() {
+                    let size = egui::vec2(110.0, 34.0);
+                    let button = if i == 0 { main_button(ui, egui::Button::new(bold(*text)).min_size(size)) } else { ui.add(egui::Button::new(*text).min_size(size)) };
+                    if button.clicked() {
                         pressed = Some(i);
                     }
                 }

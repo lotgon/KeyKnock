@@ -3,7 +3,7 @@
 use crate::texts::{self, Tone};
 use crate::{look, windows::Window};
 use eframe::egui::{self, Button, Grid, Key, RichText, ScrollArea, Ui, ViewportCommand};
-use keyknock_core::{Answer, ChangeQuestion, ReadQuestion, SecretRef, Stage, TokenAnswer, TokenKind, TokenQuestion, Waits, company};
+use keyknock_core::{AccessEvent, Answer, ChangeQuestion, ReadQuestion, SecretRef, Stage, TokenAnswer, TokenKind, TokenQuestion, Waits, company};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
@@ -51,40 +51,126 @@ impl Clock {
     }
 }
 
-fn until(left: Option<u64>) -> String {
-    match left {
-        Some(left) => format!("No answer in {left} s means no."),
-        None => "This waits for your answer. Closing it means no.".into(),
+/// Only when there is a limit: otherwise it waits, and there is nothing to know.
+fn until(ui: &mut Ui, left: Option<u64>) {
+    if let Some(left) = left {
+        look::hint(ui, format!("No answer in {left} s means no."));
     }
 }
 
-/// Two buttons in a row. The first one says no: it has the focus, so that a stray Enter or Space allows nothing, and Esc
-/// presses it too.
-fn choices<T: Copy>(ui: &mut Ui, choices: &[(String, T)], calm: Duration) -> Option<T> {
+/// The buttons at the bottom: what goes further at the left, "Deny" and the main button at the right. "Deny" has the focus,
+/// so that a stray Enter or Space allows nothing, and Esc presses it too.
+fn choices<T>(ui: &mut Ui, no: T, yes: (&str, T), more: Vec<(String, T)>, calm: Duration) -> Option<T> {
+    const HIGH: f32 = 34.0;
     let mut chosen = None;
-    let width = (ui.available_width() - 10.0) / 2.0;
-    Grid::new("choices").num_columns(2).spacing([10.0, 10.0]).show(ui, |ui| {
-        for (i, (text, choice)) in choices.iter().enumerate() {
-            let may = i == 0 || calm >= TOO_SOON;
-            let button = ui.add_enabled(may, Button::new(text).truncate().min_size(egui::vec2(width, 40.0)));
-            if i == 0 && ui.memory(|m| m.focused().is_none()) {
-                button.request_focus();
-            }
-            if may && button.clicked() || i == 0 && ui.input(|input| input.key_pressed(Key::Escape)) {
-                chosen = chosen.or(Some(*choice));
-            }
-            if i % 2 == 1 {
-                ui.end_row();
+    ui.add_space(4.0);
+    ui.separator();
+    ui.add_space(4.0);
+    let may = calm >= TOO_SOON;
+    let row = |ui: &mut Ui, more: Vec<(String, T)>, chosen: &mut Option<T>| {
+        for (text, choice) in more {
+            if ui.add_enabled(may, Button::new(text).truncate().min_size(egui::vec2(0.0, HIGH))).clicked() {
+                *chosen = Some(choice);
             }
         }
+    };
+    // long ones do not fit beside the others
+    let (above, beside) = if more.iter().map(|(text, _)| text.len()).sum::<usize>() > 28 { (more, vec![]) } else { (vec![], more) };
+    if !above.is_empty() {
+        ui.horizontal(|ui| row(ui, above, &mut chosen));
+    }
+    ui.horizontal(|ui| {
+        row(ui, beside, &mut chosen);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let main = ui.add_enabled_ui(may, |ui| look::main_button(ui, Button::new(look::bold(yes.0)).min_size(egui::vec2(100.0, HIGH))));
+            if main.inner.clicked() {
+                chosen = Some(yes.1);
+            }
+            let deny = ui.add(Button::new(("Deny", RichText::new("Esc").small().weak())).min_size(egui::vec2(80.0, HIGH)));
+            deny.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Deny"));
+            if ui.memory(|m| m.focused().is_none()) {
+                deny.request_focus();
+            }
+            if deny.clicked() || ui.input(|input| input.key_pressed(Key::Escape)) {
+                chosen = Some(no);
+            }
+        });
     });
     chosen
+}
+
+/// Who asks: its name, and beside it what KeyKnock knows about where it comes from.
+fn head(ui: &mut Ui, e: &AccessEvent, title: &str) {
+    let who = texts::head(&e.app);
+    ui.horizontal(|ui| {
+        ui.label(look::bold(who.name)).on_hover_text(&e.app);
+        look::one_line(ui, RichText::new(who.origin).small().weak()).on_hover_text(&e.app);
+    });
+    if who.pretends {
+        look::problem(ui, format!("The file of this program is called \"{}\". That is only its name, not a signature.", texts::app_name(&e.app)));
+    }
+    ui.add(egui::Label::new(RichText::new(title).heading()).wrap());
+}
+
+/// The reason, in the words of the program.
+fn reason(ui: &mut Ui, e: &AccessEvent) {
+    let from = if e.folder.is_empty() { String::new() } else { format!(", in {}", texts::folder_name(e)) };
+    ui.add_space(4.0);
+    if e.why.is_empty() {
+        look::hint(ui, format!("It gives no reason{from}."));
+    } else {
+        look::hint(ui, format!("It says{from}:"));
+        look::quote(ui, &e.why);
+    }
+}
+
+/// What is not needed for most answers.
+#[derive(Default)]
+struct Details(bool);
+
+impl Details {
+    fn show(&mut self, ui: &mut Ui, e: &AccessEvent, more: &[(&str, &str)], note: &str) {
+        ui.add_space(4.0);
+        let line = ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let color = ui.visuals().weak_text_color();
+            let at = ui.allocate_exact_size(egui::vec2(9.0, 9.0), egui::Sense::hover()).0.translate(egui::vec2(0.0, 1.5));
+            let corners = if self.0 { [at.left_top(), at.right_top(), at.center_bottom()] } else { [at.left_top(), at.right_center(), at.left_bottom()] };
+            ui.painter().add(egui::Shape::convex_polygon(corners.into(), color, egui::Stroke::NONE));
+            ui.add(egui::Label::new(RichText::new("Details").weak()).selectable(false));
+        });
+        let line = line.response.interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        line.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, self.0, "Details"));
+        if line.clicked() {
+            self.0 = !self.0;
+            closed(ui.ctx()); // the buttons move
+        }
+        if !self.0 {
+            return;
+        }
+        let rows = texts::who_asks(e);
+        ui.scope(|ui| {
+            ui.spacing_mut().interact_size.y = 0.0;
+            ui.spacing_mut().item_spacing.y = 4.0;
+            for (name, text) in rows.iter().map(|(name, text)| (*name, &**text)).chain(more.iter().copied()) {
+                ui.horizontal_top(|ui| {
+                    let start = ui.cursor().left();
+                    look::hint(ui, name);
+                    ui.add_space((start + 80.0 - ui.cursor().left()).max(0.0));
+                    ui.add(egui::Label::new(RichText::new(text).small()).wrap());
+                });
+            }
+        });
+        look::hint(ui, note);
+    }
 }
 
 pub struct Ask {
     /// `None`: answered.
     question: Option<ReadQuestion>,
+    /// Beside "Allow once".
     choices: Vec<(String, Answer)>,
+    details: Details,
     clock: Clock,
 }
 
@@ -94,23 +180,23 @@ fn these(records: &[String]) -> &'static str {
 
 impl Ask {
     pub fn new(question: ReadQuestion, seconds: u64) -> Ask {
-        let these = these(&question.records);
-        let mut choices = vec![("Deny".to_owned(), Answer::Deny), ("Allow once".into(), Answer::Once)];
+        let mut choices = vec![];
         // nobody else could be told apart from an unknown program
-        if !question.event.app.is_empty() {
-            choices.push((format!("Allow {these} for 1 hour"), Answer::SecretForAnHour));
+        let is_known = !question.event.app.is_empty();
+        if is_known && !question.every_time && question.may_remember {
+            choices.push(("Always allow".to_owned(), Answer::Always));
+        }
+        if is_known {
+            choices.push(("For 1 hour".into(), Answer::SecretForAnHour));
             let mut companies: Vec<_> = question.records.iter().map(|r| company(r)).collect();
             companies.dedup();
             if let ([one], true) = (&companies[..], question.every_time)
                 && one.ends_with('*')
             {
-                choices.push((format!("Allow all of {one} for 1 hour"), Answer::CompanyForAnHour));
+                choices.push((format!("{one} for 1 hour"), Answer::CompanyForAnHour));
             }
         }
-        if !question.every_time && question.may_remember {
-            choices.push((format!("Always allow {these}"), Answer::Always));
-        }
-        Ask { question: Some(question), choices, clock: Clock::new(seconds) }
+        Ask { question: Some(question), choices, details: Details::default(), clock: Clock::new(seconds) }
     }
 
     pub fn title(question: &ReadQuestion) -> String {
@@ -125,6 +211,7 @@ impl Window for Ask {
     }
 
     fn show(&mut self, ui: &mut Ui) -> bool {
+        look::let_copy(ui);
         let (calm, left) = self.clock.tick(ui, self.question.as_ref().map(|q| &q.waits));
         let Some(question) = &self.question else { return false };
         if left == Some(0) || question.reply.is_closed() {
@@ -133,41 +220,40 @@ impl Window for Ask {
         let (e, records) = (&question.event, &question.records);
         let app = texts::app_name(&e.app);
         if let [record] = &records[..] {
-            look::one_line(ui, look::bold(record).heading());
+            head(ui, e, &format!("Read {record}?"));
         } else {
-            ui.heading(format!("{} records", records.len()));
+            head(ui, e, &format!("Read {} secrets?", records.len()));
             // every name can be reached: the list scrolls when it is long
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ScrollArea::vertical().max_height(130.0).auto_shrink([false, true]).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    for record in records {
-                        ui.label(record);
-                    }
-                });
+            ScrollArea::vertical().max_height(130.0).auto_shrink([false, true]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for record in records {
+                    ui.label(record);
+                }
             });
         }
-        ui.label(texts::who_asks(e));
-        if e.go_between && !e.app.is_empty() {
-            look::problem(ui, format!("KeyKnock can not see which program is behind {app}. A permission holds for everything that is started through it."));
+        reason(ui, e);
+        if e.app.is_empty() {
+            look::notable(ui, "KeyKnock does not know which program this is, so it can be allowed only once.");
+        } else if e.go_between {
+            look::notable(ui, format!("{app} runs other programs, and KeyKnock can not see which one asks. A permission holds for all of them."));
         }
-        let is_over = self.clock.is_over;
-        if is_over {
+        if self.clock.is_over {
             look::problem(ui, format!("{app} does not wait any more. Only an answer that is kept helps it, when it asks again."));
         }
-        ui.add_space(4.0);
-        let chosen = choices(ui, &self.choices, calm);
-        ui.add_space(4.0);
-        let about = if e.app.is_empty() {
-            "KeyKnock does not know which program this is, so it can be allowed only once.".into()
+        let note = if e.app.is_empty() {
+            "Closing the window means no.".into()
         } else if question.every_time {
-            format!("Your rule asks about {} every time. \"For 1 hour\" is for {app} only and ends when KeyKnock is closed.", these(records))
+            format!("Your rule asks about {} every time. \"For 1 hour\" is for {app} only and ends when KeyKnock is closed. Closing the window means no.", these(records))
         } else {
             format!(
-                "A permission is for {app} only. Take it back in Settings > Permissions; what was read stays known to the program. \
-                 A program of your account can pretend to be another one."
+                "A permission is for {app} and {} only. Take it back in Settings > Permissions; what was read stays known to the program. \
+                 A program of your account can pretend to be another one. Closing the window means no.",
+                these(records)
             )
         };
-        look::hint(ui, format!("{about} {}", until(left)));
+        self.details.show(ui, e, &[], &note);
+        until(ui, left);
+        let chosen = choices(ui, Answer::Deny, ("Allow once", Answer::Once), self.choices.clone(), calm);
         match chosen {
             None => true,
             Some(answer) => {
@@ -181,12 +267,13 @@ impl Window for Ask {
 
 pub struct AskChange {
     question: Option<ChangeQuestion>,
+    details: Details,
     clock: Clock,
 }
 
 impl AskChange {
     pub fn new(question: ChangeQuestion, seconds: u64) -> AskChange {
-        AskChange { question: Some(question), clock: Clock::new(seconds) }
+        AskChange { question: Some(question), details: Details::default(), clock: Clock::new(seconds) }
     }
 
     pub fn title(question: &ChangeQuestion) -> String {
@@ -200,39 +287,37 @@ impl Window for AskChange {
     }
 
     fn show(&mut self, ui: &mut Ui) -> bool {
+        look::let_copy(ui);
         let (calm, left) = self.clock.tick(ui, self.question.as_ref().map(|q| &q.waits));
         let Some(question) = &self.question else { return false };
         if left == Some(0) || question.reply.is_closed() {
             return false;
         }
         let lines = &question.lines;
-        ui.heading(if lines.len() == 1 { "Allow this change?".into() } else { format!("Allow these {} changes?", lines.len()) });
-        ui.label(texts::who_asks(&question.event));
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ScrollArea::vertical().max_height(230.0).auto_shrink([false, true]).show(ui, |ui| {
-                Grid::new("lines").num_columns(2).min_col_width(190.0).show(ui, |ui| {
-                    for line in lines {
-                        for text in [&line.action, &line.what] {
-                            let text = if line.weakens { look::bold(text).color(look::color(ui, Tone::Bad)) } else { RichText::new(text) };
-                            // not cut off: the owner has to see all of it
-                            ui.add(egui::Label::new(text).wrap());
-                        }
-                        ui.end_row();
+        head(ui, &question.event, &if lines.len() == 1 { "Allow this change?".into() } else { format!("Allow these {} changes?", lines.len()) });
+        ScrollArea::vertical().max_height(230.0).auto_shrink([false, true]).show(ui, |ui| {
+            Grid::new("lines").num_columns(2).min_col_width(140.0).spacing([16.0, 6.0]).show(ui, |ui| {
+                for line in lines {
+                    for text in [&line.action, &line.what] {
+                        let text = if line.weakens { look::bold(text).color(look::color(ui, Tone::Bad)) } else { RichText::new(text) };
+                        // not cut off: the owner has to see all of it
+                        ui.add(egui::Label::new(text).wrap());
                     }
-                });
+                    ui.end_row();
+                }
             });
         });
         if lines.iter().any(|l| l.weakens) {
-            look::problem(ui, "The red lines weaken the protection: a program gets more, or you are asked less.");
+            look::problem(ui, "The red, bold lines weaken the protection.");
         }
+        reason(ui, &question.event);
         if self.clock.is_over {
             look::problem(ui, format!("{} does not wait any more. Allowed, the change is still made.", texts::app_name(&question.event.app)));
         }
-        ui.add_space(4.0);
-        let allow = if lines.len() == 1 { "Allow" } else { "Allow all of these" };
-        let chosen = choices(ui, &[("Deny".into(), false), (allow.into(), true)], calm);
-        ui.add_space(4.0);
-        look::hint(ui, format!("KeyKnock then does exactly this, once. Values are not shown. {}", until(left)));
+        self.details.show(ui, &question.event, &[], "KeyKnock does exactly this, once. Values are not shown. Closing the window means no.");
+        until(ui, left);
+        let allow = if lines.len() == 1 { "Allow" } else { "Allow all" };
+        let chosen = choices(ui, false, (allow, true), vec![], calm);
         match chosen {
             None => true,
             Some(answer) => {
@@ -252,7 +337,10 @@ pub struct AskToken {
     record: String,
     /// A token that is pasted.
     value: Zeroizing<String>,
+    /// The name of the record, not the token.
+    is_copied: bool,
     problem: String,
+    details: Details,
     clock: Clock,
 }
 
@@ -268,7 +356,7 @@ impl AskToken {
     pub fn new(mut question: TokenQuestion, seconds: u64) -> AskToken {
         // the question itself keeps a closed one
         let reply = std::mem::replace(&mut question.reply, keyknock_core::Reply::new().0);
-        AskToken { record: question.wanted.record.clone(), question, reply: Some(reply), value: Default::default(), problem: String::new(), clock: Clock::new(seconds) }
+        AskToken { record: question.wanted.record.clone(), question, reply: Some(reply), value: Default::default(), is_copied: false, problem: String::new(), details: Details::default(), clock: Clock::new(seconds) }
     }
 
     pub fn title(question: &TokenQuestion) -> String {
@@ -282,24 +370,20 @@ impl AskToken {
         }
         let q = &self.question;
         let (kind, name) = (q.wanted.kind, token_name(q.wanted.kind));
-        ui.heading(if kind.is_pasted() { format!("Save a new {name}?") } else { format!("Make a new {name}?") });
-        ui.label(texts::who_asks(&q.event));
+        head(ui, &q.event, &if kind.is_pasted() { format!("Save a new {name}?") } else { format!("Make a new {name}?") });
+        reason(ui, &q.event);
         ui.add_space(4.0);
         // Enter in a field takes the focus away, and the next one would be for "Deny"
         let stay = |(edit, entered): (egui::Response, bool)| if entered { edit.request_focus() };
-        ui.horizontal(|ui| stay(look::field(ui, "Save it as", &mut self.record, 320.0)));
+        stay(look::wide_field(ui, "Save it as", &mut self.record, false));
         let record = self.record.trim().parse::<SecretRef>();
         match &record {
             Err(_) => look::problem(ui, "A name is like claude/personal/oauthToken: letters, digits, \"-\", \"_\" and \".\", with \"/\" between."),
-            Ok(record) if q.records.contains(&record.name) => look::problem(ui, "There is such a record already. A new token replaces the old one in it."),
-            Ok(_) => look::hint(ui, "A new record. You can change the name."),
-        }
-        if let Some(to) = &q.wanted.github {
-            ui.add(egui::Label::new(format!("Then a copy goes to: {to}{}", if q.replaces_copy { ", in place of the one there" } else { "" })).wrap());
-            look::hint(ui, format!("Taken there by {}", q.copier));
+            Ok(record) if q.records.contains(&record.name) => look::notable(ui, "There is such a record already. A new token replaces the old one in it."),
+            Ok(_) => {}
         }
         if kind.is_pasted() {
-            ui.horizontal(|ui| stay(look::hidden_field(ui, "The token", &mut self.value, 320.0)));
+            stay(look::wide_field(ui, "The token", &mut self.value, true));
             let begin = || q.is_begun.store(true, Ordering::Relaxed);
             if !self.value.is_empty() {
                 begin();
@@ -311,22 +395,31 @@ impl AskToken {
                 std::thread::spawn(move || webbrowser::open(page));
             }
         }
+        if let Some(to) = &q.wanted.github {
+            ui.add_space(4.0);
+            ui.label(RichText::new("Copy it to").weak());
+            ui.add(egui::Label::new(format!("{to}{}", if q.replaces_copy { ", in place of the one there" } else { "" })).wrap());
+        }
         if !self.problem.is_empty() {
             look::problem(ui, &self.problem);
         }
         if self.clock.is_over {
             look::problem(ui, format!("{} does not wait any more. The token is made and saved all the same.", texts::app_name(&q.event.app)));
         }
-        ui.add_space(4.0);
-        let yes = if kind.is_pasted() { "Save" } else { "Create" };
-        let chosen = choices(ui, &[("Deny".into(), false), (yes.into(), true)], calm);
-        ui.add_space(4.0);
-        let about = if kind.is_pasted() {
-            "Copy the token on its page and paste it here with Ctrl+V. The program that asks does not get it.".into()
+        let (note, tools) = if kind.is_pasted() {
+            ("Copy the token on its page and paste it here with Ctrl+V. The program that asks does not get it.", [("", ""), ("Copied by", &*q.copier)])
         } else {
-            format!("KeyKnock runs {} and opens Claude's page in your browser, where you authorize. Nobody sees the token, and the program that asks does not get it.", q.maker)
+            ("Claude's page opens in your browser, and you authorize there. Nobody sees the token, and the program that asks does not get it.", [("Made by", &*q.maker), ("Copied by", &*q.copier)])
         };
-        look::hint(ui, format!("{about} {}", until(left)));
+        ui.add_space(4.0);
+        look::hint(ui, note);
+        let tools: Vec<_> = tools.into_iter().filter(|(name, _)| !name.is_empty() && (q.wanted.github.is_some() || *name != "Copied by")).collect();
+        for (_, tool) in tools.iter().filter(|(_, tool)| !texts::is_signed(tool)) {
+            look::notable(ui, format!("{tool} gets the token, and KeyKnock knows no signature of it."));
+        }
+        self.details.show(ui, &q.event, &tools, "Closing the window means no.");
+        until(ui, left);
+        let chosen = choices(ui, false, (if kind.is_pasted() { "Save" } else { "Create" }, true), vec![], calm);
         match chosen {
             None => return true,
             Some(true) if record.is_err() => return true,
@@ -374,7 +467,16 @@ impl AskToken {
                     (Some(to), None) => _ = ui.label(format!("Copied to: {to}.")),
                     (None, None) => {}
                 }
-                !button(ui, "Close")
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let size = egui::vec2(110.0, 34.0);
+                    if ui.add(Button::new(if self.is_copied { "Copied" } else { "Copy the name" }).min_size(size)).clicked() {
+                        ui.ctx().copy_text(record);
+                        self.is_copied = true;
+                    }
+                    !look::main_button(ui, Button::new(look::bold("Close")).min_size(size)).clicked()
+                })
+                .inner
             }
             Stage::Failed(problem) => {
                 ui.heading("There is no new token");
@@ -421,6 +523,7 @@ impl Window for AskToken {
     }
 
     fn show(&mut self, ui: &mut Ui) -> bool {
+        look::let_copy(ui);
         if self.reply.is_some() { self.ask(ui) } else { self.work(ui) }
     }
 }

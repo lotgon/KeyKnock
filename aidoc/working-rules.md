@@ -97,6 +97,10 @@ exception), never a value.
   pull request and merge it, **without asking** (owner, 2026-12-22): the tests with `KEYKNOCK_BAO` pass and the diff
   was read once more. Nothing goes to `main` past a pull request, no force push. Ask the owner about big decisions only:
   what the product does, security trade-offs, money, publishing, and anything that touches the real store or the running KeyKnock.
+- **Claude reviews every pull request** (`.github/workflows/claude-review.yml`, since 2026-12-24) and writes one comment for each push
+  (GitHub secret `CLAUDE_CODE_OAUTH_TOKEN`, made with `kk new`, good for a year).
+  Read the comment before merging: check every finding in the code, fix the real ones, answer the others in a comment. A finding is not an order.
+  A red check "review" means that there was no proper review: do not merge then, nothing else stops it. Push finished work, not every step: each push is a review that uses up the limit. Drafts and forks get none.
 - Issues, their comments and pull requests are public. Write them in English, without private
   details. Close an issue only when the owner agrees it is done.
 - Do not create releases, tags, topics or repository settings changes unless the issue asks.
