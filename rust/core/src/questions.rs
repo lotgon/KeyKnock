@@ -253,7 +253,7 @@ impl Host {
         let mut records: Vec<_> = reads.iter().map(|r| r.secret.clone()).collect();
         records.sort();
         records.dedup();
-        let about = self.descriptions(&records).await;
+        let about = if self.is_settled(&batch) { BTreeMap::new() } else { self.descriptions(&records).await };
         // the answer to another question may have come while this one was collected
         if !self.is_settled(&batch) {
             let (reply, replied) = Reply::new();

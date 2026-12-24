@@ -424,12 +424,12 @@ async fn changes_go_through_the_owner() {
     owner.say(Answer::Once);
     let import = |to: &'static str, out: &'static str| [vec!["import", ".env", "--to", to], if out.is_empty() { vec![] } else { vec!["--out", out] }].concat();
     let output = kk.run(&import("web", "")).await;
-    has(&output, 0, &["SAME_TOKEN: already stored as acme/gitlab#value, shared", "ONE_TOKEN: stored as web/one-token", "asks every time: acme/jira-admin\n"]);
+    has(&output, 0, &["SAME_TOKEN: already stored as acme/gitlab#value, shared", "ONE_TOKEN: stored as web/one-token", "comments: 1 with a secret in them", "asks every time: acme/jira-admin\n"]);
     assert_eq!(vec!["acme/gitlab", "acme/jira-viewer", "made/by-click", "many/one", "many/two"], owner.question().records);
     assert_eq!(vec!["new record: web/one-token#value", "description of web/one-token: the first one"], owner.change_question());
     assert_eq!("fake-import-1", read(&page, "web/one-token").await);
     let written = std::fs::read_to_string(kk.folder.join("keyknock.env")).unwrap();
-    assert!(written.starts_with("# keyknock.env:") && written.ends_with("\n\nURL=https://x.example.com\n\n# the first one\nONE_TOKEN=kk:web/one-token\n# was fake-import-1 before\nSAME_TOKEN=kk:acme/gitlab\n"), "{written}");
+    assert!(written.starts_with("# keyknock.env:") && written.ends_with("\n\nURL=https://x.example.com\n\n# the first one\nONE_TOKEN=kk:web/one-token\n# was <secret> before\nSAME_TOKEN=kk:acme/gitlab\n") && !written.contains("fake-"), "{written}");
     assert!(old.exists());
     has(&kk.run(&import("web", "")).await, 2, &["already exists"]);
     // without a comparison nothing is shared, and a taken name is a problem
