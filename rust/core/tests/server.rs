@@ -137,6 +137,14 @@ async fn reads_with_a_password_and_with_a_token() {
     owner.must(Method::DELETE, "team/data/acme/jira", None).await.unwrap();
     assert_eq!(Err(Problem::Missing), value(&me, "jira").await, "deleted");
 
+    // a name must not lead out of its folder, here to a path that every login may read
+    for name in ["../../../auth/token/lookup-self", "..", ".", "", "/jira", "x/../jira"] {
+        assert_eq!(Err(Problem::Missing), me.read(name).await.map(|_| ()), "{name:?}");
+        assert_eq!(Err(Problem::Missing), me.may_read(name).await, "{name:?}");
+        assert_eq!(Err(Problem::Missing), me.fields(name).await, "{name:?}");
+        assert_eq!(Err(Problem::Missing), me.kv(name).await, "{name:?}");
+    }
+
     // the same record in an old store
     let old = Server::new(Place { mount: "/old/".into(), kv: Kv::V1, ..foreign.place() }).unwrap();
     let given = new_token(&owner, json!({ "policies": ["reads"], "display_name": "laptop" })).await;
@@ -169,6 +177,15 @@ async fn says_what_it_knows_before_a_read() {
     let looks = server.login(&token(&new_token(&owner, json!({ "policies": ["looks"] })).await)).await.unwrap();
     assert_eq!(Ok(Some(vec!["port".into(), "token".into()])), looks.fields("jira").await);
     assert_eq!(Err(Problem::Missing), looks.fields("nothing").await);
+
+    // names that look different in a URL
+    owner.post("team/data/B%C3%BCro%20%2B1/jira", json!({ "data": { "token": "made-up-2" } })).await.unwrap();
+    owner.post("sys/policies/acl/office", json!({ "policy": "path \"team/data/Büro +1/*\" { capabilities = [\"read\"] }" })).await.unwrap();
+    let office = Server::new(Place { folder: "Büro +1".into(), ..foreign.place() }).unwrap();
+    let office = office.login(&token(&new_token(&owner, json!({ "policies": ["office"] })).await)).await.unwrap();
+    assert_eq!(Ok(Some(true)), office.may_read("jira").await);
+    assert_eq!(Ok(Some(Kv::V2)), office.kv("jira").await);
+    assert_eq!(Ok("made-up-2".into()), value(&office, "jira").await);
 
     // the version is found out also when the wrong one is set
     let old = Server::new(Place { mount: "old".into(), ..foreign.place() }).unwrap().login(&password("me", PASSWORD)).await.unwrap();
