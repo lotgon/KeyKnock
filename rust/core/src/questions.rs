@@ -4,7 +4,7 @@
 use crate::gate::PERMISSIONS_PATH;
 use crate::{AccessEvent, AccessKind, Host, Permission, Reply, Result, company, log, setup};
 use chrono::{DateTime, FixedOffset, Local, TimeDelta};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::{sync::watch, time::Instant};
@@ -37,10 +37,12 @@ pub enum Answer {
 #[derive(Debug)]
 pub struct ReadQuestion {
     pub event: AccessEvent,
-    /// The records one program wants at the same moment: one answer for all of them.
+    /// The records one program wants at the same moment, see [`AccessEvent::what`]: one answer for all of them.
     pub records: Vec<String>,
     /// The descriptions of those that have one.
     pub about: BTreeMap<String, String>,
+    /// Some are on a server of others. All records of its name would be the whole server, so that is not offered.
+    pub on_server: bool,
     /// An ask rule matches: these are asked about on every read, so there is no "always".
     pub every_time: bool,
     /// The program is known and the store can keep a lasting permission.
@@ -165,13 +167,13 @@ impl Host {
     }
 
     fn ask_together(self: &Arc<Self>, request: AccessEvent, asker: &str, every_time: bool, gone: CancellationToken) -> watch::Receiver<Option<Given>> {
-        let key = format!("{}|{every_time}|{asker}", request.who);
+        let key = format!("{every_time}|{asker}"); // not the account: it is another one for a record on a server
         let mut waiting = self.questions.waiting.lock().unwrap();
         let too_many = match waiting.collecting.get(&key) {
             Some(batch) => {
                 let reads = batch.reads.lock().unwrap();
-                let records: HashSet<_> = reads.iter().map(|r| &r.secret).collect();
-                records.len() >= MOST_RECORDS && !records.contains(&request.secret)
+                let records: HashSet<_> = reads.iter().map(|r| (&r.server, &r.secret)).collect();
+                records.len() >= MOST_RECORDS && !records.contains(&(&request.server, &request.secret))
             }
             None => {
                 let all = || waiting.collecting.values().chain(&waiting.open).filter(|b| !b.settled.is_cancelled());
@@ -212,7 +214,7 @@ impl Host {
     }
 
     /// Only a help for the owner: without them the question comes all the same, and soon.
-    async fn descriptions(&self, records: &[String]) -> BTreeMap<String, String> {
+    async fn descriptions(&self, records: &BTreeSet<String>) -> BTreeMap<String, String> {
         let read = self.tray(|bao| async move {
             let mut found = BTreeMap::new();
             for record in records {
@@ -250,15 +252,19 @@ impl Host {
         let first = &reads[0];
         let known = !first.app.is_empty();
         let mut answer = Answer::NoAnswer;
-        let mut records: Vec<_> = reads.iter().map(|r| r.secret.clone()).collect();
+        let mut records: Vec<_> = reads.iter().map(AccessEvent::what).collect();
         records.sort();
         records.dedup();
-        let about = if self.is_settled(&batch) { BTreeMap::new() } else { self.descriptions(&records).await };
+        let here: BTreeSet<_> = reads.iter().filter(|r| r.server.is_empty()).map(|r| r.secret.clone()).collect();
+        let about = if self.is_settled(&batch) { BTreeMap::new() } else { self.descriptions(&here).await };
         // the answer to another question may have come while this one was collected, or nobody waits for it any more
         if !self.is_settled(&batch) && !batch.settled.is_cancelled() {
             let (reply, replied) = Reply::new();
             let waits = batch.waits.lock().unwrap().clone();
-            self.ui.ask(ReadQuestion { event: first.clone(), records, about, every_time: batch.every_time, may_remember: known && self.may_remember(), waits, reply });
+            let accounts: BTreeSet<_> = reads.iter().map(|r| &*r.who).collect();
+            let event = AccessEvent { who: accounts.into_iter().collect::<Vec<_>>().join(", "), ..first.clone() };
+            let on_server = reads.iter().any(|r| !r.server.is_empty());
+            self.ui.ask(ReadQuestion { event, records, about, on_server, every_time: batch.every_time, may_remember: known && self.may_remember(), waits, reply });
             tokio::select! {
                 replied = replied => answer = replied.unwrap_or(Answer::NoAnswer),
                 _ = self.time_is_up() => {}

@@ -7,6 +7,7 @@ use crate::server::{Answered, Kv, Login, Place, Problem, Server, Session};
 use crate::{AccessEvent, AccessKind, Error, Host, Result, SecretRef, data_folder::new_password, log, setup};
 use reqwest::Method;
 use serde_json::{Value, json};
+use std::sync::atomic::Ordering;
 use zeroize::Zeroizing;
 
 /// A server without its login.
@@ -247,6 +248,21 @@ impl Host {
 
     async fn told(&self, what: &str, name: &str) -> Result<()> {
         self.record(event(&format!("{what} {name}"))).map(drop)
+    }
+
+    /// The name of the server that a record is on when it is not here. Not asked: whether it is really there.
+    pub(crate) async fn server_of(&self, record: &str) -> Result<Option<String>> {
+        // a store of an older KeyKnock has no servers and no right to look for them
+        if !self.may_remember.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+        let Some((first, _)) = record.split_once('/') else { return Ok(None) };
+        Ok(self.server_names().await?.into_iter().find(|name| name == first))
+    }
+
+    /// Whether the same records are still behind the name.
+    pub(crate) async fn is_still(&self, server: &ServerInfo) -> Result<bool> {
+        Ok(self.server_entry(&server.name).await?.is_some_and(|now| now.info.id == server.id))
     }
 
     // ---- in OpenBao ----------------------------------------------------------------------------------

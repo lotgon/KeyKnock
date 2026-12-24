@@ -312,8 +312,12 @@ impl Host {
                 Some(names) if names.contains(field) => "replace",
                 Some(_) => "new field",
             };
+            let mut lines: Vec<_> = fields.keys().map(|f| line(action(f), format!("{record}#{f}"))).collect();
+            if existing.is_none() && let Some(server) = self.server_of(&record).await? {
+                lines.push(line(format!("used from now on instead of the one on the server {server}"), &record));
+            }
             steps.push(Step {
-                lines: fields.keys().map(|f| line(action(f), format!("{record}#{f}"))).collect(),
+                lines,
                 paths: vec![format!("secrets/data/{record}")],
                 name: record.clone(),
                 act: Act::Fields { known: existing.map(|names| names.into_iter().collect()), record, fields },
