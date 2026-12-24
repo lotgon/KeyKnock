@@ -526,7 +526,15 @@ async fn a_refused_password_is_sent_once() {
     assert_eq!(Err(Problem::RefusedBefore), log_in(&host, "acme").await);
     assert!(only_server(&host).await.login_refused);
     set_policy(&policy).await;
+    let line = |e: &keyknock_core::AccessEvent| e.secret == "allowed to send the refused login once more: acme";
+    let count = all_lines(&host).iter().filter(|e| line(e)).count();
     host.try_login_again("acme").await.unwrap();
+    assert!(!only_server(&host).await.login_refused);
+    assert_eq!(count + 1, all_lines(&host).iter().filter(|e| line(e)).count());
+    // typed once more for a new server of this name, it is tried once more
+    assert_eq!(Err(Problem::LoginRefused), log_in(&host, "acme").await);
+    host.remove_server("acme").await.unwrap();
+    host.add_server("acme", foreign.place(), password("me", "wrong-2")).await.unwrap();
     assert!(!only_server(&host).await.login_refused);
 
     // nothing is known about a login that could not be sent
@@ -679,6 +687,24 @@ async fn permissions_go_with_the_secrets_behind_the_name() {
     allow(&last).await;
     assert_eq!(1, all_lines(&host).iter().filter(|e| e.secret == "added acme/jira for /x/tool").count());
     assert!(all_lines(&host).iter().any(|e| e.secret == "added acme/jira on the server acme for /x/tool"));
+
+    // while one is damaged, the permissions for it stay, and those for another one still go
+    let allow_both = async |beta: &str| {
+        setup::write_permissions(&page, &[here(""), here(&last), here(beta)]).await.unwrap();
+        host.reload_rules().await.unwrap();
+        assert_eq!(3, host.permissions().len());
+    };
+    let beta = async || host.servers().await.unwrap().into_iter().flatten().find(|s| s.name == "beta").unwrap().id;
+    for damaged in [json!({ "id": last, "kv": "2" }), json!({ "kv": "2" })] {
+        page.post("keyknock/data/servers/acme", json!({ "data": damaged })).await.unwrap();
+        host.add_server("beta", place.clone(), token("made-up")).await.unwrap();
+        allow_both(&beta().await).await;
+        host.change_server("beta", Place { mount: "other".into(), ..place.clone() }, None).await.unwrap();
+        assert_eq!(vec!["", &*last], servers());
+        allow_both(&beta().await).await;
+        host.remove_server("beta").await.unwrap();
+        assert_eq!(vec!["", &*last], servers());
+    }
 
     // deleted on the OpenBao page, which keeps the older versions: still to be seen, not to be covered up, and removed for good
     page.must(Method::DELETE, "keyknock/data/servers/acme", None).await.unwrap();

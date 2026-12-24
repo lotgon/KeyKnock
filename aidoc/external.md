@@ -40,7 +40,8 @@ back after a new Windows; it can come later if people ask for it.
 account is in `who`, as today: the user on that server, or the display name of the token (E05). An ask rule needs no id: it goes by the
 name wherever the record is, which can only make KeyKnock ask more. The id is random and never used
 again. Removing a server takes back its permissions. Another address, mount, folder or account gives the server a new id and takes back the permissions of the old one,
-because behind the same name there are other secrets then; an answer to a question that was still open holds for nothing. What the owner edits by hand on the OpenBao page
+because behind the same name there are other secrets then; an answer to a question that was still open holds for nothing. A server that is damaged, or deleted on the
+OpenBao page, keeps its permissions until it is removed in KeyKnock: the owner can still repair it. What the owner edits by hand on the OpenBao page
 keeps the id. So does a new token in place of an old one: mostly it is the old one renewed, the same records are behind it, and its display name in `who` still has to be the same.
 
 The path has the name and not the id, so there are never two servers of one name. A name can not be changed: it is a part of every record's name. Two names
@@ -56,7 +57,7 @@ not know.
 A token, or a user and a password (userpass; a login for every order, ended after it). The owner types it into a window of KeyKnock, never into `kk` or a chat.
 
 - **One refused login is the last one.** Five wrong passwords lock the account on the server for 15 minutes, for everybody who uses it. After the first refusal KeyKnock
-  keeps "the login was refused" with the server, also over a restart, and sends no login until the owner has changed it or pressed "Try again". Logins with a
+  keeps "the login was refused" with the server, also over a restart, and sends no login until the owner has changed it or pressed "Try again", which is a line in the history. Logins with a
   password go to a server one after another, so that several programs at once are one try too. A token locks nothing and is tried every time. A refusal that can not be
   saved is kept in memory, so it holds until KeyKnock is closed.
 - **Another address needs the login once more**: a login must not get to a server it was not made for.

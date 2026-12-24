@@ -126,6 +126,7 @@ impl Host {
         let (place, login) = (Server::new(place)?.place().clone(), login.check()?);
         let info = ServerInfo { name: name.into(), id: new_id(), user: login.user(), place, login_refused: false };
         self.write_server(&Entry { info, login }).await?;
+        self.refused_logins.lock().unwrap().remove(name); // of one that had this name before
         self.told("added", name).await
     }
 
@@ -136,10 +137,7 @@ impl Host {
         let place = Server::new(place)?.place().clone();
         let mut after = before.clone();
         match login {
-            Some(login) => {
-                (after.login, after.info.login_refused) = (login.check()?, false);
-                self.refused_logins.lock().unwrap().remove(name);
-            }
+            Some(ref login) => (after.login, after.info.login_refused) = (login.clone().check()?, false),
             None if place.address != before.info.place.address => return Err(Error::BadInput("another address needs the login once more".into())),
             None => {}
         }
@@ -155,8 +153,11 @@ impl Host {
             return Ok(());
         }
         self.write_server(&after).await?;
+        if login.is_some() {
+            self.refused_logins.lock().unwrap().remove(name);
+        }
         self.told("changed", name).await?;
-        if are_others { self.take_back_of_gone_servers().await } else { Ok(()) }
+        if are_others { self.take_back_of_gone_servers(Some(&before.info.id)).await } else { Ok(()) }
     }
 
     /// Forgets the server, its login and the permissions for it. On the server itself nothing changes.
@@ -167,13 +168,15 @@ impl Host {
         if !self.server_names().await?.iter().any(|known| known == name) {
             return Ok(());
         }
+        let content = self.server_content(name).await?;
         let path = format!("{SERVERS_META}{name}");
         let (bao, run) = self.begin_own(&event(name), [path.clone()]).await?;
         let removed = bao.must(Method::DELETE, &path, None).await; // with its older versions, which hold logins too
         run.end(bao).await;
         removed?;
+        self.refused_logins.lock().unwrap().remove(name);
         self.told("removed", name).await?;
-        self.take_back_of_gone_servers().await
+        self.take_back_of_gone_servers(content["id"].as_str()).await
     }
 
     /// The owner says that a refused login may be sent once more.
@@ -181,8 +184,9 @@ impl Host {
         let _writing = self.writing.lock().await;
         let mut entry = self.known_server(name).await?;
         entry.info.login_refused = false;
+        self.write_server(&entry).await?;
         self.refused_logins.lock().unwrap().remove(name);
-        self.write_server(&entry).await
+        self.told("allowed to send the refused login once more:", name).await
     }
 
     /// `None`: there is no such server. A password that was refused is not sent again: a few wrong ones lock the account for
@@ -225,11 +229,17 @@ impl Host {
         }
     }
 
-    /// Ids are never used again, so a permission for one that nothing has any more is only clutter in the owner's list.
-    async fn take_back_of_gone_servers(&self) -> Result<()> {
-        let known: Vec<_> = self.servers().await?.into_iter().flatten().map(|server| server.id).collect();
+    /// `gone`: the id that has just gone. Those that went before are looked for too: ids are never used again, so a permission for
+    /// one that nothing has any more is only clutter in the owner's list.
+    async fn take_back_of_gone_servers(&self, gone: Option<&str>) -> Result<()> {
+        let mut known = vec![];
+        for name in self.server_names().await? {
+            // `None`: damaged or deleted on the OpenBao page, where the owner can still repair it. Any unknown id may be its own
+            known.push(self.server_content(&name).await?["id"].as_str().map(str::to_owned));
+        }
+        let is_gone = |id: &str| Some(id) == gone || known.iter().all(|known| known.as_deref().is_some_and(|known| known != id));
         let mut result = Ok(());
-        for p in self.permissions().iter().filter(|p| !p.server.is_empty() && !known.contains(&p.server)) {
+        for p in self.permissions().iter().filter(|p| !p.server.is_empty() && is_gone(&p.server)) {
             result = result.and(self.take_back(p).await); // the others too, whatever happens to one
         }
         result
