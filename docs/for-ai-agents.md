@@ -31,7 +31,8 @@ A token that is stored already does not have to be made again; `kk help` has the
 copy the login files of Claude Code or Codex (`auth.json`): they renew themselves, and a copy can end the login of the other one.
 
 The workflow uses `${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}`. Let it run on `pull_request`. With `pull_request_target` and the
-code of the pull request, anybody who opens one could take the token.
+code of the pull request, anybody who opens one could take the token. An example is the
+[workflow of this repository](../.github/workflows/claude-review.yml).
 
 ## Text for a project's instructions
 
