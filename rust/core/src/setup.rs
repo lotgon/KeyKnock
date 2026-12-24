@@ -176,8 +176,8 @@ fn list(value: &Value) -> impl Iterator<Item = &str> {
 // ---- clients ---------------------------------------------------------------------------------
 
 static CLIENT_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[a-z0-9][a-z0-9-]{0,40}$").unwrap());
-static READ_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\*|[a-z0-9][a-z0-9_.-]*(/[a-z0-9][a-z0-9_.-]*)*(/\*|\*)?)$").unwrap());
-static ASK_PATTERN: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[a-z0-9_.*-]+(/[a-z0-9_.*-]+)*$").unwrap());
+static READ_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\*|[A-Za-z0-9][A-Za-z0-9_.-]*(/[A-Za-z0-9][A-Za-z0-9_.-]*)*(/\*|\*)?)$").unwrap());
+static ASK_PATTERN: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[A-Za-z0-9_.*-]+(/[A-Za-z0-9_.*-]+)*$").unwrap());
 static POLICY_READ: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m)^path "secrets/data/([^"]+)""#).unwrap());
 
 pub(crate) fn client_policy(name: &str) -> String {

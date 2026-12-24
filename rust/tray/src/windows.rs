@@ -13,6 +13,11 @@ pub trait Window: Send {
         false
     }
 
+    /// Of a question: the owner has said yes, and the window shows how the work goes.
+    fn is_answered(&self) -> bool {
+        false
+    }
+
     /// A question that needs no answer any more: it closes with its next frame.
     fn is_over(&self) -> bool {
         false
@@ -152,7 +157,7 @@ impl Windows {
         let mut refused = vec![];
         self.open.retain_mut(|o| {
             let mut slot = o.slot.lock().unwrap_or_else(PoisonError::into_inner);
-            let is_waiting = matches!(o.kind, Kind::Question(_)) && !slot.closed;
+            let is_waiting = matches!(o.kind, Kind::Question(_)) && !slot.closed && !slot.window.is_answered();
             if is_waiting {
                 slot.closed = true;
                 refused.push(std::mem::take(&mut o.about));

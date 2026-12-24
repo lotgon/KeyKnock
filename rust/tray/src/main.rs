@@ -215,6 +215,8 @@ impl App {
             Msg::Change(question) if self.quiet.is_on() => self.miss(about(&question.event, "a change")),
             Msg::Ask(question) => self.windows.ask(&question::Ask::title(&question), about(&question.event, &question.records.join(", ")), Box::new(question::Ask::new(question, self.answer_seconds()))),
             Msg::Change(question) => self.windows.ask(&question::AskChange::title(&question), about(&question.event, "a change"), Box::new(question::AskChange::new(question, self.answer_seconds()))),
+            Msg::Token(question) if self.quiet.is_on() => self.miss(about(&question.event, "a new token")),
+            Msg::Token(question) => self.windows.ask(&question::AskToken::title(&question), about(&question.event, "a new token"), Box::new(question::AskToken::new(question, self.answer_seconds()))),
             Msg::OtherPassword => {
                 self.wanted.password();
                 self.show_settings();

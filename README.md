@@ -15,6 +15,8 @@ OpenBao keeps the secrets and checks the rights. KeyKnock makes every access vis
   not to a project: the Jira that fifteen projects use is stored once. A project commits a
   `keyknock.env` that lists the variables it may use, with names and no values, the same for the whole
   team: each person's KeyKnock gives that person's own credentials.
+- **`kk new claude-token <record> --github owner/repository`** makes a token, stores it and puts it into the secrets of a
+  repository. You only authorize in the browser; nobody sees or copies the token.
 - **`kk run -- <program>`** starts a program with its secrets in the environment and replaces their
   values in its output with `***`.
 

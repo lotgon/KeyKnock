@@ -37,14 +37,19 @@ impl FromStr for SecretRef {
     fn from_str(text: &str) -> Result<SecretRef> {
         let plain = text.strip_prefix(Self::SCHEME).unwrap_or(text);
         let (name, field) = plain.split_once('#').unwrap_or((plain, Self::DEFAULT_FIELD));
-        let small = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
-        let part = |p: &str| p.starts_with(small) && p.chars().all(|c| small(c) || "_.-".contains(c));
+        let plain = |c: char| c.is_ascii_alphanumeric();
+        let part = |p: &str| p.starts_with(plain) && p.chars().all(|c| plain(c) || "_.-".contains(c));
         let good = name.contains('/')
             && name.split('/').all(part)
             && !field.is_empty()
             && field.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c));
         if good { Ok(SecretRef { name: name.into(), field: field.into() }) } else { Err(Error::BadRecordName(text.into())) }
     }
+}
+
+/// An ask rule must not be got around by a record "acme/Prod-db" next to "acme/prod-db": OpenBao tells them apart.
+pub(crate) fn matches_any_case(pattern: &str, record: &str) -> bool {
+    matches(&pattern.to_lowercase(), &record.to_lowercase())
 }
 
 /// An ask rule: a record name, or a pattern where * stands for any text ("acme/prod-*", "*/jira-admin").
@@ -58,4 +63,15 @@ pub fn matches(pattern: &str, record: &str) -> bool {
         rest = &rest[at + part.len()..];
     }
     rest.ends_with(last)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn another_case_does_not_get_around_an_ask_rule() {
+        for (rule, record) in [("*/prod-*", "acme/Prod-db"), ("acme/Jira", "acme/jira"), ("acme/*", "ACME/x")] {
+            assert!(super::matches_any_case(rule, record), "{rule} {record}");
+        }
+        assert!(!super::matches_any_case("*/prod-*", "acme/test"));
+    }
 }

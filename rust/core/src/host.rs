@@ -4,7 +4,7 @@ use crate::gate::{PERMISSIONS_PATH, RULES_MOUNT, TRAY_USER};
 use crate::questions::{Questions, ReadQuestion, Saved};
 use crate::recovery::RECOVERY_PHRASE;
 use crate::{AccessEvent, AccessKind, BackupState, BaoClient, BaoServer, Caller, DataFolder, Error, History, Reported, Result, Settings, StoreKey};
-use crate::{Verdict, door, log, matches, setup};
+use crate::{Verdict, door, log, new_token::TokenQuestion, record::matches_any_case, setup};
 use axum::{Extension, Router, routing::post};
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::StatusCode;
@@ -32,6 +32,7 @@ pub trait Ui: Send + Sync {
     fn backup_changed(&self) {}
     fn ask(&self, _: ReadQuestion) {}
     fn ask_change(&self, _: ChangeQuestion) {}
+    fn ask_token(&self, _: TokenQuestion) {}
 }
 
 /// The way back for an answer. Dropped: there is no answer.
@@ -448,7 +449,7 @@ impl Host {
 
     /// The same by what is known now.
     pub(crate) fn has_rule_for(&self, record: &str) -> bool {
-        self.rules.lock().unwrap().as_ref().is_none_or(|rules| rules.iter().any(|p| matches(p, record)))
+        self.rules.lock().unwrap().as_ref().is_none_or(|rules| rules.iter().any(|p| matches_any_case(p, record)))
     }
 
     fn refuse(&self, e: AccessEvent) -> Result<AccessKind> {
