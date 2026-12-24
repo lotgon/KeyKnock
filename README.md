@@ -27,6 +27,9 @@ OpenBao keeps the secrets and checks the rights. KeyKnock makes every access vis
 
 ![How KeyKnock works: a project keeps names, kk run asks OpenBao for the values, OpenBao asks KeyKnock first](docs/how-it-works.svg)
 
+Step by step, as three short animations: [docs/how-it-works.html](docs/how-it-works.html). GitHub shows only the source of this page, so download
+it and open it in a browser. The first animation is what KeyKnock does today; the other two, with OpenBao on a server, are planned.
+
 1. `kk run -- program` reads `keyknock.env` in the project folder. The file has names and places, no values, and lives in git.
 2. For every secret it asks OpenBao, the store on your own PC.
 3. OpenBao asks KeyKnock before it answers. KeyKnock shows a corner window, asks you when this program has no permission for the secret, and writes the history.

@@ -102,6 +102,6 @@ In the history: `Refused` stays KeyKnock's own no, `RefusedByServer` is the serv
 2. Servers in our own store, their names, `server` in events and permissions.
 3. The door reads from both; the example of the concept as a test in both modes.
 4. The page "Servers" in the settings: add, try, change, remove.
-5. `kk list`, `kk vars`, the documents.
+5. `kk list`, `kk vars`, the documents, and the sign "Planned" in `docs/how-it-works.html` and its line in the README.
 
 Later: a second factor at the login, several accounts for one server, namespaces, renewing a token, proxies, http in the own network, writing.
