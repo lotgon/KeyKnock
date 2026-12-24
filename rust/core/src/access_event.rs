@@ -1,4 +1,5 @@
-use crate::gate::{RULES_MOUNT, TRAY_USER};
+use crate::permission::with_server;
+use crate::gate::{RULES_MOUNT, SERVERS_DATA, TRAY_USER};
 use crate::{Caller, SecretRef, Verdict, judge};
 use chrono::{DateTime, FixedOffset, Local};
 use regex::Regex;
@@ -33,8 +34,11 @@ pub enum AccessKind {
 pub struct AccessEvent {
     pub time: DateTime<FixedOffset>,
     pub kind: AccessKind,
-    /// The account in OpenBao.
+    /// The account in OpenBao, ours or that of `server`.
     pub who: String,
+    /// The id of the server the record is on, see [`crate::ServerInfo`]; empty: our own OpenBao.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub server: String,
     /// The record.
     pub secret: String,
     /// What the program says it is, or what kk is going to start. Not checked, see `app`.
@@ -91,6 +95,7 @@ impl AccessEvent {
             time: Local::now().fixed_offset(),
             kind,
             who: who.into(),
+            server: String::new(),
             secret: secret.into(),
             program: String::new(),
             why: String::new(),
@@ -103,6 +108,11 @@ impl AccessEvent {
             always: false,
             asked: false,
         }
+    }
+
+    /// The record as the owner sees it.
+    pub fn what(&self) -> String {
+        with_server(&self.secret, &self.server)
     }
 
     pub(crate) fn by(self, caller: &Caller) -> AccessEvent {
@@ -141,7 +151,8 @@ impl Reported {
         } else if let Some((mount, area, record)) = record_path(path) {
             // Reading the ask rules is not news: they are no secret, and kk reads them on every run.
             // KeyKnock's own failed reads of them are in its log, not repeated in the history at every retry.
-            if mount == RULES_MOUNT && operation == "read" && (!failed || who == TRAY_USER) {
+            // The owner's read of a server is one, because a login is in it.
+            if mount == RULES_MOUNT && operation == "read" && (who == TRAY_USER || !failed && !path.starts_with(SERVERS_DATA)) {
                 return None;
             }
             let is_about = area == "metadata";

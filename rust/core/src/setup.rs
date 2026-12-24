@@ -4,7 +4,7 @@ use crate::bao_client::{CHANGE_HEADER, FOLDER_HEADER, PROGRAM_HEADER, WHY_HEADER
 use crate::access_event::all_in_one_line;
 use crate::data_folder::new_password;
 pub use crate::gate::{OWNER_USER, PERMISSIONS_PATH, RULES_PATH};
-use crate::gate::{RULES_MOUNT, TRAY_USER};
+use crate::gate::{RULES_MOUNT, SERVERS_DATA, SERVERS_META, TRAY_USER};
 use crate::{BaoClient, DataFolder, Error, Host, KeyLock, Permission, Result, SecretRef, Settings, StoreKey, StoreLocks, Ui, crypto, phrase};
 use chrono::DateTime;
 use regex::Regex;
@@ -133,13 +133,15 @@ async fn show_headers(bao: &BaoClient) -> Result<()> {
 }
 
 /// KeyKnock's own account carries out the changes the owner allowed. It can write but not read a value, and the hook refuses
-/// its writes unless they belong to an allowed change.
+/// its writes unless they belong to an allowed change. The hook also refuses it the servers, unless this process asks.
 async fn tray_policy(bao: &BaoClient) -> Result<()> {
     let text = format!(
         r#"
 path "sys/storage/raft/snapshot" {{ capabilities = ["read"] }}
 path "{RULES_PATH}" {{ capabilities = ["create", "read", "update"] }}
 path "{PERMISSIONS_PATH}" {{ capabilities = ["create", "read", "update"] }}
+path "{SERVERS_DATA}*" {{ capabilities = ["create", "read", "update"] }}
+path "{SERVERS_META}*" {{ capabilities = ["list", "delete"] }}
 path "secrets/data/*" {{ capabilities = ["create", "update", "patch"] }}
 path "secrets/subkeys/*" {{ capabilities = ["read"] }}
 path "secrets/metadata/*" {{ capabilities = ["patch"] }}
@@ -153,9 +155,9 @@ path "auth/userpass/users/{TRAY_USER}" {{ capabilities = ["deny"] }}
     policy(bao, "keyknock-tray", &text).await
 }
 
-/// Whether KeyKnock's account has all the rights of [`tray_policy`]. Not in a store made before 2026-12-25.
+/// Whether KeyKnock's account has all the rights of [`tray_policy`]. Not in a store made by an older KeyKnock.
 pub(crate) async fn is_current(tray: &BaoClient) -> Result<bool> {
-    let rights = [("secrets/data/x", "patch"), ("secrets/metadata/x", "patch"), (PERMISSIONS_PATH, "update")];
+    let rights = [("secrets/data/x", "patch"), ("secrets/metadata/x", "patch"), (PERMISSIONS_PATH, "update"), ("keyknock/metadata/servers/x", "delete")];
     let answer = tray.post("sys/capabilities-self", json!({ "paths": rights.map(|r| r.0) })).await?;
     Ok(rights.iter().all(|(path, right)| list(&answer["data"][path]).any(|c| c == *right)))
 }
@@ -272,7 +274,7 @@ pub(crate) fn check_client_name(name: &str) -> Result<()> {
 // ---- ask rules and permissions -----------------------------------------------------------------
 
 /// The content of a record of KeyKnock itself; `null` when it was never written.
-async fn own_record(bao: &BaoClient, path: &str) -> Result<Value> {
+pub(crate) async fn own_record(bao: &BaoClient, path: &str) -> Result<Value> {
     let (status, mut body) = bao.send(Method::GET, path, None).await?;
     // 404 without an error is "nothing yet"; with one it is a store without the keyknock mount
     if status == 404 && body["errors"].as_array().is_none_or(Vec::is_empty) {
@@ -282,6 +284,16 @@ async fn own_record(bao: &BaoClient, path: &str) -> Result<Value> {
         return Err(Error::Bao { status, message: format!("reading {path}: {status}") });
     }
     Ok(body["data"]["data"].take())
+}
+
+/// The names under a path of KeyKnock itself that ends with a slash.
+pub(crate) async fn list_own(bao: &BaoClient, path: &str) -> Result<Vec<String>> {
+    let (status, body) = bao.send(Method::from_bytes(b"LIST").expect("a method"), path, None).await?;
+    match status {
+        404 => Ok(vec![]),
+        300.. => Err(Error::Bao { status, message: format!("LIST {path}: {status}") }),
+        _ => Ok(list(&body["data"]["keys"]).map(str::to_owned).collect()),
+    }
 }
 
 /// The ask rules: records the owner must allow on every read. Empty when none were set.
@@ -305,19 +317,30 @@ pub async fn read_permissions(bao: &BaoClient) -> Result<Vec<Permission>> {
     let saved = own_record(bao, PERMISSIONS_PATH).await?;
     // the owner can edit it by hand: an entry that is not complete allows nothing
     let text = |p: &Value, name: &str| p[name].as_str().filter(|t| !t.is_empty()).map(str::to_owned);
-    let permission = |p: &Value| {
+    let permission = |p: &Value, server: String| {
         let since = p["since"].as_str().and_then(|s| DateTime::parse_from_rfc3339(s).ok());
         let since = since.unwrap_or_default();
-        Some(Permission { who: text(p, "account")?, app: text(p, "program")?, record: text(p, "record")?, since, until: None })
+        Some(Permission { who: text(p, "account")?, app: text(p, "program")?, server, record: text(p, "record")?, since, until: None })
     };
-    Ok(saved["permissions"].as_array().into_iter().flatten().filter_map(permission).collect())
+    let all = |key: &str| saved[key].as_array().into_iter().flatten();
+    let here = all("permissions").filter_map(|p| permission(p, String::new()));
+    Ok(here.chain(all(ON_SERVERS).filter_map(|p| permission(p, text(p, "server")?))).collect())
 }
+
+/// Permissions for records on servers. A list of its own: a KeyKnock that knows no servers would take one for a record of the same name here.
+const ON_SERVERS: &str = "server_permissions";
 
 /// Replaces the lasting permissions; those for an hour are left out.
 pub async fn write_permissions(bao: &BaoClient, all: &[Permission]) -> Result<()> {
-    let lasting = all.iter().filter(|p| p.until.is_none());
-    let entries: Vec<_> = lasting.map(|p| json!({ "account": p.who, "program": p.app, "record": p.record, "since": p.since.to_rfc3339() })).collect();
-    bao.post(PERMISSIONS_PATH, json!({ "data": { "permissions": entries } })).await.map(drop)
+    let entry = |p: &Permission| json!({ "account": p.who, "program": p.app, "record": p.record, "since": p.since.to_rfc3339() });
+    let (here, there): (Vec<_>, Vec<_>) = all.iter().filter(|p| p.until.is_none()).partition(|p| p.server.is_empty());
+    let there = there.into_iter().map(|p| {
+        let mut entry = entry(p);
+        entry["server"] = p.server.as_str().into();
+        entry
+    });
+    let data = json!({ "permissions": here.into_iter().map(entry).collect::<Vec<_>>(), ON_SERVERS: there.collect::<Vec<_>>() });
+    bao.post(PERMISSIONS_PATH, json!({ "data": data })).await.map(drop)
 }
 
 // ---- secrets -----------------------------------------------------------------------------------

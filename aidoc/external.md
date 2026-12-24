@@ -1,6 +1,6 @@
 # An OpenBao that somebody else runs (issue 37)
 
-Design of 2026-12-24. Step 1 of the steps below is built (`rust/core/src/server.rs`), nothing uses it yet. What it must do: checks E01-E05 in the issue.
+Design of 2026-12-24. Steps 1 and 2 of the steps below are built (`rust/core/src/server.rs`, `servers.rs`), nothing uses them yet. What it must do: checks E01-E05 in the issue.
 
 ## In short
 
@@ -23,8 +23,8 @@ Design of 2026-12-24. Step 1 of the steps below is built (`rust/core/src/server.
 
 | What | Where | Why |
 |---|---|---|
-| Servers (id, name, address, CA, mount and folder in it, KV version) and their logins | our own OpenBao, `keyknock/data/servers/<id>` | Encrypted and in the backup. No second place for secrets. `kk` and its accounts have no right there, see below for KeyKnock's own |
-| Permissions | where they are now, with the id of the server | One list to look through and to take back |
+| Servers (id, address, CA, mount and folder in it, KV version) and their logins | our own OpenBao, `keyknock/data/servers/<name>` | Encrypted and in the backup. No second place for secrets. `kk` and its accounts have no right there, see below for KeyKnock's own |
+| Permissions | where they are now, those for servers in a list of their own (`server_permissions`) with the id of the server | One place to look through and to take back. An older KeyKnock would take one in the same list for a record of the same name here |
 | Ask rules | where they are now | They go by the name |
 
 **The logins need more than a right.** The password of KeyKnock's own account lies in the data folder, and any program of this user can log in with it. So `gate.rs` does
@@ -39,7 +39,13 @@ back after a new Windows; it can come later if people ask for it.
 `AccessEvent` and `Permission` get `server` (the id, empty for our own OpenBao), and a permission covers only its own server and account. The
 account is in `who`, as today: the user on that server, or the display name of the token (E05). An ask rule needs no id: it goes by the
 name wherever the record is, which can only make KeyKnock ask more. The id is random and never used
-again. Removing a server takes back its permissions; so does another address, mount or account, because behind the same name there are other secrets then.
+again. Removing a server takes back its permissions. Another address, mount, folder or account gives the server a new id and takes back the permissions of the old one,
+because behind the same name there are other secrets then; an answer to a question that was still open holds for nothing. A server that is damaged, or deleted on the
+OpenBao page, keeps its permissions until it is removed in KeyKnock: the owner can still repair it. What the owner edits by hand on the OpenBao page
+keeps the id. So does a new token in place of an old one: mostly it is the old one renewed, the same records are behind it, and its display name in `who` still has to be the same.
+
+The path has the name and not the id, so there are never two servers of one name. A name can not be changed: it is a part of every record's name. Two names
+that differ only in capital letters are refused.
 
 "`acme/*` for 1 hour" would be the whole server: this button is not shown for its records. For records that are here it stays and covers only those.
 
@@ -51,7 +57,10 @@ not know.
 A token, or a user and a password (userpass; a login for every order, ended after it). The owner types it into a window of KeyKnock, never into `kk` or a chat.
 
 - **One refused login is the last one.** Five wrong passwords lock the account on the server for 15 minutes, for everybody who uses it. After the first refusal KeyKnock
-  keeps "the login was refused" with the server, also over a restart, and sends no login until the owner has changed it or pressed "Try again".
+  keeps "the login was refused" with the server, also over a restart, and sends no login until the owner has changed it or pressed "Try again", which is a line in the history. Logins with a
+  password go to a server one after another, so that several programs at once are one try too. A token locks nothing and is tried every time. A refusal that can not be
+  saved is kept in memory, so it holds until KeyKnock is closed.
+- **Another address needs the login once more**: a login must not get to a server it was not made for.
 - https only, except for `127.0.0.1` (a server in Docker on this computer). While such a server is stopped, another user of this computer could take its port and get the
   login; the window says so when such an address is added. An own CA can be given as a file, and then only that one is trusted, not those of the system; "do not check the certificate" does not exist.
 - No redirects: a header with the token would go along to another address. The answer names the address, and the owner decides.
@@ -99,9 +108,9 @@ In the history: `Refused` stays KeyKnock's own no, `RefusedByServer` is the serv
 ## Steps, a pull request each
 
 1. **Done:** the client for servers, with the table above as tests against a second real OpenBao (`rust/core/tests/server.rs`).
-2. Servers in our own store, their names, `server` in events and permissions.
+2. **Done:** servers in our own store (`servers.rs`), their names, `server` in events and permissions, the one try of a refused password.
 3. The door reads from both; the example of the concept as a test in both modes.
 4. The page "Servers" in the settings: add, try, change, remove.
-5. `kk list`, `kk vars`, the documents.
+5. `kk list`, `kk vars`, the documents, and the sign "Planned" in `docs/how-it-works.html` and its line in the README.
 
 Later: a second factor at the login, several accounts for one server, namespaces, renewing a token, proxies, http in the own network, writing.

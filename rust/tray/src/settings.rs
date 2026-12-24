@@ -323,7 +323,7 @@ impl SettingsWindow {
                     row.set_selected(at.is_some());
                     row.col(|ui| _ = ui.horizontal(|ui| {
                         let mut on = at.is_some();
-                        let name = format!("{} may read {}", texts::app_name(&p.app), p.record);
+                        let name = format!("{} may read {}", texts::app_name(&p.app), p.what());
                         let check = ui.checkbox(&mut on, "");
                         check.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, &name));
                         if check.changed() {
@@ -335,7 +335,7 @@ impl SettingsWindow {
                         let about = format!("{}\naccount {}, allowed {}", p.app, p.who, p.since.with_timezone(&Local).format("%Y-%m-%d %H:%M"));
                         look::one_line(ui, texts::app_in_list(&p.app)).on_hover_text(about);
                     }));
-                    row.col(|ui| _ = look::one_line(ui, &p.record));
+                    row.col(|ui| _ = look::one_line(ui, p.what()));
                     row.col(|ui| _ = ui.label(p.until.map_or("always".into(), |u| u.with_timezone(&Local).format("%H:%M").to_string())));
                 });
             });

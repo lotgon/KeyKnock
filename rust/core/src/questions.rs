@@ -177,7 +177,7 @@ impl Host {
                 let all = || waiting.collecting.values().chain(&waiting.open).filter(|b| !b.settled.is_cancelled());
                 let of_it = || all().filter(|b| b.app == request.app);
                 // the program gave up and asks for the same again: one question is enough
-                let is_same = |b: &&Arc<Batch>| b.reads.lock().unwrap().iter().any(|r| (&r.who, &r.secret) == (&request.who, &request.secret));
+                let is_same = |b: &&Arc<Batch>| b.reads.lock().unwrap().iter().any(|r| (&r.who, &r.server, &r.secret) == (&request.who, &request.server, &request.secret));
                 // only what is on the screen: the others still take reads
                 let open = || waiting.open.iter();
                 open().filter(|b| b.app == request.app).filter(is_same).for_each(|b| _ = b.give_way());
@@ -275,8 +275,16 @@ impl Host {
         }
         let until = matches!(answer, Answer::SecretForAnHour | Answer::CompanyForAnHour).then(|| Local::now().fixed_offset() + GRANT);
         if until.is_some() || answer == Answer::Always {
-            let records = reads.iter().map(|r| if answer == Answer::CompanyForAnHour { company(&r.secret) } else { r.secret.clone() });
-            if let Err(x) = self.remember(first, records.collect(), until).await {
+            let new = |r: &AccessEvent| Permission {
+                who: r.who.clone(),
+                app: r.app.clone(),
+                server: r.server.clone(),
+                // of a server this would be all there is
+                record: if answer == Answer::CompanyForAnHour && r.server.is_empty() { company(&r.secret) } else { r.secret.clone() },
+                since: Local::now().fixed_offset(),
+                until,
+            };
+            if let Err(x) = self.remember(first, reads.iter().map(new).collect(), until.is_none()).await {
                 log::error("A permission could not be saved", &x);
                 self.ui.problem(&format!("The permission could not be saved, so it holds only once: {x}"));
                 return Given::Answer(Answer::Once, None);
@@ -289,19 +297,18 @@ impl Host {
         batch.reads.lock().unwrap().iter().all(|r| self.for_an_hour(r).is_some() || !batch.every_time && self.is_always(r))
     }
 
-    async fn remember(&self, e: &AccessEvent, records: Vec<String>, until: Option<DateTime<FixedOffset>>) -> Result<()> {
+    async fn remember(&self, e: &AccessEvent, permissions: Vec<Permission>, always: bool) -> Result<()> {
         {
             let mut saved = self.saved.lock().await;
-            if until.is_none() && !saved.loaded {
+            if always && !saved.loaded {
                 self.reload_permissions(&mut saved).await?;
             }
             let mut next = self.permissions();
-            for record in records {
-                let new = Permission { who: e.who.clone(), app: e.app.clone(), record, since: Local::now().fixed_offset(), until };
+            for new in permissions {
                 next.retain(|p| !p.is_same(&new));
                 next.push(new);
             }
-            if until.is_none() {
+            if always {
                 self.save_permissions(e, &next, &mut saved).await?;
             }
             *self.questions.permissions.lock().unwrap() = next;
@@ -323,7 +330,7 @@ impl Host {
             now.retain(|p| !p.is_same(permission)); // holds at once, whatever happens to the list in OpenBao
             now.clone()
         };
-        let e = AccessEvent { app: permission.app.clone(), ..AccessEvent::new(AccessKind::TakenBack, &permission.who, &permission.record) };
+        let e = AccessEvent { app: permission.app.clone(), server: permission.server.clone(), ..AccessEvent::new(AccessKind::TakenBack, &permission.who, &permission.record) };
         if permission.until.is_none() {
             saved.taken_back.push(permission.clone());
         }
@@ -378,10 +385,10 @@ impl Host {
             return Ok(());
         }
         for p in before.iter().filter(|b| !lasting.iter().any(|p| p.is_same(b))) {
-            self.record(AccessEvent { app: p.app.clone(), ..AccessEvent::new(AccessKind::TakenBack, &p.who, &p.record) })?;
+            self.record(AccessEvent { app: p.app.clone(), server: p.server.clone(), ..AccessEvent::new(AccessKind::TakenBack, &p.who, &p.record) })?;
         }
         for p in lasting.iter().filter(|p| !before.iter().any(|b| b.is_same(p))) {
-            self.record(AccessEvent::new(AccessKind::Admin, "permissions", &format!("added {} for {}", p.record, p.app)))?;
+            self.record(AccessEvent::new(AccessKind::Admin, "permissions", &format!("added {} for {}", p.what(), p.app)))?;
         }
         Ok(())
     }

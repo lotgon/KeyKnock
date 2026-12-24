@@ -8,6 +8,8 @@ pub struct Permission {
     pub who: String,
     /// The program, see [`AccessEvent::app`].
     pub app: String,
+    /// The id of the server the record is on, see [`crate::ServerInfo`]; empty: our own OpenBao.
+    pub server: String,
     /// A record name, exactly. Only for an hour also "acme/*".
     pub record: String,
     pub since: DateTime<FixedOffset>,
@@ -21,12 +23,25 @@ impl Permission {
             None => self.record == e.secret,
             Some(until) => until > Local::now() && matches(&self.record, &e.secret),
         };
-        record && !self.app.is_empty() && self.who == e.who && same_app(&self.app, &e.app)
+        record && !self.app.is_empty() && self.who == e.who && self.server == e.server && same_app(&self.app, &e.app)
+    }
+
+    /// For the owner, see [`with_server`].
+    pub fn what(&self) -> String {
+        with_server(&self.record, &self.server)
     }
 
     /// The same permission, whenever it was given.
     pub fn is_same(&self, other: &Permission) -> bool {
-        self.who == other.who && same_app(&self.app, &other.app) && self.record == other.record && self.until == other.until
+        self.who == other.who && same_app(&self.app, &other.app) && self.server == other.server && self.record == other.record && self.until == other.until
+    }
+}
+
+/// "acme/jira", or "acme/jira on the server acme": behind the same name here is another secret.
+pub(crate) fn with_server(record: &str, server: &str) -> String {
+    match record.split_once('/') {
+        Some((name, _)) if !server.is_empty() => format!("{record} on the server {name}"),
+        _ => record.into(),
     }
 }
 

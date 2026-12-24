@@ -28,7 +28,7 @@ struct Line {
 impl From<&AccessEvent> for Line {
     fn from(e: &AccessEvent) -> Line {
         let time = e.time.format("%Y-%m-%d %H:%M:%S").to_string();
-        let cells = [time, e.who.clone(), texts::kind(e), e.secret.clone(), texts::app_in_list(&e.app), e.chain.clone(), e.program.clone(), e.folder.clone(), e.why.clone()];
+        let cells = [time, e.who.clone(), texts::kind(e), e.what(), texts::app_in_list(&e.app), e.chain.clone(), e.program.clone(), e.folder.clone(), e.why.clone()];
         Line { lower: cells.join("\n").to_lowercase(), cells, is_bad: texts::tone(e.kind) == Tone::Bad }
     }
 }
