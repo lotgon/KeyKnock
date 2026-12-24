@@ -333,11 +333,11 @@ impl Host {
     async fn plan_description(&self, record: String, text: String, only_new: bool, made: &HashSet<String>) -> Result<Option<Step>> {
         let (fields, before) = self.tray(|bao| { let record = record.clone(); async move { setup::look(&bao, &record).await } }).await?;
         let is_there = matches!(fields, Fields::Names(_)) || made.contains(&record);
-        if before == text || only_new && (!is_there || !before.is_empty()) {
-            return Ok(None);
-        }
-        if !is_there {
+        if !is_there && !only_new {
             return Err(Error::BadInput(format!("there is no record {record} to describe")));
+        }
+        if !is_there || before == text || only_new && !before.is_empty() {
+            return Ok(None);
         }
         let mut lines = vec![];
         if !before.is_empty() {

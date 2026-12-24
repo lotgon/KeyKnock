@@ -114,5 +114,5 @@ independent of the backup work; 10 needs 9.
 | [38](https://github.com/lotgon/KeyKnock/issues/38) | Corner window: history and take back | done 2026-12-24 (Rust), on the owner's PC since then; its buttons were not clicked by a person yet |
 | [39](https://github.com/lotgon/KeyKnock/issues/39) | MCP server | 37 |
 | [52](https://github.com/lotgon/KeyKnock/issues/52) | `kk new`: a new token into the store and a GitHub secret | done 2026-12-24 (Rust), tested with scripts in place of Claude Code and GitHub CLI, and on the same day once for real on Windows: the owner made a Claude token, it went into the store and a GitHub secret, and Claude took it. Not tried: a pasted token of a real service; macOS |
-| [60](https://github.com/lotgon/KeyKnock/issues/60) | A description for every record | done 2026-12-24 (Rust); not yet on the owner's PC |
+| [60](https://github.com/lotgon/KeyKnock/issues/60) | A description for every record | done 2026-12-24 (Rust), on the owner's PC since then |
 | [41](https://github.com/lotgon/KeyKnock/issues/41) | Rewrite in Rust | stages 1 to 5 of 6 done 2026-12-23 (`src/` is still there), see `rust.md` |

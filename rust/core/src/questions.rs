@@ -254,8 +254,8 @@ impl Host {
         records.sort();
         records.dedup();
         let about = if self.is_settled(&batch) { BTreeMap::new() } else { self.descriptions(&records).await };
-        // the answer to another question may have come while this one was collected
-        if !self.is_settled(&batch) {
+        // the answer to another question may have come while this one was collected, or nobody waits for it any more
+        if !self.is_settled(&batch) && !batch.settled.is_cancelled() {
             let (reply, replied) = Reply::new();
             let waits = batch.waits.lock().unwrap().clone();
             self.ui.ask(ReadQuestion { event: first.clone(), records, about, every_time: batch.every_time, may_remember: known && self.may_remember(), waits, reply });
