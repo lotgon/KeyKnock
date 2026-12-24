@@ -428,8 +428,12 @@ async fn describe(o: Options) -> Result<i32> {
         }
         [record, text] if o.get("--file").is_none() => {
             let record = record.parse::<SecretRef>()?.name;
-            change(&o, "kk describe", &[Change::Describe { record: record.clone(), text: text.to_string(), only_new: false }]).await?;
-            say(if text.trim().is_empty() { format!("{record} has no description now") } else { format!("described {record}") });
+            let done = change(&o, "kk describe", &[Change::Describe { record: record.clone(), text: text.to_string(), only_new: false }]).await?;
+            say(match (done.is_empty(), text.trim().is_empty()) {
+                (true, _) => format!("nothing to do: {record} is as you want it"),
+                (_, true) => format!("{record} has no description now"),
+                _ => format!("described {record}"),
+            });
         }
         _ => return Err(usage("usage: kk describe <company/service> \"<text>\" | kk describe [--file keyknock.env]")),
     }

@@ -476,7 +476,9 @@ async fn changes_go_through_the_owner() {
     has(&kk.run(&["describe", "many/two", "The second"]).await, 0, &["described many/two\n"]);
     has(&kk.run(&["list"]).await, 0, &["  many/one   password, user\n      The first of many; its user\n", "      The second\n"]);
     has(&kk.run(&["vars", "--file", "many.env"]).await, 0, &["many/two", "The second"]);
+    has(&kk.run(&["describe", "many/two", "The second"]).await, 0, &["nothing to do: many/two"]);
     has(&kk.run(&["describe", "many/two", ""]).await, 0, &["many/two has no description now"]);
+    has(&kk.run(&["describe", "many/none", ""]).await, 2, &["there is no record many/none"]);
     has(&kk.run(&["describe", "many/none", "x"]).await, 2, &["there is no record many/none", "Nothing was changed."]);
     has(&kk.run(&["describe", "many/one"]).await, 2, &["usage: kk describe"]);
     // a comment that repeats a value is left out, and the values are stored
