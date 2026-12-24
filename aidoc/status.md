@@ -109,7 +109,7 @@ independent of the backup work; 10 needs 9.
 | [29](https://github.com/lotgon/KeyKnock/issues/29) | Ask at the first read, remember the answer, take it back | done 2026-12-23; on the owner's store since then: one question answered with "once" |
 | [30](https://github.com/lotgon/KeyKnock/issues/30) | Small gaps from the review | |
 | [36](https://github.com/lotgon/KeyKnock/issues/36) | A hang of OpenBao in which `sys/seal-status` still answers | |
-| [37](https://github.com/lotgon/KeyKnock/issues/37) | Connect to an OpenBao that somebody else runs | 41; designed 2026-12-24, see `external.md`, nothing is built yet |
+| [37](https://github.com/lotgon/KeyKnock/issues/37) | Connect to an OpenBao that somebody else runs | 41; designed 2026-12-24, see `external.md`; step 1 of 5 is built (the client for servers), nothing uses it yet |
 | [38](https://github.com/lotgon/KeyKnock/issues/38) | Corner window: history and take back | done 2026-12-24 (Rust), on the owner's PC since then; its buttons were not clicked by a person yet |
 | [39](https://github.com/lotgon/KeyKnock/issues/39) | MCP server | 37 |
 | [52](https://github.com/lotgon/KeyKnock/issues/52) | `kk new`: a new token into the store and a GitHub secret | done 2026-12-24 (Rust), tested with scripts in place of Claude Code and GitHub CLI, and on the same day once for real on Windows: the owner made a Claude token, it went into the store and a GitHub secret, and Claude took it. Not tried: a pasted token of a real service; macOS |

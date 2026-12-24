@@ -1,6 +1,6 @@
 # An OpenBao that somebody else runs (issue 37)
 
-Design of 2026-12-24, nothing of it is built. What it must do: checks E01-E05 in the issue.
+Design of 2026-12-24. Step 1 of the steps below is built (`rust/core/src/server.rs`), nothing uses it yet. What it must do: checks E01-E05 in the issue.
 
 ## In short
 
@@ -8,14 +8,16 @@ Design of 2026-12-24, nothing of it is built. What it must do: checks E01-E05 in
     this computer  "acme" is a server: https://bao.example.com, mount "team"
     kk run  ->  door of KeyKnock  ->  who asks? allowed?  ->  GET team/data/jira on that server
 
-- **The first part of a record's name says where it is.** A server is added under a name that no local record uses as its first part. So `keyknock.env`, `kk`, the ask
-  rules and the windows need nothing new, and one person of a team can have `acme/*` on this computer and another on the server. *To be confirmed by the owner:* it is
-  a part of files that are committed.
-  The owner can still make a local `acme/x` or `acme` on the OpenBao page. So before a read from a server KeyKnock looks whether our own OpenBao has a record of that
-  name; if it has, nothing is read and both places are named.
+- **A server has the name of whom its secrets come from**, mostly a company, and this name is the first part of a record's name (owner, 2026-12-24). So `keyknock.env`,
+  `kk`, the ask rules and the windows need nothing new, and one person of a team can have `acme/jira` on this computer and another on the server.
+- **The whole name says where a record is, not its first part**: many have their own `acme/hsm-api` here while `acme/jira` is on the company's server. A record that is here is
+  read here, and the server is not asked. Only when our own OpenBao says "no such record" is it the server's. Any other answer of ours (sealed, no answer, no right) is an
+  error and never leads to the server. So a record that somebody adds on the server can not take the place of one that is here, and a server that is down does not stop local reads.
+  The other way round: whoever makes a local record under the name of a server is told in the question that it will be used instead of the one there. `kk vars`, the
+  question and the history say where a record is.
 - **The check is the one of the door** (`rust/core/src/door.rs`), which never needed the audit hook. The hook stays the second lock of our own OpenBao and hears
   nothing about a server, so nobody is asked twice.
-- **KeyKnock only reads from a server.** `kk set`, `import`, `new` and `client` refuse its names.
+- **KeyKnock only reads from a server.** `kk set`, `import` and `new` always write into our own OpenBao.
 
 ## Where things are kept
 
@@ -35,11 +37,11 @@ So KeyKnock's own store is always there, also for somebody who only wants to use
 back after a new Windows; it can come later if people ask for it.
 
 `AccessEvent` and `Permission` get `server` (the id, empty for our own OpenBao), and a permission covers only its own server and account. The
-account is in `who`, as today: the user on that server, or the display name of the token (E05). An ask rule needs no id, since the first part of a name belongs to one
-server; it stays when the server is removed, which can only make KeyKnock ask more. The id is random and never used
+account is in `who`, as today: the user on that server, or the display name of the token (E05). An ask rule needs no id: it goes by the
+name wherever the record is, which can only make KeyKnock ask more. The id is random and never used
 again. Removing a server takes back its permissions; so does another address, mount or account, because behind the same name there are other secrets then.
 
-"`acme/*` for 1 hour" would be the whole server: this button is not shown for its records.
+"`acme/*` for 1 hour" would be the whole server: this button is not shown for its records. For records that are here it stays and covers only those.
 
 Only the usual account of KeyKnock (`default`) reads from servers: what a restricted account may read is written in the policies of our own OpenBao, which a server does
 not know.
@@ -51,7 +53,7 @@ A token, or a user and a password (userpass; a login for every order, ended afte
 - **One refused login is the last one.** Five wrong passwords lock the account on the server for 15 minutes, for everybody who uses it. After the first refusal KeyKnock
   keeps "the login was refused" with the server, also over a restart, and sends no login until the owner has changed it or pressed "Try again".
 - https only, except for `127.0.0.1` (a server in Docker on this computer). While such a server is stopped, another user of this computer could take its port and get the
-  login; the window says so when such an address is added. An own CA can be given as a file; "do not check the certificate" does not exist.
+  login; the window says so when such an address is added. An own CA can be given as a file, and then only that one is trusted, not those of the system; "do not check the certificate" does not exist.
 - No redirects: a header with the token would go along to another address. The answer names the address, and the owner decides.
 - `why`, program and folder stay here: they tell the owner of the server things about this computer.
 - The client for servers is a type of its own that can only ask for the state, log in and out, look and read. What it can not do (init, unseal, write) nobody can call by mistake.
@@ -79,7 +81,8 @@ Tried on 2026-12-24 with throwaway servers, OpenBao 2.7.4:
 | Unknown CA | the TLS handshake fails | the certificate is not trusted |
 | http to an https port | 400, plain text, not JSON | not an OpenBao address, try https |
 | Wrong user or password | 400, the same for both | the login was refused |
-| Account locked after wrong passwords | 403 for the login, also with the right password (see `openbao-notes.md`; the text is still to be looked at in step 1) | the account may be locked, wait 15 minutes |
+| Account locked after wrong passwords, or no userpass on the server | 403 with exactly `permission denied` for the login, the same for both; when locked also with the right password | the account is locked, wait 15 minutes, or there is no such way to log in |
+| The server wants a second factor (TOTP, Duo, Okta, PingID) | 200 with an empty `client_token` and `mfa_requirement` | the server wants a second factor; use a token |
 | Token ended or made up | 403 with exactly `permission denied`, also for `auth/token/lookup-self` | the login has ended |
 | No right for this path | 403 with `1 error occurred: * permission denied` | the server does not allow it |
 | Namespace that does not exist | 404 `namespace not found` | (namespaces come later) |
@@ -95,10 +98,10 @@ In the history: `Refused` stays KeyKnock's own no, `RefusedByServer` is the serv
 
 ## Steps, a pull request each
 
-1. The client for servers, with the table above as tests against a second real OpenBao.
+1. **Done:** the client for servers, with the table above as tests against a second real OpenBao (`rust/core/tests/server.rs`).
 2. Servers in our own store, their names, `server` in events and permissions.
 3. The door reads from both; the example of the concept as a test in both modes.
 4. The page "Servers" in the settings: add, try, change, remove.
 5. `kk list`, `kk vars`, the documents.
 
-Later: several accounts for one server, namespaces, renewing a token, proxies, http in the own network, writing.
+Later: a second factor at the login, several accounts for one server, namespaces, renewing a token, proxies, http in the own network, writing.

@@ -1,0 +1,368 @@
+//! The client for an OpenBao that somebody else runs, against a second real one: the table in `aidoc/external.md`.
+
+mod common;
+
+use common::{impostor, no_bao};
+use keyknock_core::server::{Kv, Login, Place, Problem, Server, Session};
+use keyknock_core::{BaoClient, Error, setup};
+use reqwest::Method;
+use serde_json::{Value, json};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+use zeroize::Zeroizing;
+
+const ROOT: &str = "made-up-root";
+const PASSWORD: &str = "made-up-password";
+
+/// Another OpenBao, with nothing in common with KeyKnock's own.
+struct Foreign {
+    process: Child,
+    port: u16,
+    _folder: tempfile::TempDir,
+}
+
+impl Drop for Foreign {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+impl Foreign {
+    fn start(args: impl Fn(&Path, u16) -> Vec<String>) -> Foreign {
+        let folder = tempfile::tempdir().unwrap();
+        let port = setup::free_port();
+        let mut command = Command::new(setup::find_bao(None).unwrap());
+        command.arg("server").args(args(folder.path(), port)).current_dir(folder.path()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        // nothing of the person who runs the tests may get in, or be written to
+        for (name, _) in std::env::vars_os().filter(|(name, _)| ["BAO_", "VAULT_"].iter().any(|p| name.to_string_lossy().starts_with(p))) {
+            command.env_remove(name);
+        }
+        command.env("HOME", folder.path()).env("USERPROFILE", folder.path());
+        Foreign { process: command.spawn().unwrap(), port, _folder: folder }
+    }
+
+    /// Open and with a root token, in memory only.
+    fn dev(more: &[&str]) -> Foreign {
+        Foreign::start(|_, port| {
+            let mut args = vec!["-dev".into(), "-dev-no-store-token".into(), format!("-dev-root-token-id={ROOT}"), format!("-dev-listen-address=127.0.0.1:{port}")];
+            args.extend(more.iter().map(|a| a.to_string()));
+            args
+        })
+    }
+
+    /// As it comes: nobody has set it up.
+    fn new() -> Foreign {
+        Foreign::start(|folder, port| {
+            let config = folder.join("bao.hcl");
+            std::fs::write(&config, format!("storage \"inmem\" {{}}\nlistener \"tcp\" {{\n address = \"127.0.0.1:{port}\"\n tls_disable = true\n}}\n")).unwrap();
+            vec![format!("-config={}", config.display())]
+        })
+    }
+
+    /// With two mounts, "team" (version 2) and "old" (version 1), the same record in both, and the user "me" who may only read acme/*.
+    async fn with_records() -> (Foreign, BaoClient) {
+        let foreign = Foreign::dev(&[]);
+        let mut owner = BaoClient::new(format!("http://127.0.0.1:{}", foreign.port));
+        owner.token = Some(Zeroizing::new(ROOT.into()));
+        owner.wait_for(&[200]).await.unwrap();
+        for (mount, version) in [("team", "2"), ("old", "1")] {
+            owner.post(&format!("sys/mounts/{mount}"), json!({ "type": "kv", "options": { "version": version } })).await.unwrap();
+        }
+        let record = json!({ "token": "made-up-1", "port": 5 });
+        // a new mount needs a moment before it takes writes
+        for attempt in 0.. {
+            match owner.post("team/data/acme/jira", json!({ "data": record })).await {
+                Ok(_) => break,
+                Err(x) => assert!(attempt < 50, "{x}"),
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        owner.post("old/acme/jira", record).await.unwrap();
+        let read = r#"path "team/data/acme/*" { capabilities = ["read"] } path "old/acme/*" { capabilities = ["read"] }"#;
+        let look = format!(r#"{read} path "team/subkeys/acme/*" {{ capabilities = ["read"] }}"#);
+        for (name, policy) in [("reads", read), ("looks", &look)] {
+            owner.post(&format!("sys/policies/acl/{name}"), json!({ "policy": policy })).await.unwrap();
+        }
+        owner.post("sys/auth/userpass", json!({ "type": "userpass" })).await.unwrap();
+        owner.post("auth/userpass/users/me", json!({ "password": PASSWORD, "token_policies": "reads" })).await.unwrap();
+        (foreign, owner)
+    }
+
+    fn place(&self) -> Place {
+        Place { address: format!("http://127.0.0.1:{}", self.port), mount: "team".into(), folder: "acme".into(), ..Place::default() }
+    }
+
+    fn server(&self) -> Server {
+        Server::new(self.place()).unwrap()
+    }
+}
+
+fn token(text: &str) -> Login {
+    Login::Token(Zeroizing::new(text.into()))
+}
+
+fn password(user: &str, password: &str) -> Login {
+    Login::Password { user: user.into(), password: Zeroizing::new(password.into()) }
+}
+
+/// Another login of the server, made by its owner.
+async fn new_token(owner: &BaoClient, options: Value) -> String {
+    owner.post("auth/token/create", options).await.unwrap()["auth"]["client_token"].as_str().unwrap().into()
+}
+
+async fn problem(server: &Server, login: &Login) -> Problem {
+    server.login(login).await.err().expect("no login")
+}
+
+async fn value(session: &Session, record: &str) -> Result<String, Problem> {
+    session.read(record).await.map(|fields| fields["token"].to_string())
+}
+
+#[tokio::test]
+async fn reads_with_a_password_and_with_a_token() {
+    if no_bao() {
+        return;
+    }
+    let (foreign, owner) = Foreign::with_records().await;
+    let server = foreign.server();
+    assert_eq!(Ok(()), server.state().await);
+
+    let me = server.login(&password("me", PASSWORD)).await.unwrap();
+    assert_eq!("me", me.who);
+    let fields = me.read("jira").await.unwrap();
+    assert_eq!(("made-up-1", "5"), (fields["token"].as_str(), fields["port"].as_str()));
+    assert_eq!(Err(Problem::Missing), value(&me, "nothing").await);
+    owner.must(Method::DELETE, "team/data/acme/jira", None).await.unwrap();
+    assert_eq!(Err(Problem::Missing), value(&me, "jira").await, "deleted");
+
+    // a name must not lead out of its folder, here to a path that every login may read
+    for name in ["../../../auth/token/lookup-self", "..", ".", "", "/jira", "x/../jira"] {
+        assert_eq!(Err(Problem::Missing), me.read(name).await.map(|_| ()), "{name:?}");
+        assert_eq!(Err(Problem::Missing), me.may_read(name).await, "{name:?}");
+        assert_eq!(Err(Problem::Missing), me.fields(name).await, "{name:?}");
+        assert_eq!(Err(Problem::Missing), me.kv(name).await, "{name:?}");
+    }
+
+    // the same record in an old store
+    let old = Server::new(Place { mount: "/old/".into(), kv: Kv::V1, ..foreign.place() }).unwrap();
+    let given = new_token(&owner, json!({ "policies": ["reads"], "display_name": "laptop" })).await;
+    let session = old.login(&token(&given)).await.unwrap();
+    assert_eq!("token-laptop", session.who);
+    assert_eq!(Ok("made-up-1".into()), value(&session, "jira").await);
+    assert_eq!(Err(Problem::Missing), value(&session, "nothing").await);
+
+    // the owner's token stays when KeyKnock is done with it, its own login does not
+    session.end().await;
+    assert!(server.login(&token(&given)).await.is_ok());
+    let accessors = async || owner.must(Method::from_bytes(b"LIST").unwrap(), "auth/token/accessors", None).await.unwrap()["data"]["keys"].as_array().unwrap().len();
+    let before = accessors().await;
+    me.end().await;
+    assert_eq!(before - 1, accessors().await);
+}
+
+#[tokio::test]
+async fn says_what_it_knows_before_a_read() {
+    if no_bao() {
+        return;
+    }
+    let (foreign, owner) = Foreign::with_records().await;
+    let server = foreign.server();
+    let reads = server.login(&password("me", PASSWORD)).await.unwrap();
+    assert_eq!(Ok(Some(true)), reads.may_read("jira").await);
+    assert_eq!(Ok(Some(Kv::V2)), reads.kv("jira").await);
+    assert_eq!(Ok(None), reads.fields("jira").await, "that needs a right of its own");
+
+    let looks = server.login(&token(&new_token(&owner, json!({ "policies": ["looks"] })).await)).await.unwrap();
+    assert_eq!(Ok(Some(vec!["port".into(), "token".into()])), looks.fields("jira").await);
+    assert_eq!(Err(Problem::Missing), looks.fields("nothing").await);
+
+    // names that look different in a URL
+    owner.post("team/data/B%C3%BCro%20%2B1/jira", json!({ "data": { "token": "made-up-2" } })).await.unwrap();
+    owner.post("sys/policies/acl/office", json!({ "policy": "path \"team/data/Büro +1/*\" { capabilities = [\"read\"] }" })).await.unwrap();
+    let office = Server::new(Place { folder: "Büro +1".into(), ..foreign.place() }).unwrap();
+    let office = office.login(&token(&new_token(&owner, json!({ "policies": ["office"] })).await)).await.unwrap();
+    assert_eq!(Ok(Some(true)), office.may_read("jira").await);
+    assert_eq!(Ok(Some(Kv::V2)), office.kv("jira").await);
+    assert_eq!(Ok("made-up-2".into()), value(&office, "jira").await);
+
+    // the version is found out also when the wrong one is set
+    let old = Server::new(Place { mount: "old".into(), ..foreign.place() }).unwrap().login(&password("me", PASSWORD)).await.unwrap();
+    assert_eq!(Ok(Some(Kv::V1)), old.kv("jira").await);
+
+    let other = Server::new(Place { folder: "other".into(), ..foreign.place() }).unwrap();
+    assert_eq!(Ok(Some(false)), other.login(&password("me", PASSWORD)).await.unwrap().may_read("jira").await);
+
+    // a login that may not even ask about itself
+    let bare = new_token(&owner, json!({ "policies": ["reads"], "no_default_policy": true })).await;
+    let bare_there = other.login(&token(&bare)).await.unwrap();
+    let bare = server.login(&token(&bare)).await.unwrap();
+    assert_eq!("", bare.who);
+    assert_eq!(Ok(None), bare.may_read("jira").await);
+    assert_eq!(Ok(Some(Kv::V2)), bare.kv("jira").await);
+    assert_eq!(Ok("made-up-1".into()), value(&bare, "jira").await);
+    assert_eq!(Err(Problem::EndedOrNotAllowed), value(&bare_there, "jira").await);
+}
+
+#[tokio::test]
+async fn tells_the_refusals_apart() {
+    if no_bao() {
+        return;
+    }
+    let (foreign, owner) = Foreign::with_records().await;
+    let server = foreign.server();
+    let given = new_token(&owner, json!({ "policies": ["reads"] })).await;
+    let session = server.login(&token(&given)).await.unwrap();
+    let other = Server::new(Place { folder: "other".into(), ..foreign.place() }).unwrap().login(&token(&given)).await.unwrap();
+    assert_eq!(Err(Problem::NotAllowed), value(&other, "jira").await);
+
+    owner.post("auth/token/revoke", json!({ "token": given })).await.unwrap();
+    assert_eq!(Err(Problem::LoginEnded), value(&session, "jira").await);
+    assert_eq!(Err(Problem::LoginEnded), session.may_read("jira").await);
+    assert_eq!(Err(Problem::LoginEnded), session.fields("jira").await);
+    assert_eq!(Err(Problem::LoginEnded), session.kv("jira").await);
+    for made_up in ["s.nothing", "", "two\nlines"] {
+        assert_eq!(Problem::LoginEnded, problem(&server, &token(made_up)).await, "{made_up:?}");
+    }
+
+    // the server wants a code too
+    owner.post("auth/userpass/users/two", json!({ "password": PASSWORD, "token_policies": "reads" })).await.unwrap();
+    let method = owner.post("identity/mfa/method/totp", json!({ "issuer": "test", "period": 30 })).await.unwrap()["data"]["method_id"].clone();
+    let entity = owner.post("identity/entity", json!({ "name": "two" })).await.unwrap()["data"]["id"].clone();
+    let accessor = owner.get("sys/auth").await.unwrap()["data"]["userpass/"]["accessor"].clone();
+    owner.post("identity/entity-alias", json!({ "name": "two", "canonical_id": entity, "mount_accessor": accessor })).await.unwrap();
+    owner.post("identity/mfa/login-enforcement/two", json!({ "mfa_method_ids": [method], "identity_entity_ids": [entity] })).await.unwrap();
+    assert_eq!(Problem::SecondFactor, problem(&server, &password("two", PASSWORD)).await);
+    assert!(server.login(&password("me", PASSWORD)).await.is_ok(), "it holds for the other one only");
+
+    assert_eq!(Problem::LoginRefused, problem(&server, &password("nobody", "wrong")).await);
+    for _ in 0..5 {
+        assert_eq!(Problem::LoginRefused, problem(&server, &password("me", "wrong")).await);
+    }
+    assert_eq!(Problem::MaybeLocked, problem(&server, &password("me", PASSWORD)).await);
+}
+
+#[tokio::test]
+async fn a_server_that_is_not_ready_is_named_and_left_as_it_is() {
+    if no_bao() {
+        return;
+    }
+    let foreign = Foreign::new();
+    let server = foreign.server();
+    let mut owner = BaoClient::new(format!("http://127.0.0.1:{}", foreign.port));
+    owner.wait_for(&[501]).await.unwrap();
+    for login in [token("made-up"), password("me", PASSWORD)] {
+        assert_eq!(Problem::NotSetUp, problem(&server, &login).await);
+    }
+    assert_eq!(Err(Problem::NotSetUp), server.state().await);
+    assert_eq!(501, owner.health().await, "KeyKnock did not set it up");
+
+    let keys = owner.must(Method::PUT, "sys/init", Some(&json!({ "secret_shares": 1, "secret_threshold": 1 }))).await.unwrap();
+    for login in [token("made-up"), password("me", PASSWORD)] {
+        assert_eq!(Problem::Sealed, problem(&server, &login).await);
+    }
+    assert_eq!(Err(Problem::Sealed), server.state().await);
+
+    // sealed again while somebody is logged in
+    owner.token = Some(Zeroizing::new(keys["root_token"].as_str().unwrap().into()));
+    owner.must(Method::PUT, "sys/unseal", Some(&json!({ "key": keys["keys"][0] }))).await.unwrap();
+    owner.wait_for(&[200]).await.unwrap();
+    let session = server.login(&token(owner.token.as_ref().unwrap())).await.unwrap();
+    owner.must(Method::PUT, "sys/seal", None).await.unwrap();
+    assert_eq!(Err(Problem::Sealed), value(&session, "jira").await);
+    assert_eq!(Err(Problem::Sealed), session.may_read("jira").await);
+}
+
+#[tokio::test]
+async fn only_a_trusted_certificate_will_do() {
+    if no_bao() {
+        return;
+    }
+    let certificates = tempfile::tempdir().unwrap();
+    let foreign = Foreign::dev(&["-dev-tls", &format!("-dev-tls-cert-dir={}", certificates.path().display())]);
+    let ca_file = certificates.path().join("vault-ca.pem");
+    let place = |scheme: &str, ca: Option<String>| Place { address: format!("{scheme}://127.0.0.1:{}", foreign.port), ca, mount: "secret".into(), ..Place::default() };
+    let mut ready = Err(Problem::Other(0));
+    for _ in 0..150 {
+        if let Ok(ca) = std::fs::read_to_string(&ca_file) {
+            ready = Server::new(place("https", Some(ca))).unwrap().state().await;
+        }
+        if ready.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(Ok(()), ready, "{:?}", std::fs::read_dir(certificates.path()).unwrap().collect::<Vec<_>>());
+    let ca = std::fs::read_to_string(&ca_file).unwrap();
+    let server = Server::new(place("https", Some(ca))).unwrap();
+    assert!(server.login(&token(ROOT)).await.is_ok());
+    assert_eq!(Problem::MaybeLocked, problem(&server, &password("me", PASSWORD)).await, "it has no such logins at all");
+
+    let refused = |place| async move { Server::new(place).unwrap().login(&token(ROOT)).await.err().unwrap() };
+    let unknown = refused(place("https", None)).await;
+    assert!(matches!(unknown, Problem::NotTrusted(_)), "{unknown:?}");
+    assert_eq!(Problem::NotOpenBao(400), refused(place("http", None)).await);
+}
+
+#[tokio::test]
+async fn nobody_there_or_somebody_else() {
+    let port = setup::free_port();
+    let server = Server::new(Place { address: format!("http://127.0.0.1:{port}"), mount: "team".into(), ..Place::default() }).unwrap();
+    let nobody = problem(&server, &token("made-up")).await;
+    assert!(matches!(nobody, Problem::NotReachable(_)), "{nobody:?}");
+
+    // another program that says yes to everything gives no login
+    impostor(port);
+    let yes = problem(&server, &password("me", PASSWORD)).await;
+    assert_eq!(Problem::Other(200), yes);
+    assert_eq!(Problem::NotOpenBao(200), problem(&server, &token("made-up")).await);
+}
+
+#[tokio::test]
+async fn a_login_does_not_follow_to_another_address() {
+    use std::io::{Read, Write};
+    let elsewhere = setup::free_port();
+    let heard = impostor(elsewhere);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let _ = stream.read(&mut [0; 65536]);
+            let _ = write!(stream, "HTTP/1.1 307 Moved\r\nLocation: http://127.0.0.1:{elsewhere}/v1/x?secret=1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        }
+    });
+    let server = Server::new(Place { address: format!("http://127.0.0.1:{port}"), mount: "team".into(), ..Place::default() }).unwrap();
+    for login in [token("made-up"), password("me", PASSWORD)] {
+        assert_eq!(Problem::Moved(format!("http://127.0.0.1:{elsewhere}")), problem(&server, &login).await);
+    }
+    assert_eq!("", *heard.lock().unwrap());
+}
+
+#[test]
+fn only_places_that_make_sense() {
+    let new = |address: &str, mount: &str, folder: &str, ca: Option<&str>| {
+        Server::new(Place { address: address.into(), mount: mount.into(), folder: folder.into(), ca: ca.map(Into::into), ..Place::default() }).map(|s| s.place().clone())
+    };
+    let good = new(" https://Bao.example.com:8200/ ", "/team/kv/", "a/b/", None).unwrap();
+    assert_eq!(("https://bao.example.com:8200", "team/kv", "a/b"), (good.address.as_str(), good.mount.as_str(), good.folder.as_str()));
+    let address = "https://bao.example.com";
+    let bad = [
+        ("http://bao.example.com", "team", "", None),
+        ("http://localhost:8200", "team", "", None),
+        ("http://127.0.0.1.example.com", "team", "", None),
+        ("bao.example.com", "team", "", None),
+        ("ftp://bao.example.com", "team", "", None),
+        ("https://me:made-up@bao.example.com", "team", "", None),
+        ("https://bao.example.com/v1", "team", "", None),
+        ("https://bao.example.com/?x=1", "team", "", None),
+        (address, "", "", None),
+        (address, "team/../sys", "", None),
+        (address, "team", "..", None),
+        (address, "team", "a//b", None),
+        (address, "team", "", Some("no certificate")),
+    ];
+    for (address, mount, folder, ca) in bad {
+        assert!(matches!(new(address, mount, folder, ca), Err(Error::BadInput(_))), "{address} {mount} {folder} {ca:?}");
+    }
+}
