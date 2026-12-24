@@ -652,7 +652,26 @@ async fn permissions_go_with_the_secrets_behind_the_name() {
     // nothing of it is left, also no older version with a login
     assert_eq!(404, page.send(Method::GET, "keyknock/metadata/servers/acme", None).await.unwrap().0);
     // the next one of this name is another one
-    host.add_server("acme", place, token("made-up")).await.unwrap();
-    assert_ne!(before, id().await);
+    host.add_server("acme", place.clone(), token("made-up")).await.unwrap();
+    let last = id().await;
+    assert_ne!(before, last);
+
+    // the owner sees which of the two secrets of one name it is about
+    allow(&last).await;
+    assert_eq!(1, all_lines(&host).iter().filter(|e| e.secret == "added acme/jira for /x/tool").count());
+    assert!(all_lines(&host).iter().any(|e| e.secret == "added acme/jira on the server acme for /x/tool"));
+
+    // deleted on the OpenBao page, which keeps the older versions: still to be seen, not to be covered up, and removed for good
+    page.must(Method::DELETE, "keyknock/data/servers/acme", None).await.unwrap();
+    assert_eq!(Ok(vec![Err("acme".into())]), host.servers().await);
+    assert!(host.log_in_at("acme").await.unwrap().is_none());
+    assert!(matches!(host.add_server("acme", place, token("made-up")).await, Err(Error::BadInput(_))));
+    let removed = || all_lines(&host).iter().filter(|e| e.secret == "removed acme").count();
+    let count = removed();
+    host.remove_server("acme").await.unwrap();
+    assert_eq!((count + 1, vec![String::new()]), (removed(), servers()));
+    assert_eq!(404, page.send(Method::GET, "keyknock/metadata/servers/acme", None).await.unwrap().0);
+    host.remove_server("acme").await.unwrap();
+    assert_eq!(count + 1, removed(), "nothing was there any more");
     host.stop().await;
 }

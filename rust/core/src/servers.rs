@@ -104,14 +104,13 @@ fn event(what: &str) -> AccessEvent {
 }
 
 impl Host {
-    /// The servers, by name. `Err`: the name of one that is damaged and can only be removed; it must not hide the others.
+    /// The servers, by name. `Err`: the name of one that is damaged, or deleted on the OpenBao page, which keeps the older versions
+    /// with their logins. It can only be removed, and must not hide the others.
     pub async fn servers(&self) -> Result<Vec<std::result::Result<ServerInfo, String>>> {
         let mut all = vec![];
         for name in self.server_names().await? {
             let content = self.server_content(&name).await?;
-            if !content.is_null() {
-                all.push(Entry::from_json(&name, &content).map(|entry| entry.info).ok_or(name));
-            }
+            all.push(Entry::from_json(&name, &content).map(|entry| entry.info).ok_or(name));
         }
         Ok(all)
     }
@@ -121,10 +120,8 @@ impl Host {
         check_name(name)?;
         let _writing = self.writing.lock().await;
         // two names that differ only in capital letters would be one for the ask rules and for the owner's eye
-        for known in self.server_names().await? {
-            if known.to_lowercase() == name.to_lowercase() && self.server_entry(&known).await?.is_some() {
-                return Err(Error::BadInput(format!("there is a server {known} already")));
-            }
+        if let Some(known) = self.server_names().await?.iter().find(|known| known.to_lowercase() == name.to_lowercase()) {
+            return Err(Error::BadInput(format!("there is a server {known} already, or what is left of it: remove it first")));
         }
         let (place, login) = (Server::new(place)?.place().clone(), login.check()?);
         let info = ServerInfo { name: name.into(), id: new_id(), user: login.user(), place, login_refused: false };
@@ -156,25 +153,24 @@ impl Host {
         }
         self.write_server(&after).await?;
         self.told("changed", name).await?;
-        if are_others { self.take_back_of_server(&before.info.id).await } else { Ok(()) }
+        if are_others { self.take_back_of_gone_servers().await } else { Ok(()) }
     }
 
     /// Forgets the server, its login and the permissions for it. On the server itself nothing changes.
     pub async fn remove_server(&self, name: &str) -> Result<()> {
         check_name(name)?;
         let _writing = self.writing.lock().await;
-        // also one that is damaged can be removed
-        let content = self.server_content(name).await?;
+        // also one that is damaged or deleted already can be removed
+        if !self.server_names().await?.iter().any(|known| known == name) {
+            return Ok(());
+        }
         let path = format!("{SERVERS_META}{name}");
         let (bao, run) = self.begin_own(&event(name), [path.clone()]).await?;
         let removed = bao.must(Method::DELETE, &path, None).await; // with its older versions, which hold logins too
         run.end(bao).await;
         removed?;
-        if content.is_null() {
-            return Ok(());
-        }
         self.told("removed", name).await?;
-        if let Some(id) = content["id"].as_str() { self.take_back_of_server(id).await } else { Ok(()) }
+        self.take_back_of_gone_servers().await
     }
 
     /// The owner says that a refused login may be sent once more.
@@ -217,9 +213,11 @@ impl Host {
         Ok(Some((entry.info, session)))
     }
 
-    async fn take_back_of_server(&self, id: &str) -> Result<()> {
+    /// Ids are never used again, so a permission for one that nothing has any more is only clutter in the owner's list.
+    async fn take_back_of_gone_servers(&self) -> Result<()> {
+        let known: Vec<_> = self.servers().await?.into_iter().flatten().map(|server| server.id).collect();
         let mut result = Ok(());
-        for p in self.permissions().iter().filter(|p| p.server == id) {
+        for p in self.permissions().iter().filter(|p| !p.server.is_empty() && !known.contains(&p.server)) {
             result = result.and(self.take_back(p).await); // the others too, whatever happens to one
         }
         result

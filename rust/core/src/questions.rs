@@ -388,7 +388,7 @@ impl Host {
             self.record(AccessEvent { app: p.app.clone(), server: p.server.clone(), ..AccessEvent::new(AccessKind::TakenBack, &p.who, &p.record) })?;
         }
         for p in lasting.iter().filter(|p| !before.iter().any(|b| b.is_same(p))) {
-            self.record(AccessEvent::new(AccessKind::Admin, "permissions", &format!("added {} for {}", p.record, p.app)))?;
+            self.record(AccessEvent::new(AccessKind::Admin, "permissions", &format!("added {} for {}", p.what(), p.app)))?;
         }
         Ok(())
     }
