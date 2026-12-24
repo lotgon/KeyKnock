@@ -190,7 +190,7 @@ function draw(now) {
   const lines = [`<div>&gt; ${typed}${t < 3 ? '<span id="caret"></span>' : ""}</div>`];
   const add = (kind, words) => lines.push(`<div class="${kind}">${words.trimStart() === words ? words : "&nbsp; " + words.trimStart()}</div>`);
   if (t >= 3) lines.push("<div>&nbsp;</div>", `<div><span class="star">*</span> kk run --why "${p.why}" -- node ${p.script}</div>`);
-  if (t >= p.ask - 0.6) add("soft", "  kk: waiting for the owner's answer in a KeyKnock window..."); // the real one comes a moment after the question
+  if (t >= p.press + 0.8) add("soft", "  kk: waiting for the owner's answer in a KeyKnock window..."); // it comes while the window is open, and is seen when that closes, so that nothing moves beside the question
   if (t >= p.output[0]) { lines.push("<div>&nbsp;</div>"); p.output.slice(1).forEach(([kind, words]) => add(kind, words)); }
   $("lines").innerHTML = lines.join("");
   $("note").hidden = t < p.note[0];
