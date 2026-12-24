@@ -33,7 +33,7 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # no "gh pr view": it would show the comments of strangers. No show_full_output: these logs are public.
-          claude_args: --allowedTools "Bash(gh pr diff ${{ github.event.pull_request.number }}*),Write"
+          claude_args: --model opus --allowedTools "Bash(gh pr diff ${{ github.event.pull_request.number }}*),Write"
           prompt: |
             Review pull request ${{ github.event.pull_request.number }} of ${{ github.repository }}.
 
