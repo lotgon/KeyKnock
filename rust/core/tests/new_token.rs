@@ -4,6 +4,8 @@ mod common;
 
 use common::*;
 use keyknock_core::*;
+use reqwest::Method;
+use serde_json::json;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -57,7 +59,7 @@ fn yes(store: &Store, record: &str, value: &str) {
 }
 
 fn made(record: &str) -> TokenOutcome {
-    TokenOutcome::Made { record: record.into(), not_copied: None }
+    TokenOutcome::Made { record: record.into(), not_copied: None, not_described: None }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -78,7 +80,7 @@ async fn a_token_goes_into_the_store_and_then_to_github() {
     let asked = store.owner.tokens.lock().unwrap().remove(0);
     assert!(asked.maker.contains("claude"), "{asked:?}");
     assert_eq!((vec!["acme/jira".to_owned()], false), (asked.records, asked.replaces_copy));
-    assert_eq!(Stage::Made { record: "claude/business/oauthToken".into(), not_copied: None }, *asked.stage.borrow());
+    assert_eq!(Stage::Made { record: "claude/business/oauthToken".into(), not_copied: None, not_described: None }, *asked.stage.borrow());
     assert_eq!(TOKEN, read(&page, "claude/business/oauthToken").await);
     assert_eq!("Claude <personal>", about("claude/business/oauthToken").await);
     assert_eq!("404", read(&page, "claude/personal/oauthToken").await);
@@ -104,7 +106,26 @@ async fn a_token_goes_into_the_store_and_then_to_github() {
     assert_eq!(expected, *lines);
     assert!(!std::fs::read_to_string(store.data.history_file()).unwrap().contains("sk-ant"));
 
+    // a description that is there stays, and the program hears of it
+    page.post("secrets/metadata/claude/business/oauthToken", json!({ "custom_metadata": { "description": "Of the owner" } })).await.unwrap();
+    yes(&store, business, "");
+    let outcome = door.new_token(&order(), &wanted(TokenKind::Claude, None)).await.unwrap();
+    assert!(matches!(&outcome, TokenOutcome::Made { not_described: Some(problem), .. } if problem.contains("already")), "{outcome:?}");
+    assert!(matches!(&*store.owner.tokens.lock().unwrap().remove(0).stage.borrow(), Stage::Made { not_described: Some(_), .. }));
+    assert_eq!("Of the owner", about(business).await);
+    let policy = page.get("sys/policies/acl/keyknock-tray").await.unwrap()["data"]["policy"].as_str().unwrap().to_owned();
+    let less: Vec<_> = policy.lines().filter(|line| !line.contains("secrets/metadata/")).collect();
+    page.must(Method::PUT, "sys/policies/acl/keyknock-tray", Some(&json!({ "policy": less.join("\n") }))).await.unwrap();
+    yes(&store, "codex/other", "fake-other");
+    let outcome = door.new_token(&order(), &wanted(TokenKind::Codex, None)).await.unwrap();
+    assert!(matches!(&outcome, TokenOutcome::Made { not_described: Some(problem), .. } if problem.contains("403") || problem.contains("denied")), "{outcome:?}");
+    assert_eq!("fake-other", read(&page, "codex/other").await);
+    page.must(Method::PUT, "sys/policies/acl/keyknock-tray", Some(&json!({ "policy": policy }))).await.unwrap();
+    page.post("secrets/metadata/claude/business/oauthToken", json!({ "custom_metadata": {} })).await.unwrap();
+    store.owner.tokens.lock().unwrap().clear();
+
     // once more, into the same record; and a pasted one
+    yes(&store, business, "");
     assert_eq!(made(business), door.new_token(&order(), &wanted(TokenKind::Claude, Some("other"))).await.unwrap());
     let asked = store.owner.tokens.lock().unwrap().remove(0);
     assert!(asked.replaces_copy && asked.copier.contains("gh"), "{asked:?}");
@@ -160,7 +181,7 @@ async fn without_a_yes_there_is_no_token() {
     // GitHub does not take it: the token is saved all the same
     yes(&store, "codex/oauthToken", "fake-codex");
     let outcome = door.new_token(&order(), &wanted(TokenKind::Codex, Some("CODEX"))).await.unwrap();
-    assert_eq!(TokenOutcome::Made { record: "codex/oauthToken".into(), not_copied: Some("GitHub CLI says: no rights".into()) }, outcome);
+    assert_eq!(TokenOutcome::Made { record: "codex/oauthToken".into(), not_copied: Some("GitHub CLI says: no rights".into()), not_described: None }, outcome);
     assert_eq!(("fake-codex".into(), "no value".into()), (read(&page, "codex/oauthToken").await, read(&page, "codex/oauthToken#copied_to").await));
     host.stop().await;
 }
@@ -231,7 +252,7 @@ async fn a_pasted_token_is_not_lost() {
     reply.send(Some(TokenAnswer { record: "codex/oauthToken".into(), value: Zeroizing::new("fake-codex".into()) }));
     let mut stage = store.owner.tokens.lock().unwrap().remove(1).stage;
     tokio::time::timeout(Duration::from_secs(60), stage.wait_for(|stage| matches!(stage, Stage::Made { .. } | Stage::Failed(_)))).await.unwrap().unwrap();
-    assert_eq!(Stage::Made { record: "codex/oauthToken".into(), not_copied: None }, *stage.borrow());
+    assert_eq!(Stage::Made { record: "codex/oauthToken".into(), not_copied: None, not_described: None }, *stage.borrow());
     assert_eq!(made("codex/oauthToken"), third.await.unwrap().unwrap()); // without one more question
     assert!(store.owner.open_tokens.lock().unwrap().is_empty());
     assert_ne!(before, host.bao_pid());

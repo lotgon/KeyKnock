@@ -91,7 +91,8 @@ pub(crate) struct Step {
 enum Act {
     /// `known`: the fields there were when the owner was asked; `None`: a new record.
     Fields { record: String, fields: BTreeMap<String, Zeroizing<String>>, known: Option<Vec<String>> },
-    Describe { record: String, text: String },
+    /// `before`: the text there was when the owner was asked.
+    Describe { record: String, text: String, before: String, only_new: bool },
     /// `true`: add. Not the whole list: the owner may change it on the OpenBao page while the question is open.
     Rules(Vec<(bool, String)>),
     SetClient { name: String, read: Vec<String> },
@@ -174,11 +175,14 @@ impl Host {
         let (bao, run) = self.begin_own(e, paths).await?;
         let mut failed = None;
         for step in steps {
-            if let Err(x) = self.act(&bao, &step.act).await {
-                failed = Some(x);
-                break;
+            match self.act(&bao, &step.act).await {
+                Ok(true) => done.push(step.name),
+                Ok(false) => {}
+                Err(x) => {
+                    failed = Some(x);
+                    break;
+                }
             }
-            done.push(step.name);
         }
         run.end(bao).await;
         if let Some(x) = failed {
@@ -189,7 +193,8 @@ impl Host {
         Ok(done)
     }
 
-    async fn act(&self, bao: &BaoClient, act: &Act) -> Result<()> {
+    /// `false`: it is not needed any more.
+    async fn act(&self, bao: &BaoClient, act: &Act) -> Result<bool> {
         match act {
             Act::Fields { record, fields, known } => {
                 // what the window called new must not replace anything
@@ -201,9 +206,18 @@ impl Host {
                 if let Some(made) = made {
                     return Err(Error::State(format!("somebody made {made} meanwhile, so {record} was not written")));
                 }
-                setup::write_fields(bao, record, fields, known.is_none()).await
+                setup::write_fields(bao, record, fields, known.is_none()).await?;
             }
-            Act::Describe { record, text } => setup::write_description(bao, record, text).await,
+            Act::Describe { record, text, before, only_new } => {
+                let (_, now) = setup::look(bao, record).await?;
+                if *only_new && !now.is_empty() {
+                    return Ok(false);
+                }
+                if now != *before {
+                    return Err(Error::State(format!("somebody changed the description of {record} meanwhile, so it was not written")));
+                }
+                setup::write_description(bao, record, text).await?;
+            }
             Act::Rules(wanted) => {
                 let mut rules = setup::read_ask_rules(bao).await?;
                 for (add, pattern) in wanted {
@@ -212,11 +226,12 @@ impl Host {
                         rules.push(pattern.clone());
                     }
                 }
-                setup::write_ask_rules(bao, &rules).await
+                setup::write_ask_rules(bao, &rules).await?;
             }
-            Act::SetClient { name, read } => setup::write_client(bao, &self.data, name, read).await,
-            Act::RemoveClient(name) => setup::remove_client(bao, &self.data, name).await,
+            Act::SetClient { name, read } => setup::write_client(bao, &self.data, name, read).await?,
+            Act::RemoveClient(name) => setup::remove_client(bao, &self.data, name).await?,
         }
+        Ok(true)
     }
 
     /// A login of KeyKnock's own account that may write. The hook lets exactly these paths through, until [`Run::end`].
@@ -325,12 +340,12 @@ impl Host {
         }
         let mut lines = vec![];
         if !before.is_empty() {
-            lines.push(line(format!("no more the description of {record}"), before));
+            lines.push(line(format!("no more the description of {record}"), &before));
         }
         if !text.is_empty() {
             lines.push(line(format!("description of {record}"), &text));
         }
-        Ok(Some(Step { lines, paths: vec![format!("secrets/metadata/{record}")], name: record.clone(), act: Act::Describe { record, text } }))
+        Ok(Some(Step { lines, paths: vec![format!("secrets/metadata/{record}")], name: record.clone(), act: Act::Describe { record, text, before, only_new } }))
     }
 
     async fn plan_rules(&self, wanted: Vec<(bool, String)>) -> Result<Option<Step>> {

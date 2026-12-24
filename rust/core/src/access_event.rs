@@ -145,6 +145,7 @@ impl Reported {
                 return None;
             }
             let is_about = area == "metadata";
+            let describes = request["data"]["custom_metadata"].get("description").is_some();
             let names_only = matches!(operation, "list" | "help") || area != "data" && operation == "read";
             let response = &audit["response"];
             let kind = match operation {
@@ -157,8 +158,13 @@ impl Reported {
                 _ if matches!(area, "delete" | "destroy") => AccessKind::Delete,
                 _ => AccessKind::Write,
             };
-            // a value stays when its description changes
-            (kind, who, if is_about && kind == AccessKind::Write { format!("{record} (description)") } else { record })
+            // the value stays when only these change
+            let what = match kind {
+                AccessKind::Write if is_about && describes => format!("{record} (description)"),
+                AccessKind::Write if is_about => format!("{record} (metadata)"),
+                _ => record,
+            };
+            (kind, who, what)
         } else {
             let change = matches!(operation, "create" | "update" | "delete" | "patch");
             let shown = if change { ADMIN.is_match(path) } else { path.starts_with("sys/storage/raft/snapshot") };

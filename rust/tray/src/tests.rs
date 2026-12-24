@@ -228,16 +228,16 @@ fn a_new_token_is_named_by_the_owner_and_never_shown() {
     screen.press("Create");
     assert!(screen.has("A name is like") && matches!(answer.try_recv(), Err(TryRecvError::Empty)));
     screen.fill("Save it as", "claude/old");
-    assert!(screen.has("There is such a record already"));
+    assert!(screen.has("There is such a record already") && screen.has("Description, if it has none: Reviews of pull requests"));
     screen.press("Create");
     assert_eq!("claude/old", answer.try_recv().unwrap().unwrap().record);
     stage.send_replace(Stage::Browser);
     screen.steps();
     assert!(screen.has("Authorize in your browser") && screen.has("Take the account that claude/old is for") && !stop.is_cancelled());
-    stage.send_replace(Stage::Made { record: "claude/old".into(), not_copied: Some("GitHub CLI says: no".into()) });
+    stage.send_replace(Stage::Made { record: "claude/old".into(), not_copied: Some("GitHub CLI says: no".into()), not_described: Some("it has one".into()) });
     drop(stage);
     screen.steps();
-    assert!(screen.has("In KeyKnock as claude/old") && screen.has("It was not copied to GitHub. GitHub CLI says: no"));
+    assert!(screen.has("In KeyKnock as claude/old") && screen.has("It was not copied to GitHub. GitHub CLI says: no") && screen.has("The description was not written: it has one."));
     let pos = screen.0.get_by_role_and_label(egui::Role::Button, "Copy the name").rect().center();
     let mouse = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
     // all in one frame: only the output of the last one is kept

@@ -109,7 +109,7 @@ OpenBao token of their own login in `X-KeyKnock-Token`. KeyKnock:
 4. after Allow makes exactly these changes itself, with the account `keyknock`. Deny or no answer: 403.
 
 - `kk describe` and `--about` (Rust version) are such changes too: KeyKnock's account may only `patch` `secrets/metadata/*`, and the window shows the old and the
-  new text. A description that holds a value of the same order is refused; other secrets in it KeyKnock can not know.
+  new text; a text that changed while the window was open is not overwritten. `kk new --about` fills only an empty description, because its window does not show the old one. A description that holds a value of the same order is refused; other secrets in it KeyKnock can not know.
 - The window shows what KeyKnock will do, not what a program claims. One order is one window, orders wait for
   each other, a permission is used once.
 - The account `keyknock` may write records, the ask rules, `client-*` policies and users other than `owner` and

@@ -449,9 +449,12 @@ async fn new_token(o: Options) -> Result<i32> {
     };
     let wanted = NewToken { kind, record: o.positional[1].clone(), github, about: o.get("--about").unwrap_or_default().into() };
     match waiting(door()?.new_token(&order(&o, &format!("kk new {}", kind.name())), &wanted)).await? {
-        TokenOutcome::Made { record, not_copied } => {
+        TokenOutcome::Made { record, not_copied, not_described } => {
             say(format!("stored {record}"));
             say(format!("in keyknock.env: {}={}{record}", kind.variable().unwrap_or("<VARIABLE>"), SecretRef::SCHEME));
+            if let Some(problem) = not_described {
+                say(format!("the description was not written: {problem}\n  kk describe {} \"<text>\"", record.split('#').next().unwrap_or_default()));
+            }
             if let Some(problem) = not_copied {
                 return Err(Stop { code: 3, text: format!("the token is stored, but not copied to GitHub: {problem}\nDo not make another one for that: 'kk help' says how to copy a stored value.") });
             }

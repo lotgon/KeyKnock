@@ -389,7 +389,8 @@ impl AskToken {
             Ok(_) => {}
         }
         if !q.wanted.about.is_empty() {
-            look::hint(ui, format!("Description: {}", q.wanted.about));
+            let is_there = record.as_ref().is_ok_and(|record| q.records.contains(&record.name));
+            look::hint(ui, format!("Description{}: {}", if is_there { ", if it has none" } else { "" }, q.wanted.about));
         }
         if kind.is_pasted() {
             stay(look::wide_field(ui, "The token", &mut self.value, true));
@@ -468,13 +469,16 @@ impl AskToken {
             ui.ctx().copy_text(String::new()); // it was copied to get here, and is not needed there any more
         }
         match stage {
-            Stage::Made { record, not_copied } => {
+            Stage::Made { record, not_copied, not_described } => {
                 ui.heading("The token is saved");
                 ui.label(format!("In KeyKnock as {record}."));
                 match (&self.question.wanted.github, not_copied) {
                     (_, Some(problem)) => look::problem(ui, format!("It was not copied to GitHub. {problem}")),
                     (Some(to), None) => _ = ui.label(format!("Copied to: {to}.")),
                     (None, None) => {}
+                }
+                if let Some(problem) = not_described {
+                    look::notable(ui, format!("The description was not written: {problem}."));
                 }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {

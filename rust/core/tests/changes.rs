@@ -467,11 +467,11 @@ async fn a_record_says_what_it_is_for() {
 
     owner.change.lock().unwrap().replace(true);
     let done = |records: &[&str]| Ok(ChangeOutcome::Done(names(records)));
-    assert_eq!(done(&["acme/jira"]), change(&[describe("acme/jira", " Jira of Acme,\n только чтение ", false)]).await);
+    assert_eq!(done(&["acme/jira"]), change(&[describe("acme/jira", " Jira of Acme,\n reads only, 5 € ", false)]).await);
     owner.change_question();
-    assert_eq!("Jira of Acme, только чтение", about("acme/jira").await);
+    assert_eq!("Jira of Acme, reads only, 5 €", about("acme/jira").await);
     let notes = page.get("secrets/metadata/acme/jira").await.unwrap()["data"]["custom_metadata"].clone();
-    assert_eq!(json!({ "description": "Jira of Acme, только чтение", "until": "2027" }), notes);
+    assert_eq!(json!({ "description": "Jira of Acme, reads only, 5 €", "until": "2027" }), notes);
     let line = &all_lines(&host).into_iter().find(|l| l.kind == AccessKind::Write && l.program == "kk test").unwrap();
     assert_eq!(("acme/jira (description)", "tidy up"), (&*line.secret, &*line.why));
 
@@ -479,11 +479,11 @@ async fn a_record_says_what_it_is_for() {
     assert!(change(&[set("acme/jira", "fake-jira-2")]).await.is_ok());
     owner.change_question();
     let checked = door.check(&order(""), &names(&["acme/jira", "acme/none"])).await.unwrap();
-    assert_eq!(vec!["Jira of Acme, только чтение", ""], checked.iter().map(|c| &*c.about).collect::<Vec<_>>());
+    assert_eq!(vec!["Jira of Acme, reads only, 5 €", ""], checked.iter().map(|c| &*c.about).collect::<Vec<_>>());
     owner.first_is_fine.store(false, Ordering::SeqCst);
     owner.say(Answer::Once);
     same(values(&[("acme/jira#value", "fake-jira-2")]), door.read(&order(""), &names(&["acme/jira#value"])).await);
-    assert_eq!("Jira of Acme, только чтение", owner.question().about["acme/jira"]);
+    assert_eq!("Jira of Acme, reads only, 5 €", owner.question().about["acme/jira"]);
 
     // the comments of a project fill only what is empty; a new record gets its own with the value
     let order_of_project = [set("acme/wiki", "fake-wiki"), describe("acme/wiki", "Wiki", true), describe("acme/jira", "other words", true), describe("acme/none", "nothing there", true)];
@@ -500,8 +500,20 @@ async fn a_record_says_what_it_is_for() {
     assert_eq!("", about("acme/jira").await);
     assert_eq!("2027", page.get("secrets/metadata/acme/jira").await.unwrap()["data"]["custom_metadata"]["until"]);
 
+    // what the owner writes on the page while the question is open stays
+    let on_page = async |text: &str| drop(page.post("secrets/metadata/acme/jira", json!({ "custom_metadata": { "description": text } })).await.unwrap());
+    let changed = while_open(owner, &door, describe("acme/jira", "of a project", true), on_page("of the owner")).await;
+    assert_eq!(done(&[]), changed);
+    let changed = while_open(owner, &door, describe("acme/jira", "x", false), on_page("newer")).await;
+    assert!(matches!(changed, Err(Error::State(text)) if text.contains("meanwhile")));
+    assert_eq!("newer", about("acme/jira").await);
+    owner.changes.lock().unwrap().clear();
+    // other settings of a record are not called a description
+    page.post("secrets/metadata/acme/jira", json!({ "max_versions": 7 })).await.unwrap();
+    assert_eq!("acme/jira (metadata)", all_lines(&host).into_iter().find(|l| l.kind == AccessKind::Write).unwrap().secret);
+
     // nothing of this can be meant, so nobody is asked
-    let long = "я".repeat(257);
+    let long = "é".repeat(257);
     for bad in [
         vec![describe("acme/none", "x", false)],
         vec![describe("acme", "x", false)],

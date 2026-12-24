@@ -304,6 +304,6 @@ fn comments_become_a_description() {
         assert_eq!("", description_from(&["Jira", old]), "{old}");
     }
     assert_eq!("like X_TOKEN=kk:acme/jira, URL=x", description_from(&["like X_TOKEN=kk:acme/jira, URL=x"]));
-    let long = description_from(&[&"я".repeat(300)]);
-    assert!(long.len() <= setup::LONGEST_DESCRIPTION && long.ends_with("я..."), "{}", long.len());
+    let long = description_from(&[&"é".repeat(300)]);
+    assert!(long.len() <= setup::LONGEST_DESCRIPTION && long.ends_with("é..."), "{}", long.len());
 }
