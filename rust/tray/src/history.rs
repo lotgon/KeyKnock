@@ -5,7 +5,7 @@ use crate::{look, windows::Window};
 use eframe::egui::{self, RichText, ScrollArea, TextEdit, Ui};
 use egui_extras::{Column, TableBuilder};
 use keyknock_core::{AccessEvent, Host, log};
-use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
+use std::sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}};
 
 const COLUMNS: [(&str, f32); 9] = [
     ("Time", 140.0),
@@ -38,13 +38,15 @@ pub struct HistoryWindow {
     /// Counts the new lines.
     news: Arc<AtomicU64>,
     seen: Option<u64>,
+    /// A filter chosen somewhere else, for the window that is open or opens now.
+    wanted: Arc<Mutex<Option<String>>>,
     lines: Vec<Line>,
     filter: String,
 }
 
 impl HistoryWindow {
-    pub fn new(host: Arc<Host>, news: Arc<AtomicU64>) -> HistoryWindow {
-        HistoryWindow { host, news, seen: None, lines: vec![], filter: String::new() }
+    pub fn new(host: Arc<Host>, news: Arc<AtomicU64>, wanted: Arc<Mutex<Option<String>>>) -> HistoryWindow {
+        HistoryWindow { host, news, seen: None, wanted, lines: vec![], filter: String::new() }
     }
 }
 
@@ -57,6 +59,9 @@ impl Window for HistoryWindow {
                 Ok(events) => self.lines = events.iter().map(Line::from).collect(),
                 Err(x) => log::error("The history can not be read", &x),
             }
+        }
+        if let Some(filter) = self.wanted.lock().unwrap().take() {
+            self.filter = filter;
         }
         let lower = self.filter.to_lowercase();
         let words: Vec<_> = lower.split_whitespace().collect();

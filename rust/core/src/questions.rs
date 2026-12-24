@@ -59,8 +59,13 @@ impl Waits {
     }
 }
 
-type Given = (Answer, Option<DateTime<FixedOffset>>);
-const NOTHING: Given = (Answer::NoAnswer, None);
+#[derive(Clone, Copy)]
+enum Given {
+    Answer(Answer, Option<DateTime<FixedOffset>>),
+    /// Nobody answered this question: a permission given in another one covers it.
+    Permission,
+}
+const NOTHING: Given = Given::Answer(Answer::NoAnswer, None);
 
 /// Reads of one process that came at the same moment.
 struct Batch {
@@ -130,7 +135,7 @@ impl Host {
         self.for_an_hour(e).is_some() || !every_time && self.is_always(e)
     }
 
-    fn for_an_hour(&self, e: &AccessEvent) -> Option<DateTime<FixedOffset>> {
+    pub(crate) fn for_an_hour(&self, e: &AccessEvent) -> Option<DateTime<FixedOffset>> {
         self.questions.permissions.lock().unwrap().iter().filter(|p| p.covers(e)).filter_map(|p| p.until).max()
     }
 
@@ -142,7 +147,13 @@ impl Host {
         }
         let mut given = self.ask_together(request.clone(), asker, every_time, gone); // first: writing the history takes a while when many reads come at once
         self.record(request.clone())?;
-        let (answer, until) = given.wait_for(Option::is_some).await.map_or(NOTHING, |given| given.unwrap_or(NOTHING));
+        let (answer, until) = match given.wait_for(Option::is_some).await.map_or(NOTHING, |given| given.unwrap_or(NOTHING)) {
+            Given::Answer(answer, until) => (answer, until),
+            Given::Permission => {
+                let until = self.for_an_hour(&request);
+                return self.record(AccessEvent { until, always: until.is_none(), ..request.now(AccessKind::AllowedByGrant) });
+            }
+        };
         let kind = match answer {
             Answer::NoAnswer => AccessKind::NoAnswer,
             Answer::Deny => AccessKind::Denied,
@@ -230,7 +241,7 @@ impl Host {
             }
         }
         if answer == Answer::NoAnswer && self.is_settled(&batch) {
-            answer = Answer::Once;
+            return Given::Permission;
         }
         // the window does not offer these, and they would hold for more than was asked
         let lasts = !matches!(answer, Answer::NoAnswer | Answer::Deny | Answer::Once);
@@ -243,10 +254,10 @@ impl Host {
             if let Err(x) = self.remember(first, records.collect(), until).await {
                 log::error("A permission could not be saved", &x);
                 self.ui.problem(&format!("The permission could not be saved, so it holds only once: {x}"));
-                return (Answer::Once, None);
+                return Given::Answer(Answer::Once, None);
             }
         }
-        (answer, until)
+        Given::Answer(answer, until)
     }
 
     fn is_settled(&self, batch: &Batch) -> bool {
@@ -293,6 +304,20 @@ impl Host {
         }
         self.record(e.clone())?;
         if permission.until.is_none() { self.save_permissions(&e, &next, &mut saved).await } else { Ok(()) }
+    }
+
+    /// Whether a read like this one passes without a question because of a permission.
+    pub fn is_covered(&self, e: &AccessEvent) -> bool {
+        self.for_an_hour(e).is_some() || !self.has_rule_for(&e.secret) && self.is_always(e)
+    }
+
+    /// Takes back all that lets a read like this one pass without a question.
+    pub async fn take_back_for(&self, e: &AccessEvent) -> Result<()> {
+        let mut result = Ok(());
+        for p in self.permissions().iter().filter(|p| p.covers(e)) {
+            result = result.and(self.take_back(p).await); // the others too, whatever happens to one
+        }
+        result
     }
 
     async fn save_permissions(&self, e: &AccessEvent, all: &[Permission], saved: &mut Saved) -> Result<()> {

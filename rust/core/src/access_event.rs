@@ -56,12 +56,15 @@ pub struct AccessEvent {
     /// OpenBao's id of the request: the same for a question, its answer and the read. For a change KeyKnock's own number.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
-    /// For a permission "for an hour": when it ends.
+    /// For a permission "for an hour": when it ends. Also of a read that went by it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<DateTime<FixedOffset>>,
-    /// Allowed from now on.
+    /// Allowed from now on, or a read that went by such a permission.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub always: bool,
+    /// The owner was asked about this very read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asked: bool,
 }
 
 /// What OpenBao reported about a request.
@@ -98,6 +101,7 @@ impl AccessEvent {
             request_id: None,
             until: None,
             always: false,
+            asked: false,
         }
     }
 

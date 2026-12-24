@@ -99,6 +99,11 @@ windows and back (a window never waits), one file for every window. `system.rs` 
   - `kk` has no time limit of its own; an AI agent usually has one for its commands. Not checked: an agent that ends only its shell leaves `kk` waiting, and then
     every new try opens one more window, up to 5.
   - A read of several records: permissions that cover some of them are looked at again after the owner has answered about the others.
+- **The corner window says why nobody was asked** and can act (issue 38): a line of a read ends in "always allowed", "allowed until 15:04" or "you allowed it"; "History" opens
+  the history at this record; "Take back", only where a permission exists, ends every permission that covers this read ("acme/*" for an hour as a whole). The reason
+  is in the history line of the read too (`Always`, `Until`, `Asked`); older lines have none. A click counts only when the lines stood still
+  for half a second before it and during it; the same read again is counted in its place.
+  Moving the mouse over the lines keeps them for 5 seconds; a mouse that only lies there does not.
 - Notes of KeyKnock itself (the backup failed, backups are off) come in the corner window, not as balloons of Windows.
 - A new phrase, the readable copy and "another owner password" are pages of the settings, not windows of their own.
 - Light and dark, as the system is set.

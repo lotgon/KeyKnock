@@ -93,7 +93,11 @@ async fn the_door_gives_what_the_owner_allows() {
     let shown = (line.kind, &*line.who, &*line.secret, &*line.program, &*line.folder, &*line.why);
     assert_eq!((AccessKind::Read, "default", "acme/jira-viewer", "kk test", "/work", "report"), shown);
     assert!(line.app.contains("changes"), "{}", line.app);
+    // the reason why nobody was asked, or that the owner was
+    let how = || host.history.last(1).unwrap().iter().map(|e| (e.kind, e.asked, e.always, e.until)).next().unwrap();
+    assert_eq!((AccessKind::Read, false, true, None), how());
     same(values(&[("acme/gitlab#value", "fake-gitlab-token")]), door.read(&order(""), &names(&[gitlab])).await);
+    assert_eq!((AccessKind::Read, true, false, None), how());
 
     // what is not there is said before anybody is asked, and nothing is read
     let before = all_lines(&host).len();
@@ -126,6 +130,8 @@ async fn the_door_gives_what_the_owner_allows() {
     owner.say(Answer::Deny);
     assert_eq!("fake-admin-pass", read(&direct, admin).await);
     assert_eq!([AccessKind::Read, AccessKind::AllowedByGrant], *kinds(&host, 2));
+    let e = host.history.last(1).unwrap().remove(0);
+    assert_eq!((false, false, true), (e.asked, e.always, e.until.is_some()));
     same(values(&[(admin, "fake-admin-pass")]), door.read(&order(""), &names(&[admin])).await);
     owner.no_question();
     assert_eq!("500", read(&direct, "acme/prod-db#password").await);

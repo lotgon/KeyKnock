@@ -283,7 +283,7 @@ is `docs/from-env-files.md`; the text for AI agents is `docs/for-ai-agents.md`.
 
 ## Windows
 
-- **Corner window**: bottom right, topmost, never takes focus, semi-transparent (opacity 0.75, the
+- **Corner window** (the Rust version has buttons in it, see `rust.md`): bottom right, topmost, never takes focus, semi-transparent (opacity 0.75, the
   owner's choice), up to 5 rows, hides after 10 s or on click. A row: the record, then account, what
   happened, program and the last part of the folder. Colours: green read/allowed, amber ask/change,
   red denied/refused.

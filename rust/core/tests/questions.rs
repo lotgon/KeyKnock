@@ -103,6 +103,8 @@ async fn the_first_read_asks_and_the_answer_is_remembered() {
     let lines = host.history.last(3).unwrap();
     assert_eq!([AccessKind::Read, AccessKind::Allowed, AccessKind::Ask], *kinds(&host, 3));
     assert!(lines[0].request_id.is_some());
+    assert_eq!((true, false, None), (lines[0].asked, lines[0].always, lines[0].until));
+    assert!(!host.is_covered(&lines[0]));
     assert!(lines.iter().all(|e| (&e.request_id, &e.app, &*e.program) == (&lines[0].request_id, &one.app(), "Codex")), "{lines:?}");
 
     // once is once; always is always, for this program and this record
@@ -113,7 +115,10 @@ async fn the_first_read_asks_and_the_answer_is_remembered() {
     owner.say(Answer::Deny);
     assert_eq!("200", one.get("acme/jira").await);
     assert_eq!("200", one.get_through("acme/jira", true).await);
-    let chain = host.history.last(1).unwrap()[0].chain.clone();
+    let by_permission = host.history.last(1).unwrap().remove(0);
+    assert_eq!((AccessKind::Read, false, true, None), (by_permission.kind, by_permission.asked, by_permission.always, by_permission.until));
+    assert!(host.is_covered(&by_permission));
+    let chain = by_permission.chain.clone();
     assert!(chain.starts_with(if cfg!(windows) { "agentone < cmd < " } else { "agentone < " }), "{chain}");
     owner.no_question();
     for (program, record) in [(&two, "acme/jira"), (&namesake, "acme/jira"), (&one, "acme/gitlab")] {
@@ -137,6 +142,8 @@ async fn the_first_read_asks_and_the_answer_is_remembered() {
     owner.say(Answer::Deny);
     assert_eq!("200", two.get("acme/gitlab").await);
     owner.no_question();
+    let by_hour = host.history.last(1).unwrap().remove(0);
+    assert_eq!((AccessKind::Read, false, false, true), (by_hour.kind, by_hour.asked, by_hour.always, by_hour.until.is_some()));
     assert_eq!("500", one.get("acme/gitlab").await);
     owner.question();
     owner.say(Answer::Always);
@@ -148,6 +155,8 @@ async fn the_first_read_asks_and_the_answer_is_remembered() {
     for _ in 0..2 {
         assert_eq!("200", one.get("acme/jira").await);
         assert!(owner.question().every_time);
+        let e = host.history.last(1).unwrap().remove(0);
+        assert_eq!((true, false, false), (e.asked, e.always, host.is_covered(&e)));
     }
     setup::write_ask_rules(&page, &[]).await.unwrap();
     owner.say(Answer::Deny);
@@ -171,7 +180,8 @@ async fn the_first_read_asks_and_the_answer_is_remembered() {
     owner.no_question();
 
     // one is taken back: the next read of the same login asks, the other permission stays
-    host.take_back(&host.permissions()[1]).await.unwrap();
+    host.take_back_for(&by_permission).await.unwrap();
+    assert!(!host.is_covered(&by_permission));
     let last = host.history.last(1).unwrap().remove(0);
     assert_eq!((AccessKind::TakenBack, "acme/jira", one.app()), (last.kind, &*last.secret, last.app));
     assert_eq!("500", one.get("acme/jira").await);
@@ -197,6 +207,10 @@ async fn the_first_read_asks_and_the_answer_is_remembered() {
     };
     let (both, ()) = tokio::join!(both, answered);
     assert_eq!(("200".into(), "200".into()), both);
+    // only one of them was answered
+    let mut reads: Vec<_> = host.history.last(6).unwrap().into_iter().filter(|e| e.kind == AccessKind::Read).map(|e| (e.asked, e.always)).collect();
+    reads.sort();
+    assert_eq!([(false, true), (true, false)], *reads);
     assert!(owner.open.lock().unwrap().remove(0).reply.is_closed());
     assert_eq!(vec!["acme/mail"], host.permissions().iter().map(|p| &*p.record).collect::<Vec<_>>());
     owner.asked.lock().unwrap().clear();
@@ -405,7 +419,7 @@ async fn a_question_stays_when_the_program_gives_up() {
     let question = owner.open_changes.lock().unwrap().pop().unwrap();
     question.reply.send(true);
     assert!(matches!(second.await.unwrap(), Ok(ChangeOutcome::Done(_))));
-    assert_eq!(["acme/b*"], *host.ask_rules());
+    soon(|| host.ask_rules() == ["acme/b*"]).await; // read again in the background; a read of a record waits for that
     host.stop().await;
 }
 
