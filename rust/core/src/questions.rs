@@ -130,7 +130,7 @@ impl Host {
         self.for_an_hour(e).is_some() || !every_time && self.is_always(e)
     }
 
-    fn for_an_hour(&self, e: &AccessEvent) -> Option<DateTime<FixedOffset>> {
+    pub(crate) fn for_an_hour(&self, e: &AccessEvent) -> Option<DateTime<FixedOffset>> {
         self.questions.permissions.lock().unwrap().iter().filter(|p| p.covers(e)).filter_map(|p| p.until).max()
     }
 
@@ -293,6 +293,20 @@ impl Host {
         }
         self.record(e.clone())?;
         if permission.until.is_none() { self.save_permissions(&e, &next, &mut saved).await } else { Ok(()) }
+    }
+
+    /// Whether a read like this one passes without a question because of a permission.
+    pub fn is_covered(&self, e: &AccessEvent) -> bool {
+        self.for_an_hour(e).is_some() || !self.has_rule_for(&e.secret) && self.is_always(e)
+    }
+
+    /// Takes back all that lets a read like this one pass without a question.
+    pub async fn take_back_for(&self, e: &AccessEvent) -> Result<()> {
+        let mut result = Ok(());
+        for p in self.permissions().iter().filter(|p| p.covers(e)) {
+            result = result.and(self.take_back(p).await); // the others too, whatever happens to one
+        }
+        result
     }
 
     async fn save_permissions(&self, e: &AccessEvent, all: &[Permission], saved: &mut Saved) -> Result<()> {

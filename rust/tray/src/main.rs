@@ -26,7 +26,7 @@ use quiet::Quiet;
 use settings::{Page, SettingsWindow, Wanted};
 use setup::{Message, SetupWindow, UnlockWindow};
 use std::fs::TryLockError;
-use std::sync::{Arc, atomic::{AtomicU64, Ordering}, mpsc};
+use std::sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}, mpsc};
 use std::time::Duration;
 use windows::{Kind, Windows};
 
@@ -98,6 +98,8 @@ struct App {
     host: Option<Arc<Host>>,
     /// Counts the lines of the history.
     news: Arc<AtomicU64>,
+    /// What the history window is to show.
+    filter: Arc<Mutex<Option<String>>>,
     wanted: Wanted,
     /// The main window; eframe shows it after its first frame.
     is_hidden: bool,
@@ -108,6 +110,7 @@ impl App {
         look::set_up(&ctx);
         let (link, messages) = Link::new(ctx, runtime);
         let settings = data.load_settings().unwrap_or_default(); // when that fails, begin() says so
+        let corner = Corner::new(link.clone());
         let mut app = App {
             link,
             messages,
@@ -115,10 +118,11 @@ impl App {
             from_variable,
             tray: None,
             windows: Windows::default(),
-            corner: Corner::default(),
+            corner,
             quiet: Quiet::new(settings.quiet_in_full_screen),
             host: None,
             news: Arc::default(),
+            filter: Arc::default(),
             wanted: Wanted::default(),
             is_hidden: false,
         };
@@ -202,7 +206,8 @@ impl App {
                 self.windows.repaint(&self.link.ctx, Kind::Settings);
                 // the question has its own window, and "allowed" is followed by the read itself
                 if !matches!(e.kind, AccessKind::Ask | AccessKind::AskChange | AccessKind::Allowed | AccessKind::AllowedByGrant | AccessKind::Backup) && !self.quiet.is_on() {
-                    self.corner.event(e);
+                    let is_covered = self.host.as_ref().is_some_and(|host| host.is_covered(&e));
+                    self.corner.event(e, is_covered);
                 }
             }
             // the reply is dropped with the question: no answer
@@ -215,6 +220,22 @@ impl App {
                 self.show_settings();
             }
             Msg::Menu(item) => self.menu(item),
+            Msg::History(filter) => {
+                *self.filter.lock().unwrap() = Some(filter);
+                self.menu(Menu::History);
+                self.windows.repaint(&self.link.ctx, Kind::History);
+            }
+            Msg::TakeBack(e) => {
+                if let Some(host) = self.host.clone() {
+                    let link = self.link.clone();
+                    self.link.runtime.spawn(async move {
+                        if let Err(x) = host.take_back_for(&e).await {
+                            log::error("A permission was taken back, but not saved", &x);
+                            link.send(Msg::Problem(format!("The permission holds no longer, but that could not be saved: {x}. KeyKnock tries it again.")));
+                        }
+                    });
+                }
+            }
             Msg::Stopped => {
                 self.windows.close_all();
                 self.corner.clear();
@@ -256,8 +277,8 @@ impl App {
             // the rest needs a running KeyKnock
             Menu::History => {
                 if let Some(host) = self.host.clone() {
-                    let news = self.news.clone();
-                    self.windows.show(&ctx, Kind::History, "KeyKnock: history", [1200.0, 600.0], || Box::new(history::HistoryWindow::new(host, news)));
+                    let (news, filter) = (self.news.clone(), self.filter.clone());
+                    self.windows.show(&ctx, Kind::History, "KeyKnock: history", [1200.0, 600.0], || Box::new(history::HistoryWindow::new(host, news, filter)));
                 }
             }
             Menu::Permissions => {

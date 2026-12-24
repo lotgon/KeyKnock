@@ -6,7 +6,10 @@ use std::path::Path;
 pub fn kind(e: &AccessEvent) -> String {
     let until = |text: &str| e.until.map(|u| format!("{text} until {}", u.with_timezone(&chrono::Local).format("%H:%M")));
     match e.kind {
-        AccessKind::Read => "read",
+        // why nobody was asked, or that somebody was
+        AccessKind::Read if e.always => "read, always allowed",
+        AccessKind::Read if e.asked => "read, you allowed it",
+        AccessKind::Read => return until("read, allowed").unwrap_or("read".into()),
         AccessKind::NotFound => "asked for a missing secret",
         AccessKind::Ask => "asks permission",
         AccessKind::AskChange => "asks to change",
@@ -112,6 +115,12 @@ mod tests {
         assert_eq!(format!("allowed until {}", chrono::Local::now().format("%H:%M")), kind(&e));
         (e.until, e.always) = (None, true);
         assert_eq!("allowed from now on", kind(&e));
+        let read = AccessEvent::new(AccessKind::Read, "default", "acme/jira");
+        let until = Some(chrono::Local::now().fixed_offset());
+        assert_eq!("read", kind(&read)); // an older line
+        assert_eq!("read, you allowed it", kind(&AccessEvent { asked: true, ..read.clone() }));
+        assert_eq!("read, always allowed", kind(&AccessEvent { always: true, ..read.clone() }));
+        assert_eq!(format!("read, allowed until {}", chrono::Local::now().format("%H:%M")), kind(&AccessEvent { until, ..read }));
         let failed = |who| kind(&AccessEvent::new(AccessKind::LoginFailed, who, ""));
         assert_eq!(("wrong recovery phrase".into(), "wrong password at login".into()), (failed(RECOVERY_PHRASE), failed("owner")));
     }

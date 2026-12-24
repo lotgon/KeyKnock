@@ -14,7 +14,7 @@ use common::*;
 use eframe::egui::{self, Key};
 use egui_kittest::{Harness, kittest::Queryable};
 use keyknock_core::*;
-use std::sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering}};
+use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}};
 use std::time::Duration;
 use tokio::sync::oneshot::{Receiver, error::TryRecvError};
 
@@ -323,7 +323,8 @@ async fn the_history_can_be_filtered() {
     host.history.add(&AccessEvent { folder: "C:/work/shop".into(), ..event("claude.exe") }).unwrap();
     host.history.add(&AccessEvent { secret: "web/gitlab".into(), kind: AccessKind::Denied, ..event("node.exe") }).unwrap();
     let news = Arc::new(AtomicU64::new(0));
-    let mut screen = Screen::new(HistoryWindow::new(host.clone(), news.clone()));
+    let wanted = Arc::new(Mutex::new(None));
+    let mut screen = Screen::new(HistoryWindow::new(host.clone(), news.clone(), wanted.clone()));
     assert!(screen.has("claude.exe") && screen.has("node.exe") && screen.has("DENIED"));
     screen.0.get_by_role(egui::Role::TextInput).focus();
     screen.0.run_steps(2);
@@ -335,6 +336,10 @@ async fn the_history_can_be_filtered() {
     news.fetch_add(1, Ordering::Relaxed);
     screen.steps();
     assert!(screen.has("curl.exe"));
+    // chosen in the corner window, while this one is open
+    *wanted.lock().unwrap() = Some("web/gitlab".into());
+    screen.steps();
+    assert!(screen.has("node.exe") && !screen.has("curl.exe"));
     host.stop().await;
 }
 

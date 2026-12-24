@@ -46,7 +46,7 @@ and permissions, the door, changes, attacks around it, a frozen OpenBao, backups
 closing in the middle of the work. One store was used by both versions in turn: made by C#, opened and changed by Rust, opened again by C#, and each restored a backup
 of the other. `kk`: 9 more tests, three of them run it as a program of its own against a real KeyKnock and OpenBao (every command, exit codes, masked output, import, setup and
 restore). By hand on Windows: the first setup with typed words that do not show, Ctrl+C while typing, output that is not UTF-8,
-`kk run` without any console, the window of Git Bash. The tray and the windows (`rust/tray`): 20 tests, the windows drawn without a screen and seen as pictures, light
+`kk run` without any console, the window of Git Bash. The tray and the windows (`rust/tray`): 22 tests, the windows drawn without a screen and seen as pictures, light
 and dark; the program itself on made-up data. "Do not disturb" is new and only in this version. What was not tried is listed in [rust.md](rust.md).
 
 ## Never verified
@@ -108,6 +108,6 @@ independent of the backup work; 10 needs 9.
 | [30](https://github.com/lotgon/KeyKnock/issues/30) | Small gaps from the review | |
 | [36](https://github.com/lotgon/KeyKnock/issues/36) | A hang of OpenBao in which `sys/seal-status` still answers | |
 | [37](https://github.com/lotgon/KeyKnock/issues/37) | Connect to an OpenBao that somebody else runs | 41 |
-| [38](https://github.com/lotgon/KeyKnock/issues/38) | Corner window: history and take back | |
+| [38](https://github.com/lotgon/KeyKnock/issues/38) | Corner window: history and take back | done 2026-12-24 (Rust), not on the owner's PC yet |
 | [39](https://github.com/lotgon/KeyKnock/issues/39) | MCP server | 37 |
-| [41](https://github.com/lotgon/KeyKnock/issues/41) | Rewrite in Rust | stages 1 to 4 of 6 done 2026-12-23, see `rust.md` |
+| [41](https://github.com/lotgon/KeyKnock/issues/41) | Rewrite in Rust | stages 1 to 5 of 6 done 2026-12-23 (`src/` is still there), see `rust.md` |

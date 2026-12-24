@@ -15,6 +15,10 @@ pub enum Msg {
     /// Somebody changed the owner's password in OpenBao.
     OtherPassword,
     Menu(Menu),
+    /// The history, only the lines with this text.
+    History(String),
+    /// The next read like this one asks again.
+    TakeBack(Box<AccessEvent>),
     /// OpenBao has ended, KeyKnock may end too.
     Stopped,
 }

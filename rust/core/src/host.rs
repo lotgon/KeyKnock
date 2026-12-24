@@ -330,8 +330,8 @@ impl Host {
         // After it: what happened.
         let Some(Reported { event: mut e, path, change, client }) = Reported::done(&record) else { return Ok(StatusCode::OK) };
         let id = e.request_id.clone().unwrap_or_default();
-        let decision = self.asked.lock().unwrap().get(&id).and_then(|d| d.peek().copied());
-        if decision.flatten().is_some_and(|kind| !may_pass(kind)) {
+        let decision = self.asked.lock().unwrap().get(&id).and_then(|d| d.peek().copied()).flatten();
+        if decision.is_some_and(|kind| !may_pass(kind)) {
             return Ok(StatusCode::OK); // the refusal is in the history already
         }
         if self.is_recovery(&path, client) {
@@ -351,6 +351,13 @@ impl Host {
                 Some(caller) => caller,
                 None => self.find_caller(client).await,
             });
+            if e.kind == AccessKind::Read {
+                match decision {
+                    Some(AccessKind::Allowed) => e.asked = true,
+                    Some(_) => e.until = self.for_an_hour(&e),
+                    None => e.always = self.is_always(&e),
+                }
+            }
         }
         self.record(e)?;
         // The owner changed KeyKnock's records: read them again. Not awaited, because OpenBao waits for this answer; a read
@@ -433,6 +440,11 @@ impl Host {
         if let Some(reload) = reload {
             reload.await;
         }
+        self.has_rule_for(record)
+    }
+
+    /// The same by what is known now.
+    pub(crate) fn has_rule_for(&self, record: &str) -> bool {
         self.rules.lock().unwrap().as_ref().is_none_or(|rules| rules.iter().any(|p| matches(p, record)))
     }
 
