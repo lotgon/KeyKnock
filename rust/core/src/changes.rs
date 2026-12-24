@@ -292,9 +292,10 @@ impl Host {
             setup::check_client_name(name)?;
         }
 
-        // a description is shown to everybody
-        let values = || records.iter().flat_map(|r| r.1.values()).filter(|value| value.len() > 3);
-        if let Some((record, ..)) = descriptions.iter().find(|(_, text, _)| values().any(|value| text.contains(value.as_str()))) {
+        // a description is shown to everybody; a comment of a project may name an address or a user, and must not hold up the values
+        let has_value = |text: &str| records.iter().flat_map(|r| r.1.values()).any(|value| value.len() > 3 && text.contains(value.as_str()));
+        descriptions.retain(|(_, text, only_new)| !(*only_new && has_value(text)));
+        if let Some((record, ..)) = descriptions.iter().find(|(_, text, _)| has_value(text)) {
             return Err(Error::BadInput(format!("the description of {record} has a secret value in it")));
         }
 

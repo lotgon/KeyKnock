@@ -508,9 +508,11 @@ async fn a_record_says_what_it_is_for() {
     assert!(matches!(changed, Err(Error::State(text)) if text.contains("meanwhile")));
     assert_eq!("newer", about("acme/jira").await);
     owner.changes.lock().unwrap().clear();
-    // other settings of a record are not called a description
-    page.post("secrets/metadata/acme/jira", json!({ "max_versions": 7 })).await.unwrap();
-    assert_eq!("acme/jira (metadata)", all_lines(&host).into_iter().find(|l| l.kind == AccessKind::Write).unwrap().secret);
+    // other settings of a record are not called a description, not even when the page sends it with them
+    for settings in [json!({ "max_versions": 7 }), json!({ "max_versions": 8, "custom_metadata": { "description": "newer" } }), json!({ "custom_metadata": { "description": "newer", "until": "2028" } })] {
+        page.post("secrets/metadata/acme/jira", settings).await.unwrap();
+        assert_eq!("acme/jira (metadata)", all_lines(&host).into_iter().find(|l| l.kind == AccessKind::Write).unwrap().secret);
+    }
 
     // nothing of this can be meant, so nobody is asked
     let long = "é".repeat(257);

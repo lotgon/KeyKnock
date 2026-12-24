@@ -145,7 +145,9 @@ impl Reported {
                 return None;
             }
             let is_about = area == "metadata";
-            let describes = request["data"]["custom_metadata"].get("description").is_some();
+            // the form of the OpenBao page sends all settings, whatever was changed there
+            let only = |of: &Value, name| of.as_object().is_some_and(|of| of.len() == 1 && of.contains_key(name));
+            let describes = only(&request["data"], "custom_metadata") && only(&request["data"]["custom_metadata"], "description");
             let names_only = matches!(operation, "list" | "help") || area != "data" && operation == "read";
             let response = &audit["response"];
             let kind = match operation {
