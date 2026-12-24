@@ -91,7 +91,7 @@ impl Screen {
 }
 
 fn event(app: &str) -> AccessEvent {
-    AccessEvent { app: app.into(), why: "tests".into(), ..AccessEvent::new(AccessKind::Ask, "default", "acme/jira") }
+    AccessEvent { app: app.into(), chain: "bash < claude".into(), why: "tests".into(), ..AccessEvent::new(AccessKind::Ask, "default", "acme/jira") }
 }
 
 fn ask(app: &str, records: &[&str], every_time: bool, seconds: u64) -> (Screen, Receiver<Answer>) {
@@ -105,14 +105,21 @@ const A_WHILE: Duration = Duration::from_millis(750);
 #[test]
 fn a_question_takes_one_answer() {
     let (mut screen, mut answer) = ask("claude.exe", &["acme/jira"], false, 60);
-    assert!(screen.has("acme/jira") && screen.has("Program: claude.exe") && screen.has("It says why: tests"));
-    assert!(!screen.has("Allow all of acme/*"));
+    assert!(screen.has("claude.exe") && screen.has("Read acme/jira?") && screen.has("It says:") && screen.has("tests"));
+    assert!(!screen.has("acme/* for") && !screen.has("Started by"));
     // it has just come up: the click was meant for what lay under it
-    screen.press("Always allow this record");
+    screen.press("Always allow");
     assert_eq!((true, Err(TryRecvError::Empty)), (screen.is_open(), answer.try_recv()));
     std::thread::sleep(A_WHILE);
     screen.steps();
-    screen.press("Always allow this record");
+    // the details move the buttons, so a click does not count at once either
+    screen.press("Details");
+    assert!(screen.has("Started by") && screen.has("bash < claude") && screen.has("Take it back in Settings"));
+    screen.press("Always allow");
+    assert!(screen.is_open());
+    std::thread::sleep(A_WHILE);
+    screen.steps();
+    screen.press("Always allow");
     assert_eq!((false, Ok(Answer::Always)), (screen.is_open(), answer.try_recv()));
 }
 
@@ -130,10 +137,10 @@ fn a_stray_key_says_no() {
 #[test]
 fn a_question_offers_only_what_can_hold() {
     let (screen, _answer) = ask("claude.exe", &["acme/jira", "acme/gitlab"], true, 60);
-    assert!(screen.has("2 records") && screen.has("acme/gitlab") && screen.has("Allow these records for 1 hour") && screen.has("Allow all of acme/* for 1 hour"));
+    assert!(screen.has("Read 2 secrets?") && screen.has("acme/gitlab") && screen.has("For 1 hour") && screen.has("acme/* for 1 hour"));
     assert!(!screen.has("Always allow"));
     let (screen, _answer) = ask("claude.exe", &["acme/jira", "web/gitlab"], true, 60);
-    assert!(!screen.has("Allow all of"));
+    assert!(!screen.has("/* for 1 hour"));
     let (screen, _answer) = ask("", &["acme/jira"], false, 60);
     assert!(screen.has("Allow once") && !screen.has("1 hour") && !screen.has("Always allow"));
 }
@@ -156,7 +163,7 @@ fn no_answer_is_no() {
 #[test]
 fn a_change_shows_every_line() {
     let line = |action: &str, what: &str, weakens| ChangeLine { action: action.into(), what: what.into(), weakens };
-    for (button, allowed) in [("Allow all of these", true), ("Deny", false)] {
+    for (button, allowed) in [("Allow all", true), ("Deny", false)] {
         let (reply, mut answer) = Reply::new();
         let lines = vec![line("New record", "acme/jira", false), line("Stop asking", "*/prod-*", true)];
         let mut screen = Screen::new(AskChange::new(ChangeQuestion { event: event("kk.exe"), lines, waits: Waits::default(), reply }, 60));
@@ -192,8 +199,11 @@ fn ask_token(kind: TokenKind) -> Token {
 #[test]
 fn a_new_token_is_named_by_the_owner_and_never_shown() {
     let Token { mut screen, mut answer, stage, stop } = ask_token(TokenKind::Claude);
-    assert!(screen.has("Make a new Claude token?") && screen.has("A new record") && screen.has("GitHub secret CLAUDE_TOKEN of acme/shop, in place of the one there"));
-    assert!(screen.has("Taken there by gh.exe (signed by Example)"));
+    assert!(screen.has("Make a new Claude token?") && screen.has("GitHub secret CLAUDE_TOKEN of acme/shop, in place of the one there"));
+    screen.press("Details");
+    assert!(screen.has("Copied by") && screen.has("gh.exe (signed by Example)") && screen.has("Made by"));
+    std::thread::sleep(A_WHILE);
+    screen.steps();
     screen.fill("Save it as", "no name");
     screen.press("Create");
     assert!(screen.has("A name is like") && matches!(answer.try_recv(), Err(TryRecvError::Empty)));
@@ -498,16 +508,16 @@ fn a_question_waits_and_says_when_its_program_is_gone() {
     let mut screen = Screen::new(Ask::new(question, 0));
     std::thread::sleep(A_WHILE);
     screen.steps();
-    assert!(screen.has("waits for your answer") && !screen.has("does not wait any more"));
+    assert!(screen.is_open() && !screen.has("No answer in") && !screen.has("does not wait any more"));
     program.cancel();
     screen.steps();
     assert!(screen.is_open() && screen.has("does not wait any more"));
     // the buttons have moved: a click that was on its way does not count
-    screen.press("Always allow this record");
+    screen.press("Always allow");
     assert_eq!(Err(TryRecvError::Empty), answer.try_recv());
     std::thread::sleep(A_WHILE);
     screen.steps();
-    screen.press("Always allow this record");
+    screen.press("Always allow");
     assert_eq!((false, Ok(Answer::Always)), (screen.is_open(), answer.try_recv()));
 
     let (reply, _answer) = Reply::new();

@@ -65,19 +65,21 @@ pub fn app_in_list(app: &str) -> String {
     }
 }
 
+/// Beside the name of a program: who has signed it, or else where it lies.
+pub fn app_origin(app: &str) -> String {
+    match (app.split_once(" (signed by "), Path::new(app).parent()) {
+        (Some((_, signer)), _) => format!("signed by {}", signer.trim_end_matches(')')),
+        (None, Some(folder)) if Path::new(app).is_absolute() => format!("in {}", folder.display()),
+        _ => String::new(),
+    }
+}
+
 /// What KeyKnock knows about the program that asks, and apart from that what the program says.
-pub fn who_asks(e: &AccessEvent) -> String {
-    let mut lines = vec![format!("Program: {}", if e.app.is_empty() { "unknown" } else { &e.app })];
-    if !e.chain.is_empty() {
-        lines.push(format!("Started: {}", e.chain));
-    }
-    lines.push(format!("Account: {}", e.who));
-    let said: Vec<_> = [("for", &e.program), ("in", &e.folder)].iter().filter(|(_, text)| !text.is_empty()).map(|(word, text)| format!("{word} {text}")).collect();
-    if !said.is_empty() {
-        lines.push(format!("It says: {}", said.join(", ")));
-    }
-    lines.push(if e.why.is_empty() { "It gives no reason.".into() } else { format!("It says why: {}", e.why) });
-    lines.join("\n")
+pub fn who_asks(e: &AccessEvent) -> Vec<(&'static str, String)> {
+    let mut rows = vec![("Program", if e.app.is_empty() { "unknown".into() } else { e.app.clone() }), ("Started by", e.chain.clone()), ("Account", e.who.clone())];
+    rows.extend([("It says: for", e.program.clone()), ("It says: in", e.folder.clone())]);
+    rows.retain(|(_, text)| !text.is_empty());
+    rows
 }
 
 /// The last part of the working folder: with one shared account it tells the projects apart.
@@ -96,14 +98,18 @@ mod tests {
         assert_eq!(if cfg!(windows) { r"claude.exe (C:\tools)" } else { "claude.exe (/opt)" }, app_in_list(path));
         assert_eq!("claude.exe", app_name("claude.exe (signed by Example, Inc.)"));
         assert_eq!("unknown program", app_name(""));
+        assert_eq!(if cfg!(windows) { r"in C:\tools" } else { "in /opt" }, app_origin(path));
+        assert_eq!("signed by Example, Inc.", app_origin("claude.exe (signed by Example, Inc.)"));
+        assert_eq!("", app_origin(""));
     }
 
     #[test]
     fn what_a_program_says_is_marked_as_that() {
         let mut e = AccessEvent::new(AccessKind::Ask, "default", "acme/jira");
-        assert_eq!("Program: unknown\nAccount: default\nIt gives no reason.", who_asks(&e));
+        assert_eq!([("Program", "unknown".into()), ("Account", "default".into())], *who_asks(&e));
         (e.app, e.chain, e.program, e.folder, e.why) = ("a.exe".into(), "kk < bash".into(), "node".into(), r"C:\work\shop\".into(), "tests".into());
-        assert_eq!("Program: a.exe\nStarted: kk < bash\nAccount: default\nIt says: for node, in C:\\work\\shop\\\nIt says why: tests", who_asks(&e));
+let said: Vec<_> = who_asks(&e).into_iter().filter(|(name, _)| name.starts_with("It says")).map(|(_, text)| text).collect();
+        assert_eq!(["node", r"C:\work\shop\"], *said);
         assert_eq!("shop", folder_name(&e));
     }
 
