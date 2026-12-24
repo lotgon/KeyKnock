@@ -2,7 +2,7 @@
 
 use crate::texts::{self, Tone};
 use crate::{look, windows::Window};
-use eframe::egui::{self, Button, Grid, Key, RichText, ScrollArea, TextEdit, Ui, ViewportCommand};
+use eframe::egui::{self, Button, Grid, Key, RichText, ScrollArea, Ui, ViewportCommand};
 use keyknock_core::{Answer, ChangeQuestion, ReadQuestion, SecretRef, Stage, TokenAnswer, TokenKind, TokenQuestion, Waits, company};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
@@ -295,11 +295,7 @@ impl AskToken {
             ui.add(egui::Label::new(format!("Then a copy goes to: {to}{}", if q.replaces_copy { ", in place of the one there" } else { "" })).wrap());
         }
         if kind.is_pasted() {
-            ui.horizontal(|ui| {
-                let label = ui.label("The token");
-                let edit = ui.add(TextEdit::singleline(&mut *self.value).password(true).desired_width(320.0).margin(egui::vec2(8.0, 6.0))).labelled_by(label.id);
-                look::forget(ui, &edit);
-            });
+            ui.horizontal(|ui| look::hidden_field(ui, "The token", &mut self.value, 320.0));
             if let Some(page) = kind.page()
                 && ui.button("Open the page where it is made").clicked()
             {
@@ -348,7 +344,7 @@ impl AskToken {
         let stage = self.question.stage.borrow().clone();
         let button = |ui: &mut Ui, text: &str| {
             ui.add_space(8.0);
-            ui.add(Button::new(text).min_size(egui::vec2(110.0, 34.0))).clicked()
+            ui.add_sized([110.0, 34.0], Button::new(text)).clicked()
         };
         let running = |ui: &mut Ui, text: &str| {
             ui.horizontal(|ui| {

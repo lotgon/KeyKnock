@@ -74,12 +74,21 @@ pub fn one_line(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> Response {
 
 /// A name in front of a text field. `true`: Enter was pressed in it.
 pub fn field(ui: &mut Ui, name: &str, text: &mut String, width: f32) -> (Response, bool) {
+    any_field(ui, name, TextEdit::singleline(text), width)
+}
+
+/// The same with dots in place of the letters.
+pub fn hidden_field(ui: &mut Ui, name: &str, text: &mut String, width: f32) -> (Response, bool) {
+    any_field(ui, name, TextEdit::singleline(text).password(true), width)
+}
+
+fn any_field(ui: &mut Ui, name: &str, edit: TextEdit, width: f32) -> (Response, bool) {
     let label = ui.allocate_ui_with_layout(egui::vec2(110.0, 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.set_min_width(110.0);
         ui.label(name)
     });
     let label = label.inner;
-    let edit = ui.add(TextEdit::singleline(text).desired_width(width).margin(egui::vec2(8.0, 6.0))).labelled_by(label.id);
+    let edit = ui.add(edit.desired_width(width).margin(egui::vec2(8.0, 6.0))).labelled_by(label.id);
     let entered = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
     forget(ui, &edit);
     (edit, entered)
