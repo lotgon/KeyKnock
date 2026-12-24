@@ -37,6 +37,7 @@
   #stage text { fill: var(--text); font-size: 12.5px; }
   #stage .h { font-size: 15px; font-weight: 600; }
   #stage .q { font-size: 17px; font-weight: 600; }
+  #stage .q.tight { font-size: 13.5px; }
   #stage .s { fill: var(--soft); }
   #stage .b { font-weight: 600; }
   #stage .small { font-size: 11.5px; }
@@ -52,6 +53,7 @@
   #history h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--soft); }
   #rows { list-style: none; margin: 2px 0 0; padding: 0; border-top: 1px solid var(--edge); }
   #rows li { display: grid; grid-template-columns: 70px 150px 170px 1fr; height: 23px; align-items: center; border-bottom: 1px solid var(--edge); font-size: 13.5px; white-space: nowrap; }
+  #rows .later span { visibility: hidden; }
   #rows .yes { color: var(--yes); }
   #rows .no { color: var(--no); }
 
@@ -72,7 +74,10 @@
     [role=tab] { flex: 1; padding: 4px; font-size: 13px; line-height: 1.25; }
     #state { font-size: 13px; }
     #caption { min-height: 42px; margin: 4px 0; font-size: 15px; line-height: 21px; }
-    #rows li { grid-template-columns: 40px 76px 84px 1fr; height: 20px; font-size: 12px; }
+    /* the columns are as wide as their words, whatever the font is */
+    #rows { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr); column-gap: 5px; }
+    #rows li { grid-column: 1 / -1; grid-template-columns: subgrid; height: 20px; font-size: 11.5px; }
+    #rows span:last-child { overflow: hidden; text-overflow: ellipsis; }
     #controls { margin-top: 6px; gap: 6px; }
     #controls button { min-width: 62px; padding: 5px 8px; font-size: 14px; }
     #clock { min-width: 66px; font-size: 12px; }
@@ -322,14 +327,14 @@ function places(index, narrow) {
       },
     };
   }
-  const top = far ? (rules ? 474 : 444) : 296;
+  const top = far ? (rules ? 480 : 444) : 296;
   return {
-    narrow, size: [350, far ? (rules ? 712 : 594) : 592],
+    narrow, size: [350, far ? (rules ? 718 : 594) : 592],
     here: [2, 2, 346, far ? 396 : 588],
-    there: [2, 422, 346, rules ? 288 : 170],
+    there: [2, 422, 346, rules ? 294 : 170],
     programs: [[12, 28, 158, 66], [180, 28, 158, 66]],
     key: [120, 78], nameAt: [10, 20], stateAt: [10, 55],
-    keyknock: [12, 152, 326, 100], keyknockText: [170, 192],
+    keyknock: [12, 152, 326, 100], keyknockText: [170, 174],
     store: [12, top, 326, 76], row: [120, top + 24], rowStep: 28,
     runs: [12, top + 86, 326, 54], rulesBox: [12, top + 148, 326, 82],
     ask: [164, far ? 262 : 448, 174, 128],
@@ -369,12 +374,12 @@ const app = (x, y) => `<g fill="none" stroke="var(--text)" stroke-width="1.8" st
 function lock(p, name, state, word) {
   const [x, y] = p.locks[name], color = { shut: "soft", open: "yes", no: "no" }[state];
   const owner = name === "server" ? "server's rules" : "your answer", tone = { shut: "s", open: "yes", no: "no" }[state];
-  const cx = p.narrow ? x - 24 : x, cy = p.narrow ? y : y + 27;
+  const cx = p.narrow ? x - 22 : x, cy = p.narrow ? y - 15 : y + 27;
   const bow = state === "open" ? `M${cx - 5} ${cy - 1}v-5a5 5 0 0 1 9.6 -2` : `M${cx - 5} ${cy - 1}v-4a5 5 0 0 1 10 0v4`;
   const bar = state === "open" ? "" : `<path d="${p.narrow ? `M${x - 9} ${y}h18` : `M${x} ${y - 9}v18`}" stroke="var(--${color})" stroke-width="4" stroke-linecap="round"/>`;
   const said = (state === "no" ? MARK.no : state === "open" ? MARK.yes : "") + word;
   return `${bar}<path d="${bow}" fill="none" stroke="var(--${color})" stroke-width="2"/><rect x="${cx - 8}" y="${cy - 1}" width="16" height="11" rx="2" fill="var(--${color})"/>` +
-    (p.narrow ? text(x - 37, y - 1, owner, "small end b") + text(x - 37, y + 13, said, `small end ${tone}`)
+    (p.narrow ? text(x - 14, y + 8, owner, "small end b") + text(x - 14, y + 22, said, `small end ${tone}`)
       : text(x, y + 53, owner, "small mid b") + text(x, y + 68, said, `small mid ${tone}`));
 }
 
@@ -415,12 +420,13 @@ function draw(index, t, narrow) {
   // KeyKnock
   const [kx, ky] = p.keyknock, [tx, ty] = p.keyknockText, [, who, tone, words] = last(s.keyknock, t);
   add(box(p.keyknock, "box", "text", 'stroke-width="1.5"'), text(kx + (narrow ? 10 : 16), ky + 24, "KeyKnock", "h"));
-  add(text(tx, narrow ? ky + 22 : ty, "asks you, writes the history", "s"));
+  if (narrow) ["asks you,", "writes the", "history"].forEach((words, i) => add(text(kx + 10, ky + 42 + i * 15, words, "small s")));
+  else add(text(tx, ty, "asks you, writes the history", "s"));
   const line = narrow ? 17 : 22;
   add(text(tx, ty + (narrow ? 0 : line), `Who asks: ${who ?? "\u2013"}`));
   if (words) add(text(tx, ty + (narrow ? 1 : 2) * line, MARK[tone] + words, tone || "s"));
   if (s.region) {
-    if (narrow) add(text(tx, ty + 34, "keeps the login to the server", "small s"), text(tx, ty + 48, "and your permissions", "small s"));
+    if (narrow) ["keeps the login to", "the server and your", "permissions"].forEach((words, i) => add(text(tx, ty + 39 + i * 14, words, "small s")));
     else add(text(tx, ty + 74, "Its own small store keeps the login", "small s"), text(tx, ty + 90, "to the server and your permissions.", "small s"));
   }
 
@@ -476,7 +482,7 @@ function draw(index, t, narrow) {
 function question(p, s, ask, t) {
   const [x, y, w] = p.ask, pressed = t >= ask.press, out = [];
   out.push(box(p.ask, "window", "text", 'stroke-width="1.5"'));
-  out.push(text(x + 12, y + 20, `${ask.who} asks:`, "s"), text(x + 12, y + 42, `Read ${ask.record}?`, p.narrow ? "h" : "q"));
+  out.push(text(x + 12, y + 20, `${ask.who} asks:`, "s"), text(x + 12, y + 42, `Read ${ask.record}?`, p.narrow ? "q tight" : "q"));
   out.push(text(x + 12, y + 60, s.where, "small s"));
   const buttons = p.narrow
     ? [["Always allow", 8, 68, 82], ["For 1 hour", 94, 68, 72], ["Deny", 8, 98, 72], ["Allow once", 84, 98, 82]]
@@ -485,7 +491,7 @@ function question(p, s, ask, t) {
   for (const [name, left, top, wide] of buttons) {
     const isMain = name === "Allow once", isIt = pressed && name === ask.answer, bx = x + left, by = y + top;
     out.push(`<rect x="${bx}" y="${by}" width="${wide}" height="${high}" rx="5" fill="var(--${isMain ? "main" : "box"})" stroke="var(--${isIt ? "text" : isMain ? "main" : "line"})" stroke-width="${isIt ? 3 : 1}"/>`);
-    out.push(`<text x="${bx + wide / 2}" y="${by + high / 2 + 4}" class="small mid ${isIt ? "b" : ""}" ${isMain ? 'style="fill: var(--on-main)"' : ""}>${name}</text>`);
+    out.push(`<text x="${bx + wide / 2}" y="${by + high / 2 + 4}" class="small mid" ${isMain ? 'style="fill: var(--on-main)"' : ""}>${name}</text>`);
   }
   return `<g opacity="${shown(t, ask.from, ask.to)}">${out.join("")}</g>`;
 }
@@ -512,9 +518,10 @@ function render() {
   $("caption").setAttribute("aria-live", playing ? "off" : "polite");
   const rows = SCENES[0].history.map((_, i) => {
     const line = s.history[i];
-    if (!line || t0(line) > now) return "<li></li>";
-    const [, time, who, record, tone, words] = line;
-    return `<li><span>${time}</span><span>${who}</span><span>${record}</span><span class="${tone}">${MARK[tone]}${words}</span></li>`;
+    if (!line) return "<li></li>";
+    const [from, time, who, record, tone, words] = line;
+    // a later line already takes its place, so that the columns do not move when it comes
+    return `<li class="${from > now ? "later" : ""}"><span>${time}</span><span>${who}</span><span>${record}</span><span class="${tone}">${MARK[tone]}${words}</span></li>`;
   }).join("");
   if ($("rows").innerHTML !== rows) $("rows").innerHTML = rows;
 
@@ -528,7 +535,6 @@ function render() {
   $("time").setAttribute("aria-valuetext", `${Math.round(now)} of ${s.length} seconds`);
   $("clock").textContent = calm.matches ? `Step ${step() + 1} of ${s.says.length}` : `${now.toFixed(1)} / ${s.length} s`;
 }
-const t0 = line => line[0];
 
 function open(i) {
   index = i;
