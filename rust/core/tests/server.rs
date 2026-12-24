@@ -306,6 +306,7 @@ async fn nobody_there_or_somebody_else() {
     impostor(port);
     let yes = problem(&server, &password("me", PASSWORD)).await;
     assert_eq!(Problem::Other(200), yes);
+    assert_eq!(Problem::NotOpenBao(200), problem(&server, &token("made-up")).await);
 }
 
 #[tokio::test]

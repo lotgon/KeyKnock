@@ -258,6 +258,7 @@ impl Session {
     async fn look_up(&self) -> Answered<Option<String>> {
         let (status, body) = self.send(Method::GET, "auth/token/lookup-self", None).await?;
         match status {
+            200 if !body["data"].is_object() => Err(Problem::NotOpenBao(status)),
             200 => Ok(Some(body["data"]["display_name"].as_str().unwrap_or_default().into())),
             // the text of a token that is not known; without the right to ask for itself a good token gets a longer one
             403 if body["errors"] == json!(["permission denied"]) => Err(Problem::LoginEnded),
