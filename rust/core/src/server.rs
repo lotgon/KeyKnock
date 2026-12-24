@@ -58,6 +58,8 @@ pub enum Problem {
     /// Both get the same answer.
     #[error("the server refused the login: the account is locked after wrong passwords (wait 15 minutes), or the server has no login with user and password")]
     MaybeLocked,
+    #[error("the server wants a second factor for this login, which KeyKnock can not give; its owner can make a token for you")]
+    SecondFactor,
     #[error("the login to the server has ended or was taken back")]
     LoginEnded,
     #[error("the server does not allow this account to read it")]
@@ -134,7 +136,9 @@ impl Server {
             Login::Password { user, password } => {
                 let (status, body) = self.send(Method::POST, &login_path(user), None, Some(json!({ "password": **password }))).await?;
                 match (status, body["auth"]["client_token"].as_str()) {
-                    (200, Some(token)) => Ok(Session { server: self.clone(), token: Zeroizing::new(token.into()), who: user.clone(), is_ours: true }),
+                    // with an empty token beside it
+                    (200, _) if body["auth"]["mfa_requirement"].is_object() => Err(Problem::SecondFactor),
+                    (200, Some(token)) if !token.is_empty() => Ok(Session { server: self.clone(), token: Zeroizing::new(token.into()), who: user.clone(), is_ours: true }),
                     (400, _) => Err(Problem::LoginRefused),
                     (403, _) => Err(Problem::MaybeLocked),
                     _ => Err(self.why(status).await),

@@ -226,6 +226,16 @@ async fn tells_the_refusals_apart() {
         assert_eq!(Problem::LoginEnded, problem(&server, &token(made_up)).await, "{made_up:?}");
     }
 
+    // the server wants a code too
+    owner.post("auth/userpass/users/two", json!({ "password": PASSWORD, "token_policies": "reads" })).await.unwrap();
+    let method = owner.post("identity/mfa/method/totp", json!({ "issuer": "test", "period": 30 })).await.unwrap()["data"]["method_id"].clone();
+    let entity = owner.post("identity/entity", json!({ "name": "two" })).await.unwrap()["data"]["id"].clone();
+    let accessor = owner.get("sys/auth").await.unwrap()["data"]["userpass/"]["accessor"].clone();
+    owner.post("identity/entity-alias", json!({ "name": "two", "canonical_id": entity, "mount_accessor": accessor })).await.unwrap();
+    owner.post("identity/mfa/login-enforcement/two", json!({ "mfa_method_ids": [method], "identity_entity_ids": [entity] })).await.unwrap();
+    assert_eq!(Problem::SecondFactor, problem(&server, &password("two", PASSWORD)).await);
+    assert!(server.login(&password("me", PASSWORD)).await.is_ok(), "it holds for the other one only");
+
     assert_eq!(Problem::LoginRefused, problem(&server, &password("nobody", "wrong")).await);
     for _ in 0..5 {
         assert_eq!(Problem::LoginRefused, problem(&server, &password("me", "wrong")).await);

@@ -82,6 +82,7 @@ Tried on 2026-12-24 with throwaway servers, OpenBao 2.7.4:
 | http to an https port | 400, plain text, not JSON | not an OpenBao address, try https |
 | Wrong user or password | 400, the same for both | the login was refused |
 | Account locked after wrong passwords, or no userpass on the server | 403 with exactly `permission denied` for the login, the same for both; when locked also with the right password | the account is locked, wait 15 minutes, or there is no such way to log in |
+| The server wants a second factor (TOTP, Duo, Okta, PingID) | 200 with an empty `client_token` and `mfa_requirement` | the server wants a second factor; use a token |
 | Token ended or made up | 403 with exactly `permission denied`, also for `auth/token/lookup-self` | the login has ended |
 | No right for this path | 403 with `1 error occurred: * permission denied` | the server does not allow it |
 | Namespace that does not exist | 404 `namespace not found` | (namespaces come later) |
@@ -103,4 +104,4 @@ In the history: `Refused` stays KeyKnock's own no, `RefusedByServer` is the serv
 4. The page "Servers" in the settings: add, try, change, remove.
 5. `kk list`, `kk vars`, the documents.
 
-Later: several accounts for one server, namespaces, renewing a token, proxies, http in the own network, writing.
+Later: a second factor at the login, several accounts for one server, namespaces, renewing a token, proxies, http in the own network, writing.
