@@ -5,6 +5,7 @@ mod common;
 use common::*;
 use keyknock_core::*;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use zeroize::Zeroizing;
 
@@ -190,16 +191,32 @@ async fn a_pasted_token_is_not_lost() {
     let host = store.start().await;
     let door = Door::new(&store.data).unwrap();
     *store.owner.keep_tokens.lock().unwrap() = true;
-    let asker = Door::new(&store.data).unwrap();
-    let waiting = tokio::spawn(async move { asker.new_token(&order(), &wanted(TokenKind::Codex, None)).await });
-    let reply = loop {
-        if let Some(reply) = store.owner.open_tokens.lock().unwrap().pop() {
-            break reply;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
+    let ask = || {
+        let asker = Door::new(&store.data).unwrap();
+        tokio::spawn(async move { asker.new_token(&order(), &wanted(TokenKind::Codex, None)).await })
     };
-    // the owner is on the page where the token is made; the program that asked ends, and another one wants a change
-    waiting.abort();
+    let question = async || {
+        loop {
+            if let Some(question) = store.owner.open_tokens.lock().unwrap().pop() {
+                return question;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    // a question that nobody waits for and that the owner has not touched gives way
+    let first = ask();
+    let (untouched, _) = question().await;
+    first.abort();
+    let second = ask();
+    let (reply, is_begun) = question().await;
+    assert!(untouched.is_closed());
+    // now the owner is on the page where the token is made; the program loses its patience and asks again
+    is_begun.store(true, Ordering::Relaxed);
+    second.abort();
+    let third = ask();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!reply.is_closed() && store.owner.open_tokens.lock().unwrap().is_empty());
+    // another one wants a change
     store.owner.change.lock().unwrap().replace(true);
     tokio::time::timeout(Duration::from_secs(20), door.change(&order(), &[Change::AskAdd("*/prod-*".into())])).await.expect("not held up").unwrap();
 
@@ -209,9 +226,11 @@ async fn a_pasted_token_is_not_lost() {
     let (program, args) = if cfg!(windows) { ("taskkill", ["/F", "/PID", &pid]) } else { ("kill", ["-s", "KILL", &pid]) };
     assert!(std::process::Command::new(program).args(args).output().unwrap().status.success());
     reply.send(Some(TokenAnswer { record: "codex/oauthToken".into(), value: Zeroizing::new("fake-codex".into()) }));
-    let mut stage = store.owner.tokens.lock().unwrap().remove(0).stage;
+    let mut stage = store.owner.tokens.lock().unwrap().remove(1).stage;
     tokio::time::timeout(Duration::from_secs(60), stage.wait_for(|stage| matches!(stage, Stage::Made { .. } | Stage::Failed(_)))).await.unwrap().unwrap();
     assert_eq!(Stage::Made { record: "codex/oauthToken".into(), not_copied: None }, *stage.borrow());
+    assert_eq!(made("codex/oauthToken"), third.await.unwrap().unwrap()); // without one more question
+    assert!(store.owner.open_tokens.lock().unwrap().is_empty());
     assert_ne!(before, host.bao_pid());
     assert_eq!("fake-codex", read(&store.page(&host).await, "codex/oauthToken").await);
     host.stop().await;

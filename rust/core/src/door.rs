@@ -25,6 +25,7 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
@@ -180,24 +181,24 @@ async fn rules(State(host): State<Arc<Host>>) -> Result<Json<Vec<String>>> {
 }
 
 /// A program that waits until the changes of others are decided.
-pub(crate) struct InLine(Arc<Host>);
+pub(crate) struct InLine(watch::Sender<usize>);
 
 impl InLine {
-    pub(crate) fn new(host: &Arc<Host>) -> InLine {
-        host.in_line.send_modify(|count| *count += 1);
-        InLine(host.clone())
+    pub(crate) fn new(line: &watch::Sender<usize>) -> InLine {
+        line.send_modify(|count| *count += 1);
+        InLine(line.clone())
     }
 }
 
 impl Drop for InLine {
     fn drop(&mut self) {
-        self.0.in_line.send_modify(|count| *count -= 1);
+        self.0.send_modify(|count| *count -= 1);
     }
 }
 
 async fn change(State(host): State<Arc<Host>>, ConnectInfo(from): ConnectInfo<SocketAddr>, Json(wanted): Json<ChangeRequest>) -> Result<Json<ChangeOutcome>> {
     // who gives up while others are asked about does not get a window later
-    let in_line = InLine::new(&host);
+    let in_line = InLine::new(&host.in_line);
     let turn = host.changing.clone().lock_owned().await;
     drop(in_line);
     let gone = CancellationToken::new();

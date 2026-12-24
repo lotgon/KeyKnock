@@ -9,7 +9,8 @@ use crate::{AccessEvent, AccessKind, BaoClient, Caller, Error, Host, Order, Repl
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
-use tokio::sync::oneshot;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
@@ -130,7 +131,7 @@ impl Host {
         self.record(e.clone())?;
         let (reply, replied) = Reply::new();
         self.ui.ask_change(ChangeQuestion { event: e.clone(), lines, waits: Waits(vec![gone.clone()]), reply });
-        let kind = match self.answer_to(replied, &gone).await {
+        let kind = match self.answer_to(replied, &gone, &self.in_line, &AtomicBool::new(false)).await {
             Some(true) => AccessKind::Allowed,
             Some(false) => AccessKind::Denied,
             None => AccessKind::NoAnswer,
@@ -141,12 +142,16 @@ impl Host {
         self.carry(&e, steps).await.map(ChangeOutcome::Done)
     }
 
-    /// The owner's answer to a question that holds `changing`. `None`: there is none.
-    pub(crate) async fn answer_to<T>(&self, replied: oneshot::Receiver<T>, gone: &CancellationToken) -> Option<T> {
+    /// The owner's answer to a question that others wait behind in `line`. `None`: there is none. `is_begun`: the owner is in
+    /// the middle of it.
+    pub(crate) async fn answer_to<T>(&self, replied: oneshot::Receiver<T>, gone: &CancellationToken, line: &watch::Sender<usize>, is_begun: &AtomicBool) -> Option<T> {
         // nobody waits for this one any more, and somebody waits for the next
         let gives_way = async {
             gone.cancelled().await;
-            let _ = self.in_line.subscribe().wait_for(|count| *count > 0).await;
+            let _ = line.subscribe().wait_for(|count| *count > 0).await;
+            if is_begun.load(Ordering::Relaxed) {
+                std::future::pending::<()>().await;
+            }
         };
         tokio::select! {
             replied = replied => replied.ok(),

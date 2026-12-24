@@ -10,6 +10,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
@@ -156,6 +157,8 @@ pub struct TokenQuestion {
     /// There is a secret of this name on GitHub already.
     pub replaces_copy: bool,
     pub waits: Waits,
+    /// Set by the window: the owner makes a token on its page now, or has pasted it. The question stays then in any case.
+    pub is_begun: Arc<AtomicBool>,
     /// `None`: no.
     pub reply: Reply<Option<TokenAnswer>>,
     pub stage: watch::Receiver<Stage>,
@@ -163,9 +166,18 @@ pub struct TokenQuestion {
     pub stop: CancellationToken,
 }
 
+/// A pasted token that was saved.
+#[derive(Debug)]
+pub(crate) struct Pasted {
+    wanted: NewToken,
+    outcome: TokenOutcome,
+    at: Instant,
+}
+
 impl Host {
     /// Asks the owner, has the token made and saves it.
     pub(crate) async fn make_token(self: &Arc<Self>, order: &Order, wanted: NewToken, caller: &Caller, gone: CancellationToken) -> Result<TokenOutcome> {
+        let arrived = Instant::now();
         let secret: SecretRef = wanted.record.parse()?;
         if let Some(github) = &wanted.github {
             github.check()?;
@@ -188,19 +200,24 @@ impl Host {
         let (maker, copier) = tokio::task::spawn_blocking(move || (identity(program), identity(gh))).await?;
 
         // One question at a time, and not longer than that: the owner may take long in the browser. A token that is pasted is made
-        // there while the question is open, so it holds up only others of its kind, and does not give way to anybody.
-        let is_pasted = wanted.kind.is_pasted();
+        // there while the question is open, so it holds up only others of its kind.
         let turn = async {
-            if is_pasted {
-                return self.pasting.clone().lock_owned().await;
+            if wanted.kind.is_pasted() {
+                let _in_line = InLine::new(&self.pasting_line);
+                return (Some(self.pasting.clone().lock_owned().await), None);
             }
-            let _in_line = InLine::new(self);
-            self.changing.clone().lock_owned().await
+            let _in_line = InLine::new(&self.in_line);
+            (None, Some(self.changing.clone().lock_owned().await))
         };
-        let turn = tokio::select! {
+        let (mut pasting, changing) = tokio::select! {
             turn = turn => turn,
             _ = gone.cancelled() => return Ok(TokenOutcome::Refused(AccessKind::NoAnswer)),
         };
+        // a program that lost its patience asked again, and the owner has answered its first question meanwhile
+        if let Some(made) = pasting.as_deref().and_then(Option::as_ref).filter(|made| made.wanted == wanted && made.at > arrived) {
+            log::info(&format!("{} has just been saved, so nobody is asked for it again", wanted.record));
+            return Ok(made.outcome.clone());
+        }
         let e = order.event(AccessKind::AskChange, &secret.name).by(caller);
         let mut bao = self.login_of(DEFAULT_CLIENT, &e).await?;
         let records = setup::list_secrets(&bao).await;
@@ -210,6 +227,7 @@ impl Host {
         let (reply, replied) = Reply::new();
         let (stage, seen) = watch::channel(Stage::Asking);
         let stop = self.stop.child_token();
+        let is_begun: Arc<AtomicBool> = Default::default();
         self.ui.ask_token(TokenQuestion {
             event: e.clone(),
             maker,
@@ -220,10 +238,12 @@ impl Host {
             reply,
             stage: seen,
             stop: stop.clone(),
-            wanted,
+            is_begun: is_begun.clone(),
+            wanted: wanted.clone(),
         });
-        let answer = self.answer_to(replied, &if is_pasted { CancellationToken::new() } else { gone }).await;
-        drop(turn);
+        let line = if pasting.is_some() { &self.pasting_line } else { &self.in_line };
+        let answer = self.answer_to(replied, &gone, line, &is_begun).await;
+        drop(changing);
         let TokenAnswer { record, value: pasted } = match answer {
             Some(Some(answer)) => answer,
             Some(None) => return Ok(TokenOutcome::Refused(self.record(e.now(AccessKind::Denied))?)),
@@ -258,6 +278,9 @@ impl Host {
             Ok(TokenOutcome::Made { record, not_copied }) => {
                 log::info(&format!("A new token is in {record}"));
                 stage.send_replace(Stage::Made { record: record.clone(), not_copied: not_copied.clone() });
+                if let Some(pasting) = &mut pasting {
+                    **pasting = Some(Pasted { wanted, outcome: TokenOutcome::Made { record: record.clone(), not_copied: not_copied.clone() }, at: Instant::now() });
+                }
             }
             Ok(TokenOutcome::Refused(_)) => {}
             Err(x) => {
@@ -342,7 +365,7 @@ async fn claude_token(claude: PathBuf, stop: CancellationToken) -> Result<Option
     }
 }
 
-fn look_for_token(screen: &str, is_last: bool) -> Option<Result<Zeroizing<String>>> {
+fn look_for_token(screen: &str, is_all: bool) -> Option<Result<Zeroizing<String>>> {
     static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^sk-ant-oat\d+-[A-Za-z0-9_-]{67,}$").unwrap());
     static PROBLEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)OAuth error:.*$").unwrap());
     let mut lines = screen.lines().map(str::trim).skip_while(|line| !line.contains("sk-ant-"));
@@ -354,7 +377,7 @@ fn look_for_token(screen: &str, is_last: bool) -> Option<Result<Zeroizing<String
         if is_whole {
             return Some(Ok(Zeroizing::new(line.to_owned())));
         }
-        return is_last.then(|| Err(Error::State("Claude made a token, but KeyKnock can not read it from the screen of this version of Claude Code. Nothing was saved.".into())));
+        return is_all.then(|| Err(Error::State("Claude made a token, but KeyKnock can not read it from the screen of this version of Claude Code. Nothing was saved.".into())));
     }
     // it would wait for a key to try again
     PROBLEM.find(screen).map(|problem| Err(Error::State(format!("Claude says: {}", problem.as_str().trim().chars().take(300).collect::<String>()))))

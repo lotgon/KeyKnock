@@ -182,7 +182,7 @@ fn ask_token(kind: TokenKind) -> Token {
     let github = Some(GitHubSecret { repository: "acme/shop".into(), name: "CLAUDE_TOKEN".into() });
     let wanted = NewToken { kind, record: "claude/personal/oauthToken".into(), github };
     let (event, records) = (event("claude.exe"), vec!["claude/old".into()]);
-    let question = TokenQuestion { event, wanted, maker: "claude.exe (signed by Example)".into(), copier: "gh.exe (signed by Example)".into(), records, replaces_copy: true, waits: Waits::default(), reply, stage: seen, stop: stop.clone() };
+    let question = TokenQuestion { event, wanted, maker: "claude.exe (signed by Example)".into(), copier: "gh.exe (signed by Example)".into(), records, replaces_copy: true, waits: Waits::default(), reply, stage: seen, stop: stop.clone(), is_begun: Default::default() };
     let mut screen = Screen::new(AskToken::new(question, 0));
     std::thread::sleep(A_WHILE);
     screen.steps();

@@ -15,9 +15,13 @@ const ROWS: NonZeroU16 = NonZeroU16::new(60).unwrap();
 const COLUMNS: NonZeroU16 = NonZeroU16::new(1000).unwrap();
 /// Nothing new for so long: the screen is not in the middle of a change.
 const CALM: Duration = Duration::from_millis(300);
+/// The last output may come a little after the end of the program.
+const REST: Duration = Duration::from_secs(1);
+/// Nothing new for so long: the program waits for somebody.
+const STILL: Duration = Duration::from_secs(5);
 
-/// Runs the program until `look` finds something on its screen, and then ends it. `look` hears too whether this is the last
-/// screen. `None`: the program ended without that, or `stop` came first. It blocks the thread.
+/// Runs the program until `look` finds something on its screen, and then ends it. `look` hears too whether nothing
+/// more is to come on this screen. `None`: the program ended without that, or `stop` came first. It blocks the thread.
 pub(crate) fn watch<T>(program: &Path, args: &[&str], without: &[&str], stop: &CancellationToken, look: impl Fn(&str, bool) -> Option<T>) -> Result<Option<T>> {
     let failed = |x: &dyn std::fmt::Display| Error::State(format!("{} does not start: {x}", program.display()));
     let pair = native_pty_system().openpty(PtySize { rows: ROWS.get(), cols: COLUMNS.get(), pixel_width: 0, pixel_height: 0 }).map_err(|x| failed(&x))?;
@@ -41,11 +45,14 @@ pub(crate) fn watch<T>(program: &Path, args: &[&str], without: &[&str], stop: &C
 
     let mut screen = vt100::Parser::new(ROWS, COLUMNS, 0);
     let mut last = Instant::now();
+    let mut ended: Option<Instant> = None;
     let found = loop {
         if stop.is_cancelled() {
             break None;
         }
-        let has_ended = child.try_wait().is_ok_and(|status| status.is_some());
+        if ended.is_none() && child.try_wait().is_ok_and(|status| status.is_some()) {
+            ended = Some(Instant::now());
+        }
         let is_closed = match output.recv_timeout(Duration::from_millis(100)) {
             Ok(bytes) => {
                 // Windows asks where the cursor is, and shows nothing before it has an answer
@@ -61,7 +68,8 @@ pub(crate) fn watch<T>(program: &Path, args: &[&str], without: &[&str], stop: &C
         if last.elapsed() < CALM && !is_closed {
             continue;
         }
-        let found = look(&Zeroizing::new(screen.screen().contents()), has_ended);
+        let has_ended = ended.is_some_and(|at| is_closed || at.elapsed() > REST);
+        let found = look(&Zeroizing::new(screen.screen().contents()), has_ended || last.elapsed() > STILL);
         if found.is_some() || has_ended {
             break found;
         }

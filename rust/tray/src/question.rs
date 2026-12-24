@@ -4,6 +4,7 @@ use crate::texts::{self, Tone};
 use crate::{look, windows::Window};
 use eframe::egui::{self, Button, Grid, Key, RichText, ScrollArea, Ui, ViewportCommand};
 use keyknock_core::{Answer, ChangeQuestion, ReadQuestion, SecretRef, Stage, TokenAnswer, TokenKind, TokenQuestion, Waits, company};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
@@ -251,8 +252,6 @@ pub struct AskToken {
     record: String,
     /// A token that is pasted.
     value: Zeroizing<String>,
-    /// The owner makes one on its page now, or has pasted it.
-    is_begun: bool,
     problem: String,
     clock: Clock,
 }
@@ -269,7 +268,7 @@ impl AskToken {
     pub fn new(mut question: TokenQuestion, seconds: u64) -> AskToken {
         // the question itself keeps a closed one
         let reply = std::mem::replace(&mut question.reply, keyknock_core::Reply::new().0);
-        AskToken { record: question.wanted.record.clone(), question, reply: Some(reply), value: Default::default(), is_begun: false, problem: String::new(), clock: Clock::new(seconds) }
+        AskToken { record: question.wanted.record.clone(), question, reply: Some(reply), value: Default::default(), problem: String::new(), clock: Clock::new(seconds) }
     }
 
     pub fn title(question: &TokenQuestion) -> String {
@@ -301,11 +300,14 @@ impl AskToken {
         }
         if kind.is_pasted() {
             ui.horizontal(|ui| stay(look::hidden_field(ui, "The token", &mut self.value, 320.0)));
-            self.is_begun |= !self.value.is_empty();
+            let begin = || q.is_begun.store(true, Ordering::Relaxed);
+            if !self.value.is_empty() {
+                begin();
+            }
             if let Some(page) = kind.page()
                 && ui.button("Open the page where it is made").clicked()
             {
-                self.is_begun = true;
+                begin();
                 std::thread::spawn(move || webbrowser::open(page));
             }
         }
@@ -360,11 +362,11 @@ impl AskToken {
                 ui.label(text);
             });
         };
+        if matches!(stage, Stage::Copying | Stage::Made { .. }) && self.question.is_begun.swap(false, Ordering::Relaxed) {
+            ui.ctx().copy_text(String::new()); // it was copied to get here, and is not needed there any more
+        }
         match stage {
             Stage::Made { record, not_copied } => {
-                if std::mem::take(&mut self.is_begun) {
-                    ui.ctx().copy_text(String::new()); // it was copied to get here, and is not needed there any more
-                }
                 ui.heading("The token is saved");
                 ui.label(format!("In KeyKnock as {record}."));
                 match (&self.question.wanted.github, not_copied) {
@@ -415,7 +417,7 @@ impl Window for AskToken {
     }
 
     fn is_in_use(&self) -> bool {
-        self.reply.is_none() || self.is_begun
+        self.reply.is_none() || self.question.is_begun.load(Ordering::Relaxed)
     }
 
     fn show(&mut self, ui: &mut Ui) -> bool {

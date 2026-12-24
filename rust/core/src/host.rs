@@ -4,7 +4,7 @@ use crate::gate::{PERMISSIONS_PATH, RULES_MOUNT, TRAY_USER};
 use crate::questions::{Questions, ReadQuestion, Saved};
 use crate::recovery::RECOVERY_PHRASE;
 use crate::{AccessEvent, AccessKind, BackupState, BaoClient, BaoServer, Caller, DataFolder, Error, History, Reported, Result, Settings, StoreKey};
-use crate::{Verdict, door, log, new_token::TokenQuestion, record::matches_any_case, setup};
+use crate::{Verdict, door, log, new_token::{Pasted, TokenQuestion}, record::matches_any_case, setup};
 use axum::{Extension, Router, routing::post};
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::StatusCode;
@@ -95,8 +95,10 @@ pub struct Host {
     pub(crate) running: Mutex<HashMap<String, Running>>,
     /// One change at a time: a program can not cover the screen with windows, and nothing changes behind an open question.
     pub(crate) changing: Arc<tokio::sync::Mutex<()>>,
-    /// The same for tokens that are pasted.
-    pub(crate) pasting: Arc<tokio::sync::Mutex<()>>,
+    /// The same for tokens that are pasted, with the last one: who waited meanwhile for just that has it now.
+    pub(crate) pasting: Arc<tokio::sync::Mutex<Option<Pasted>>>,
+    /// How many wait for `pasting`.
+    pub(crate) pasting_line: tokio::sync::watch::Sender<usize>,
     /// How many wait for `changing`.
     pub(crate) in_line: tokio::sync::watch::Sender<usize>,
 
@@ -137,6 +139,7 @@ impl Host {
             running: Mutex::default(),
             changing: Default::default(),
             pasting: Default::default(),
+            pasting_line: Default::default(),
             in_line: Default::default(),
             locking: Default::default(),
             recovering: AtomicBool::new(false),
