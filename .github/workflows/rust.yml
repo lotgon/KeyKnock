@@ -5,6 +5,10 @@ on:
   pull_request:
 permissions:
   contents: read
+# a new push to a pull request ends the tests of the one before; on main every one runs to its end
+concurrency:
+  group: rust-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 jobs:
   test:
     name: ${{ matrix.os }}

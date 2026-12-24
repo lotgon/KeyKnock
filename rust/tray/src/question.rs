@@ -414,6 +414,9 @@ impl AskToken {
         ui.add_space(4.0);
         look::hint(ui, note);
         let tools: Vec<_> = tools.into_iter().filter(|(name, _)| !name.is_empty() && (q.wanted.github.is_some() || *name != "Copied by")).collect();
+        for (_, tool) in tools.iter().filter(|(_, tool)| !texts::is_signed(tool)) {
+            look::notable(ui, format!("{tool} gets the token, and KeyKnock knows no signature of it."));
+        }
         self.details.show(ui, &q.event, &tools, "Closing the window means no.");
         until(ui, left);
         let chosen = choices(ui, false, (if kind.is_pasted() { "Save" } else { "Create" }, true), vec![], calm);

@@ -192,7 +192,9 @@ fn ask_token(kind: TokenKind) -> Token {
     let github = Some(GitHubSecret { repository: "acme/shop".into(), name: "CLAUDE_TOKEN".into() });
     let wanted = NewToken { kind, record: "claude/personal/oauthToken".into(), github };
     let (event, records) = (event("claude.exe"), vec!["claude/old".into()]);
-    let question = TokenQuestion { event, wanted, maker: "claude.exe (signed by Example)".into(), copier: "gh.exe (signed by Example)".into(), records, replaces_copy: true, waits: Waits::default(), reply, stage: seen, stop: stop.clone(), is_begun: Default::default() };
+    // the one of the second test has no signature
+    let copier = if kind == TokenKind::Claude { "gh.exe (signed by Example)" } else if cfg!(windows) { r"C:\temp\gh.exe" } else { "/tmp/gh.exe" };
+    let question = TokenQuestion { event, wanted, maker: "claude.exe (signed by Example)".into(), copier: copier.into(), records, replaces_copy: true, waits: Waits::default(), reply, stage: seen, stop: stop.clone(), is_begun: Default::default() };
     let mut screen = Screen::new(AskToken::new(question, 0));
     std::thread::sleep(A_WHILE);
     screen.steps();
@@ -203,6 +205,7 @@ fn ask_token(kind: TokenKind) -> Token {
 fn a_new_token_is_named_by_the_owner_and_never_shown() {
     let Token { mut screen, mut answer, stage, stop } = ask_token(TokenKind::Claude);
     assert!(screen.has("Make a new Claude token?") && screen.has("GitHub secret CLAUDE_TOKEN of acme/shop, in place of the one there"));
+    assert!(!screen.has("knows no signature"));
     screen.press("Details");
     assert!(screen.has("Copied by") && screen.has("gh.exe (signed by Example)") && screen.has("Made by"));
     std::thread::sleep(A_WHILE);
@@ -262,6 +265,7 @@ fn a_new_token_can_be_stopped() {
 #[test]
 fn a_pasted_token_does_not_show() {
     let Token { mut screen, mut answer, stage: _stage, .. } = ask_token(TokenKind::Codex);
+    assert!(screen.has("gh.exe gets the token, and KeyKnock knows no signature"));
     assert!(screen.has("Save a new Codex token?") && screen.has("Open the page where it is made"));
     screen.press("Save");
     assert!(screen.has("Paste the token first.") && screen.is_open());

@@ -66,6 +66,10 @@ pub fn app_in_list(app: &str) -> String {
     }
 }
 
+pub fn is_signed(app: &str) -> bool {
+    app_origin(app).starts_with("signed by ")
+}
+
 /// Beside the name of a program: who has signed it, or else where it lies.
 pub fn app_origin(app: &str) -> String {
     if Path::new(app).is_absolute() {
