@@ -61,7 +61,7 @@ struct Rows {
 impl Rows {
     /// The same again is counted, not repeated.
     fn event(&mut self, e: AccessEvent, is_covered: bool) {
-        let what = |e: &AccessEvent| (e.kind, e.who.clone(), e.app.clone(), e.secret.clone(), e.always, e.asked, e.until);
+        let what = |e: &AccessEvent| (e.kind, e.who.clone(), e.app.clone(), e.what(), e.always, e.asked, e.until);
         for row in &mut self.all {
             if let What::Event(shown, count, covered) = &mut row.what
                 && what(shown) == what(&e)
@@ -145,7 +145,7 @@ impl Rows {
 }
 
 fn event(ui: &mut Ui, e: &AccessEvent, count: u32, is_covered: bool) -> Option<Click> {
-    let name = if e.secret.is_empty() { &e.who } else { &e.secret };
+    let name = &if e.secret.is_empty() { e.who.clone() } else { e.what() };
     let mut click = None;
     ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 22.0), Layout::right_to_left(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 6.0;

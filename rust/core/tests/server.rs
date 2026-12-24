@@ -2,9 +2,9 @@
 
 mod common;
 
-use common::{impostor, no_bao};
+use common::{Store, all_lines, impostor, no_bao};
 use keyknock_core::server::{Kv, Login, Place, Problem, Server, Session};
-use keyknock_core::{BaoClient, Error, setup};
+use keyknock_core::{AccessKind, BaoClient, Error, Host, Permission, ServerInfo, setup};
 use reqwest::Method;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -388,4 +388,335 @@ fn only_places_that_make_sense() {
     for (address, mount, folder, ca) in bad {
         assert!(matches!(new(address, mount, folder, ca), Err(Error::BadInput(_))), "{address} {mount} {folder} {ca:?}");
     }
+}
+
+// ---- the servers in KeyKnock's own store ----------------------------------------------------------
+
+async fn only_server(host: &Host) -> ServerInfo {
+    let mut all = host.servers().await.unwrap();
+    assert_eq!(1, all.len(), "{all:?}");
+    all.remove(0).expect("not damaged")
+}
+
+/// Who the login is there, or why there is none.
+async fn log_in(host: &Host, name: &str) -> Result<String, Problem> {
+    host.log_in_at(name).await.unwrap().expect("the server is known").1.map(|session| session.who.clone())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_is_kept_with_its_login_and_no_program_gets_it() {
+    if no_bao() {
+        return;
+    }
+    let (foreign, _) = Foreign::with_records().await;
+    let store = Store::new(0).await;
+    let host = store.start().await;
+    assert_eq!(Ok(vec![]), host.servers().await);
+    assert!(host.log_in_at("acme").await.unwrap().is_none());
+    let before = all_lines(&host).len(); // of the setup
+
+    host.add_server("acme", foreign.place(), password(" me ", PASSWORD)).await.unwrap();
+    let known = only_server(&host).await;
+    assert_eq!(("acme", Some("me"), false, &foreign.place()), (&*known.name, known.user.as_deref(), known.login_refused, &known.place));
+    let (info, session) = host.log_in_at("acme").await.unwrap().unwrap();
+    assert_eq!(known, info);
+    assert_eq!(Ok("made-up-1".into()), value(&session.ok().unwrap(), "jira").await);
+
+    for (name, place, login) in [
+        ("Acme", foreign.place(), token("made-up")), // there already, for the eye
+        ("", foreign.place(), token("made-up")),
+        ("a/b", foreign.place(), token("made-up")),
+        ("..", foreign.place(), token("made-up")),
+        ("kk:a", foreign.place(), token("made-up")),
+        ("other", foreign.place(), token(" ")),
+        ("other", foreign.place(), password("me", "")),
+        ("other", Place::default(), token("made-up")),
+    ] {
+        assert!(matches!(host.add_server(name, place, login).await, Err(Error::BadInput(_))), "{name}");
+    }
+    assert_eq!(known, only_server(&host).await);
+
+    // KeyKnock's own work here is one line, and nobody was asked
+    let mut lines: Vec<_> = all_lines(&host).into_iter().map(|e| (e.kind, e.who, e.secret)).collect();
+    lines.truncate(lines.len() - before);
+    assert_eq!(vec![(AccessKind::Admin, "servers".into(), "added acme".into())], lines);
+
+    // a program that took the password of KeyKnock's own account out of the data folder, and a usual one
+    let path = "keyknock/data/servers/acme";
+    for bao in [store.tray().await, store.login("default").await] {
+        for (method, path, body) in [
+            ("GET", path, None),
+            ("GET", "keyknock/data/servers/acme?version=1", None),
+            ("LIST", "keyknock/metadata/servers/", None),
+            ("LIST", "keyknock/metadata/servers", None),
+            ("GET", "keyknock/subkeys/servers/acme", None),
+            ("GET", "keyknock/metadata/servers/acme", None),
+            ("DELETE", "keyknock/metadata/servers/acme", None),
+            ("POST", path, Some(json!({ "data": { "address": "http://127.0.0.1:1" } }))),
+        ] {
+            let (status, body) = bao.send(Method::from_bytes(method.as_bytes()).unwrap(), path, body.as_ref()).await.unwrap();
+            assert!([403, 500].contains(&status) && !body.to_string().contains("made-up"), "{method} {path}: {status}");
+        }
+    }
+    assert!(all_lines(&host).iter().any(|e| (e.kind, &*e.who, &*e.secret) == (AccessKind::Refused, "keyknock", path)));
+
+    // the owner may look, and that is a line: a login is in it
+    let page = store.page(&host).await;
+    assert_eq!(PASSWORD, page.get(path).await.unwrap()["data"]["data"]["password"]);
+    assert!(all_lines(&host).iter().any(|e| (e.kind, &*e.who, &*e.secret) == (AccessKind::Read, "owner", "keyknock/servers/acme")));
+
+    // what the owner has spoiled there is not guessed, and can be removed
+    page.post(path, json!({ "data": { "id": known.id, "address": "https://bao.example.com" } })).await.unwrap();
+    assert!(matches!(host.log_in_at("acme").await, Err(Error::State(text)) if text.contains("damaged")));
+    host.add_server("beta", foreign.place(), token("made-up")).await.unwrap();
+    let all = host.servers().await.unwrap();
+    assert_eq!((2, &Err("acme".into())), (all.len(), &all[0]));
+    assert!(matches!(&all[1], Ok(beta) if beta.name == "beta"), "it does not hide the others");
+    host.remove_server("acme").await.unwrap();
+    assert_eq!("beta", only_server(&host).await.name);
+
+    let written = std::fs::read_to_string(store.data.history_file()).unwrap();
+    assert!(!written.contains(PASSWORD), "no login in the history");
+    host.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_password_is_sent_once() {
+    if no_bao() {
+        return;
+    }
+    let (foreign, _) = Foreign::with_records().await;
+    let store = Store::new(0).await;
+    let host = store.start().await;
+    host.add_server("acme", foreign.place(), password("me", "wrong")).await.unwrap();
+    // five wrong ones would lock the account
+    let tries = futures_util::future::join_all((0..8).map(|_| log_in(&host, "acme"))).await;
+    assert_eq!(1, tries.iter().filter(|t| **t == Err(Problem::LoginRefused)).count(), "{tries:?}");
+    assert_eq!(7, tries.iter().filter(|t| **t == Err(Problem::RefusedBefore)).count(), "{tries:?}");
+
+    // a store of an older KeyKnock: the right to the servers is missing, and comes with the next start
+    let page = store.page(&host).await;
+    let policy = page.get("sys/policies/acl/keyknock-tray").await.unwrap()["data"]["policy"].as_str().unwrap().to_owned();
+    let older: Vec<_> = policy.lines().filter(|l| !l.contains("/servers/")).collect();
+    assert_eq!(policy.lines().count() - 2, older.len());
+    page.must(Method::PUT, "sys/policies/acl/keyknock-tray", Some(&json!({ "policy": older.join("\n") }))).await.unwrap();
+    assert!(host.servers().await.is_err());
+    host.stop().await;
+
+    let host = store.start().await;
+    assert!(only_server(&host).await.login_refused);
+    assert_eq!(Err(Problem::RefusedBefore), log_in(&host, "acme").await, "also after a restart");
+    host.try_login_again("acme").await.unwrap();
+    assert_eq!(Err(Problem::LoginRefused), log_in(&host, "acme").await);
+    // another folder with the same login does not make it right
+    host.change_server("acme", Place { folder: String::new(), ..foreign.place() }, None).await.unwrap();
+    assert_eq!(Err(Problem::RefusedBefore), log_in(&host, "acme").await);
+    host.change_server("acme", foreign.place(), Some(password("me", PASSWORD))).await.unwrap();
+    assert_eq!(Ok("me".into()), log_in(&host, "acme").await);
+
+    // a refusal that can not be saved counts all the same
+    let page = store.page(&host).await;
+    let policy = page.get("sys/policies/acl/keyknock-tray").await.unwrap()["data"]["policy"].as_str().unwrap().to_owned();
+    let set_policy = async |text: &str| page.must(Method::PUT, "sys/policies/acl/keyknock-tray", Some(&json!({ "policy": text }))).await.map(drop).unwrap();
+    let reads_only = policy.replace(r#"path "keyknock/data/servers/*" { capabilities = ["create", "read", "update"] }"#, r#"path "keyknock/data/servers/*" { capabilities = ["read"] }"#);
+    assert_ne!(policy, reads_only);
+    host.change_server("acme", foreign.place(), Some(password("me", "wrong-2"))).await.unwrap();
+    set_policy(&reads_only).await;
+    assert_eq!(Err(Problem::LoginRefused), log_in(&host, "acme").await);
+    assert_eq!(Err(Problem::RefusedBefore), log_in(&host, "acme").await);
+    assert!(only_server(&host).await.login_refused);
+    set_policy(&policy).await;
+    let line = |e: &keyknock_core::AccessEvent| e.secret == "allowed to send the refused login once more: acme";
+    let count = all_lines(&host).iter().filter(|e| line(e)).count();
+    host.try_login_again("acme").await.unwrap();
+    assert!(!only_server(&host).await.login_refused);
+    assert_eq!(count + 1, all_lines(&host).iter().filter(|e| line(e)).count());
+    // typed once more for a new server of this name, it is tried once more
+    assert_eq!(Err(Problem::LoginRefused), log_in(&host, "acme").await);
+    host.remove_server("acme").await.unwrap();
+    host.add_server("acme", foreign.place(), password("me", "wrong-2")).await.unwrap();
+    assert!(!only_server(&host).await.login_refused);
+
+    // nothing is known about a login that could not be sent
+    let nobody = Place { address: format!("http://127.0.0.1:{}", setup::free_port()), ..foreign.place() };
+    assert!(matches!(host.change_server("acme", nobody.clone(), None).await, Err(Error::BadInput(_))), "a login goes only where it was made for");
+    host.change_server("acme", nobody, Some(password("me", PASSWORD))).await.unwrap();
+    for _ in 0..2 {
+        assert!(matches!(log_in(&host, "acme").await, Err(Problem::NotReachable(_))));
+    }
+    // a token locks nothing: it is tried every time
+    host.change_server("acme", foreign.place(), Some(token("made-up"))).await.unwrap();
+    for _ in 0..2 {
+        assert_eq!(Err(Problem::LoginEnded), log_in(&host, "acme").await);
+    }
+    host.stop().await;
+}
+
+/// Refuses every login, slowly. How many came.
+fn slow_refusals() -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let count = std::sync::Arc::<std::sync::atomic::AtomicUsize>::default();
+    let all = count.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let all = all.clone();
+            std::thread::spawn(move || {
+                let _ = stream.read(&mut [0; 65536]);
+                all.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                std::thread::sleep(Duration::from_secs(2));
+                let _ = write!(stream, "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: 13\r\nConnection: close\r\n\r\n{{\"errors\":[]}}");
+            });
+        }
+    });
+    (port, count)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_changed_during_a_login_gets_no_password_twice() {
+    if no_bao() {
+        return;
+    }
+    let store = Store::new(0).await;
+    let host = store.start().await;
+    let (port, count) = slow_refusals();
+    let count = || count.load(std::sync::atomic::Ordering::SeqCst);
+    let place = Place { address: format!("http://127.0.0.1:{port}"), mount: "team".into(), ..Place::default() };
+    host.add_server("acme", place.clone(), password("me", "wrong-1")).await.unwrap();
+    let started = async |expected: usize| {
+        for _ in 0..100 {
+            if count() == expected {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("{} logins", count());
+    };
+
+    // only something else than the login is changed: the refusal is still about it
+    let change = async {
+        started(1).await;
+        host.change_server("acme", Place { kv: Kv::V1, ..place.clone() }, None).await.unwrap();
+    };
+    assert_eq!(Err(Problem::LoginRefused), tokio::join!(log_in(&host, "acme"), change).0);
+    assert!(only_server(&host).await.login_refused);
+
+    // another user while some wait for the first: the new password is sent once too, and the old refusal is not about it
+    host.change_server("acme", place.clone(), Some(password("me", "wrong-2"))).await.unwrap();
+    let change = async {
+        started(2).await;
+        tokio::time::sleep(Duration::from_millis(500)).await; // the others wait in line now
+        host.change_server("acme", place.clone(), Some(password("you", "wrong-3"))).await.unwrap();
+        assert!(!only_server(&host).await.login_refused);
+        log_in(&host, "acme").await
+    };
+    let first = futures_util::future::join_all((0..4).map(|_| log_in(&host, "acme")));
+    let (first, last) = tokio::join!(first, change);
+    let refused = first.iter().chain([&last]).filter(|t| **t == Err(Problem::LoginRefused)).count();
+    assert_eq!((3, 2), (count(), refused), "{first:?} {last:?}");
+    host.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn permissions_go_with_the_secrets_behind_the_name() {
+    if no_bao() {
+        return;
+    }
+    let store = Store::new(0).await;
+    let host = store.start().await;
+    let page = store.page(&host).await;
+    let place = Place { address: "https://bao.example.com".into(), mount: "team".into(), ..Place::default() };
+    host.add_server("acme", place.clone(), password("me", PASSWORD)).await.unwrap();
+    let id = async || only_server(&host).await.id;
+    let here = |server: &str| Permission { who: "me".into(), app: "/x/tool".into(), server: server.into(), record: "acme/jira".into(), since: Default::default(), until: None };
+    let allow = async |server: &str| {
+        setup::write_permissions(&page, &[here(""), here(server)]).await.unwrap();
+        host.reload_rules().await.unwrap();
+        assert_eq!(2, host.permissions().len());
+    };
+    // an older KeyKnock knows only the first list, and must not take the other for a record here
+    allow("id-x").await;
+    let saved = page.get("keyknock/data/permissions").await.unwrap()["data"]["data"].clone();
+    assert_eq!((1, "id-x"), (saved["permissions"].as_array().unwrap().len(), saved["server_permissions"][0]["server"].as_str().unwrap()));
+    let servers = || host.permissions().into_iter().map(|p| p.server).collect::<Vec<_>>();
+
+    // the same secrets: another password, another CA
+    let first = id().await;
+    allow(&first).await;
+    host.change_server("acme", place.clone(), Some(password("me", "made-up-2"))).await.unwrap();
+    host.change_server("acme", Place { kv: Kv::V1, ..place.clone() }, None).await.unwrap();
+    assert_eq!((first.clone(), 2), (id().await, host.permissions().len()));
+
+    // others: the one for our own store stays
+    let mut before = first;
+    for (place, login) in [
+        (Place { mount: "other".into(), ..place.clone() }, None),
+        (Place { folder: "sub".into(), ..place.clone() }, None),
+        (place.clone(), Some(password("you", PASSWORD))),
+        (place.clone(), Some(token("made-up"))),
+        (Place { address: "https://bao2.example.com".into(), ..place.clone() }, Some(token("made-up"))),
+    ] {
+        allow(&before).await;
+        host.change_server("acme", place, login).await.unwrap();
+        assert_ne!(before, id().await);
+        assert_eq!(vec![""], servers());
+        let line = all_lines(&host).into_iter().find(|e| e.kind == AccessKind::TakenBack && e.server == before).unwrap();
+        assert_eq!(("/x/tool", "acme/jira on the server acme"), (&*line.app, &*line.what()));
+        before = id().await;
+    }
+    // a renewed token opens the same records
+    allow(&before).await;
+    host.change_server("acme", Place { address: "https://bao2.example.com".into(), ..place.clone() }, Some(token("made-up-3"))).await.unwrap();
+    assert_eq!((before.clone(), 2), (id().await, host.permissions().len()));
+    host.remove_server("acme").await.unwrap();
+    assert_eq!(vec![""], servers());
+    host.reload_rules().await.unwrap();
+    assert_eq!(vec![""], servers(), "in OpenBao too");
+    // nothing of it is left, also no older version with a login
+    assert_eq!(404, page.send(Method::GET, "keyknock/metadata/servers/acme", None).await.unwrap().0);
+    // the next one of this name is another one
+    host.add_server("acme", place.clone(), token("made-up")).await.unwrap();
+    let last = id().await;
+    assert_ne!(before, last);
+
+    page.post("keyknock/data/servers/sub/note", json!({ "data": { "x": "of the owner" } })).await.unwrap();
+    assert_eq!(last, id().await, "that is no server");
+
+    // the owner sees which of the two secrets of one name it is about
+    allow(&last).await;
+    assert_eq!(1, all_lines(&host).iter().filter(|e| e.secret == "added acme/jira for /x/tool").count());
+    assert!(all_lines(&host).iter().any(|e| e.secret == "added acme/jira on the server acme for /x/tool"));
+
+    // while one is damaged, the permissions for it stay, and those for another one still go
+    let allow_both = async |beta: &str| {
+        setup::write_permissions(&page, &[here(""), here(&last), here(beta)]).await.unwrap();
+        host.reload_rules().await.unwrap();
+        assert_eq!(3, host.permissions().len());
+    };
+    let beta = async || host.servers().await.unwrap().into_iter().flatten().find(|s| s.name == "beta").unwrap().id;
+    for damaged in [json!({ "id": last, "kv": "2" }), json!({ "kv": "2" })] {
+        page.post("keyknock/data/servers/acme", json!({ "data": damaged })).await.unwrap();
+        host.add_server("beta", place.clone(), token("made-up")).await.unwrap();
+        allow_both(&beta().await).await;
+        host.change_server("beta", Place { mount: "other".into(), ..place.clone() }, None).await.unwrap();
+        assert_eq!(vec!["", &*last], servers());
+        allow_both(&beta().await).await;
+        host.remove_server("beta").await.unwrap();
+        assert_eq!(vec!["", &*last], servers());
+    }
+
+    // deleted on the OpenBao page, which keeps the older versions: still to be seen, not to be covered up, and removed for good
+    page.must(Method::DELETE, "keyknock/data/servers/acme", None).await.unwrap();
+    assert_eq!(Ok(vec![Err("acme".into())]), host.servers().await);
+    assert!(host.log_in_at("acme").await.unwrap().is_none());
+    assert!(matches!(host.add_server("acme", place, token("made-up")).await, Err(Error::BadInput(_))));
+    let removed = || all_lines(&host).iter().filter(|e| e.secret == "removed acme").count();
+    let count = removed();
+    host.remove_server("acme").await.unwrap();
+    assert_eq!((count + 1, vec![String::new()]), (removed(), servers()));
+    assert_eq!(404, page.send(Method::GET, "keyknock/metadata/servers/acme", None).await.unwrap().0);
+    host.remove_server("acme").await.unwrap();
+    assert_eq!(count + 1, removed(), "nothing was there any more");
+    host.stop().await;
 }

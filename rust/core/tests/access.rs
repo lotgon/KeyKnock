@@ -89,6 +89,8 @@ fn the_gate_knows_what_it_lets_through() {
         ("userpass-keyknock", "read", "keyknock/data/permissions", Pass),
         ("userpass-default", "read", "keyknock/data/permissions", OwnerOnly),
         ("userpass-keyknock", "update", "keyknock/data/permissions", OwnerOnly),
+        ("userpass-keyknock", "read", "keyknock/data/servers/acme", OwnerOnly),
+        ("userpass-keyknock", "list", "keyknock/metadata/servers/", OwnerOnly),
         ("userpass-default", "read", "something/new", OwnerOnly),
         ("userpass-phrase", "update", "auth/userpass/users/owner", OwnerOnly),
     ] {
@@ -115,7 +117,7 @@ fn a_text_of_a_program_stays_on_one_line() {
 #[test]
 fn a_permission_holds_for_one_program_one_account_and_one_record() {
     let now = Local::now().fixed_offset();
-    let p = Permission { who: "default".into(), app: r"C:\x\one.exe".into(), record: "acme/jira".into(), since: now, until: None };
+    let p = Permission { who: "default".into(), app: r"C:\x\one.exe".into(), server: String::new(), record: "acme/jira".into(), since: now, until: None };
     let e = AccessEvent { app: r"C:\x\one.exe".into(), ..AccessEvent::new(AccessKind::Ask, "default", "acme/jira") };
     assert!(p.covers(&e));
     assert_eq!(cfg!(windows), p.covers(&AccessEvent { app: r"c:\X\One.exe".into(), ..e.clone() }));
@@ -124,6 +126,11 @@ fn a_permission_holds_for_one_program_one_account_and_one_record() {
     assert!(!p.covers(&AccessEvent { who: "agent".into(), ..e.clone() }));
     assert!(!p.covers(&AccessEvent { secret: "acme/jira-admin".into(), ..e.clone() }));
     assert!(!Permission { until: Some(now - Duration::seconds(1)), ..p.clone() }.covers(&e));
+    // the same name on a server, and on another server, is another secret
+    let on = |server: &str| AccessEvent { server: server.into(), ..e.clone() };
+    let there = Permission { server: "id-1".into(), ..p.clone() };
+    assert_eq!((false, true, false, false), (p.covers(&on("id-1")), there.covers(&on("id-1")), there.covers(&on("id-2")), there.covers(&e)));
+    assert!(!there.is_same(&p));
     // a pattern works for an hour, never for always
     let company_of = |until| Permission { record: "acme/*".into(), until, ..p.clone() };
     assert!(company_of(Some(now + Duration::minutes(1))).covers(&e));

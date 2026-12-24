@@ -113,9 +113,9 @@ OpenBao token of their own login in `X-KeyKnock-Token`. KeyKnock:
 - The window shows what KeyKnock will do, not what a program claims. One order is one window, orders wait for
   each other, a permission is used once.
 - The account `keyknock` may write records, the ask rules, `client-*` policies and users other than `owner` and
-  itself, and can not read a value. Its password lies in `keys\tray.bin` (DPAPI), so a program of the same
+  itself, and can not read a value of the owner's records. It may read the logins to servers of others, see below. Its password lies in `keys\tray.bin` (DPAPI), so a program of the same
   Windows user could log in with it: therefore each allowed order gets a random number, sent in
-  `X-KeyKnock-Change`, and the hook refuses every write without a number of a running order and one of its paths.
+  `X-KeyKnock-Change`, and the hook refuses every write, and every look at a server, without a number of a running order and one of its paths.
 - The history has `AskChange`, the answer, and a `Write` or `Admin` line by the account that asked.
 - A record is changed with PATCH, so KeyKnock does not read its other fields.
 - `kk import` compares its values with stored ones through the account of the caller; records that ask are left
@@ -212,11 +212,13 @@ The window that follows points to the taskbar settings and to the backups. Then 
 - `sys/init` with one recovery share. OpenBao's own recovery key is dropped, so nobody can make a root token later.
 - kv v2 mount `keyknock` for KeyKnock's own records: the ask rules (`keyknock/data/ask`). Written by
   KeyKnock after a click, or by the owner; read by the tray and by every client (`kk` says when a read will wait for the owner).
+  Also there: the lasting permissions, and since 2026-12-24 (Rust) the servers of others with their logins, `keyknock/data/servers/<name>`
+  ([external.md](external.md)). Only the owner and the process of KeyKnock itself get these.
 - kv v2 mount `secrets` for the owner's records. A record is `secrets/data/<company>/<service>[-<role>]`, capitals allowed in the Rust version, with
   fields (`url`, `user`, `password`, or `value` for a secret with one value). The first part of the
   name needs no setup: it exists once a record is stored under it.
 - Users (auth method userpass): `owner` (policy `keyknock-owner`: everything), `keyknock` (the
-  tray, policy `keyknock-tray`: read the raft snapshot, carry out allowed changes), `default` (everything `kk` runs; may read
+  tray, policy `keyknock-tray`: read the raft snapshot, carry out allowed changes, read, write, list and delete the servers of others), `default` (everything `kk` runs; may read
   every record and list the names), and one user and one policy `client-<name>` per restricted client. A client policy
   gives `read` on `secrets/data/<p>` and `secrets/subkeys/<p>` for each listed record or prefix
   (`*` allowed at the end). `subkeys` gives the field names without values: `kk` checks with it that
