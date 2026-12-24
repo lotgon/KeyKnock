@@ -130,6 +130,11 @@ pub fn wide_field(ui: &mut Ui, name: &str, text: &mut String, is_hidden: bool) -
     .inner
 }
 
+/// The same for a password.
+pub fn hidden_field(ui: &mut Ui, name: &str, text: &mut String, width: f32) -> (Response, bool) {
+    any_field(ui, name, TextEdit::singleline(text).password(true), width)
+}
+
 fn any_field(ui: &mut Ui, name: &str, edit: TextEdit, width: f32) -> (Response, bool) {
     let label = ui.allocate_ui_with_layout(egui::vec2(110.0, 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.set_min_width(110.0);

@@ -1,6 +1,6 @@
 # An OpenBao that somebody else runs (issue 37)
 
-Design of 2026-12-24. Steps 1 to 3 of the steps below are built (`rust/core/src/server.rs`, `servers.rs`, `door.rs`); a server can not be added in a window yet. What it must do: checks E01-E05 in the issue.
+Design of 2026-12-24. Steps 1 to 4 of the steps below are built (`rust/core/src/server.rs`, `servers.rs`, `door.rs`, `rust/tray/src/servers_page.rs`). What it must do: checks E01-E05 in the issue.
 
 ## In short
 
@@ -111,7 +111,7 @@ In the history: `Refused` stays KeyKnock's own no, `RefusedByServer` is the serv
 2. **Done:** servers in our own store (`servers.rs`), their names, `server` in events and permissions, the one try of a refused password.
 3. **Done:** the door reads from both (`Host::read_with`), one question for both, "acme/jira on the server acme" in the question and the history; `kk vars` says "on a server" without asking it.
    When the server gives nothing: `ReadOutcome::ServerFailed`, exit code 5 when it said no, 4 when the record or field is not there (without the advice to `kk set` it here, which would hide the one of the server), otherwise 3.
-4. The page "Servers" in the settings: add, try, change, remove.
+4. **Done:** the page "Servers" in the settings: add, check, change, remove. "Save and check" saves first and then logs in, so a server that is down can be added too; the check finds out the KV version by itself (`Host::try_server`). It asks no server before the owner presses something. The window for a new token says when its record would be used instead of the one on a server.
 5. `kk list`, `kk vars` with what the server tells before a read, the documents, and the sign "Planned" in `docs/how-it-works.html` and its line in the README.
 
 Later: a second factor at the login, several accounts for one server, namespaces, renewing a token, proxies, http in the own network, writing.

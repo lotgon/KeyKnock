@@ -52,7 +52,7 @@ pub use questions::{Answer, ReadQuestion, Waits};
 pub use readable_copy::ReadableCopy;
 pub use record::{SecretRef, matches};
 pub use recovery::RECOVERY_PHRASE;
-pub use servers::ServerInfo;
+pub use servers::{ServerCheck, ServerInfo};
 
 /// The messages are for the owner and hold no secret value.
 #[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]
