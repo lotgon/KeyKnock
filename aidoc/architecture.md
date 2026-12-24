@@ -270,8 +270,8 @@ Owner: `set <company/service[#field]> [--from-env NAME]` (hidden input, a pipe, 
 `ask [add|remove <pattern>]`, `client set <name> --read <records>`, `client list`, `client remove <name>`,
 `setup [--bao <path>] [--port <n>]`, `status`.
 
-Exit codes: 2 wrong usage, 3 KeyKnock or OpenBao not available, 4 a variable has no record or field
-on this computer (nothing was started), 5 refused, denied or no answer; `kk run` otherwise returns
+Exit codes: 2 wrong usage, 3 KeyKnock or OpenBao (also one on a server) not available, 4 a variable has no record or field
+here or on its server (nothing was started; for a server this may be known only after the owner's answer), 5 refused, denied or no answer; `kk run` otherwise returns
 the program's own exit code. There is deliberately no command that prints a secret.
 
 The account: `--as`, else the environment variable `KEYKNOCK_CLIENT`, else `default`.

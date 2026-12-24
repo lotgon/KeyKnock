@@ -282,8 +282,13 @@ async fn values(order: &Order, secrets: &[String], wanted: &[Variable]) -> Resul
         ReadOutcome::NotAllowed(records) => Err(refused(format!("client '{}' may not read: {}. Nothing was started.", order.client, records.join(", ")))),
         ReadOutcome::Missing(names) => Err(Stop { code: 4, text: missing_text(&names, wanted) }),
         ReadOutcome::Refused(records) => Err(refused(format!("{}. Nothing was started.", refusals(&records)))),
-        ReadOutcome::ServerFailed { server, records, why, refused } => {
-            Err(Stop { code: if refused { 5 } else { 3 }, text: format!("nothing from the server {server} for {}: {why}. Nothing was started.", records.join(", ")) })
+        ReadOutcome::ServerFailed { server, records, why, kind } => {
+            let code = match kind {
+                AccessKind::RefusedByServer => 5,
+                AccessKind::NotFound => 4,
+                _ => 3,
+            };
+            Err(Stop { code, text: format!("nothing from the server {server} for {}: {why}. Nothing was started.", records.join(", ")) })
         }
     }
 }

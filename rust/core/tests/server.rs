@@ -733,7 +733,7 @@ async fn got(store: &Store, records: &[&str]) -> Vec<String> {
     match get(store, records).await.unwrap() {
         ReadOutcome::Values(values) => values.into_iter().map(|(name, value)| format!("{name}={}", *value)).collect(),
         ReadOutcome::Missing(names) => names.into_iter().map(|name| format!("missing {name}")).collect(),
-        ReadOutcome::ServerFailed { server, records, refused, .. } => vec![format!("{server} {}: {}", if refused { "refused" } else { "failed" }, records.join(", "))],
+        ReadOutcome::ServerFailed { server, records, kind, .. } => vec![format!("{server} {kind:?}: {}", records.join(", "))],
         _ => panic!("another outcome"),
     }
 }
@@ -781,16 +781,16 @@ async fn a_program_reads_from_both() {
     std::fs::rename(&away, &history).unwrap();
 
     // only the read tells this login that there is no such record or field
-    assert_eq!(["missing acme/none#value"], *got(&store, &["acme/none"]).await);
+    assert_eq!(["acme NotFound: acme/none#value"], *got(&store, &["acme/none"]).await);
     owner.question();
     assert_eq!(("acme/none", AccessKind::NotFound), (&*last(AccessKind::NotFound).secret, last(AccessKind::NotFound).kind));
-    assert_eq!(["missing acme/jira#none"], *got(&store, &["acme/jira#none"]).await);
+    assert_eq!(["acme NotFound: acme/jira#none"], *got(&store, &["acme/jira#none"]).await);
     let checks = Door::new(&store.data).unwrap().check(&Order { client: "default".into(), ..Default::default() }, &["acme/jira#token".into(), "acme/mail".into(), "none/x".into()]).await.unwrap();
     assert_eq!([VarState::OnServer, VarState::Present, VarState::MissingRecord], *checks.iter().map(|c| c.state).collect::<Vec<_>>());
 
     // the server says no: nobody is asked for nothing
     host.add_server("whole", Place { folder: String::new(), ..foreign.place() }, password("me", PASSWORD)).await.unwrap();
-    assert_eq!(["whole refused: whole/private/x"], *got(&store, &["whole/private/x", "acme/mail"]).await);
+    assert_eq!(["whole RefusedByServer: whole/private/x"], *got(&store, &["whole/private/x", "acme/mail"]).await);
     owner.no_question();
     assert_eq!("whole/private/x", last(AccessKind::RefusedByServer).secret);
     // version 1 of the store, and a deeper name
@@ -814,7 +814,7 @@ async fn a_program_reads_from_both() {
     // a wrong password: said once by the server, then by KeyKnock
     host.change_server("whole", foreign.place(), Some(password("me", "wrong"))).await.unwrap();
     for _ in 0..2 {
-        assert_eq!(["whole refused: whole/a, whole/b"], *got(&store, &["whole/a", "whole/b"]).await);
+        assert_eq!(["whole RefusedByServer: whole/a, whole/b"], *got(&store, &["whole/a", "whole/b"]).await);
     }
 
     // a record that is here is used, and the server is not asked. The owner is told, and the permission was for the other one
@@ -828,7 +828,7 @@ async fn a_program_reads_from_both() {
     assert_eq!(["acme/jira"], *owner.question().records);
 
     // the server is down: a line, and no question
-    assert_eq!(["acme failed: acme/other"], *got(&store, &["acme/other", "acme/mail"]).await);
+    assert_eq!(["acme Failed: acme/other"], *got(&store, &["acme/other", "acme/mail"]).await);
     owner.no_question();
     assert_eq!(("acme/other", "me", &id), (&*last(AccessKind::Failed).secret, &*last(AccessKind::Failed).who, &last(AccessKind::Failed).server));
 

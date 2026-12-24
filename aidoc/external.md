@@ -73,7 +73,7 @@ A token, or a user and a password (userpass; a login for every order, ended afte
 2. One question for all records, whether they are here or on a server.
 3. After the answer: read, **write the line into the history, then give the value**. For our own OpenBao the hook writes that line; here nobody else does. When the line can not be
    written, the value is thrown away and the program gets an error. The corner window comes with the line, as for
-   every read. "Allowed" is in the history from before the read, so the read in the server's own log is explained.
+   every read. The owner's click is in the history from before the read; a read by an "always" has only the line after it.
 4. All values or none, and never from another server than the named one.
 
 `Read` of a server is only what went through KeyKnock on this computer, and the history says so.
@@ -110,7 +110,7 @@ In the history: `Refused` stays KeyKnock's own no, `RefusedByServer` is the serv
 1. **Done:** the client for servers, with the table above as tests against a second real OpenBao (`rust/core/tests/server.rs`).
 2. **Done:** servers in our own store (`servers.rs`), their names, `server` in events and permissions, the one try of a refused password.
 3. **Done:** the door reads from both (`Host::read_with`), one question for both, "acme/jira on the server acme" in the question and the history; `kk vars` says "on a server" without asking it.
-   When the server gives nothing: `ReadOutcome::ServerFailed`, exit code 5 when it said no, otherwise 3.
+   When the server gives nothing: `ReadOutcome::ServerFailed`, exit code 5 when it said no, 4 when the record or field is not there (without the advice to `kk set` it here, which would hide the one of the server), otherwise 3.
 4. The page "Servers" in the settings: add, try, change, remove.
 5. `kk list`, `kk vars` with what the server tells before a read, the documents.
 

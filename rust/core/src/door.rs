@@ -67,8 +67,8 @@ pub enum ReadOutcome {
     NotAllowed(Vec<String>),
     /// The owner or KeyKnock said no, or nobody answered: the record and what happened.
     Refused(Vec<(String, AccessKind)>),
-    /// The server that these records are on gave nothing. `refused`: it said no, so another try gives the same.
-    ServerFailed { server: String, records: Vec<String>, why: String, refused: bool },
+    /// The server that these records are on gave nothing. `kind`: `RefusedByServer`, `NotFound` (then with the fields) or `Failed`.
+    ServerFailed { server: String, records: Vec<String>, why: String, kind: AccessKind },
 }
 
 /// What a variable of keyknock.env points to on this computer.
@@ -267,6 +267,13 @@ fn on_server(record: &str) -> (&str, &str) {
     record.split_once('/').unwrap_or((record, ""))
 }
 
+/// Not [`ReadOutcome::Missing`]: a record made here would be used instead of the one that is expected there.
+fn not_on_server(mut names: Vec<String>) -> ReadOutcome {
+    let server = on_server(&names[0]).0.to_owned();
+    names.retain(|name| on_server(name).0 == server);
+    ReadOutcome::ServerFailed { server, records: names, why: "it has no such record or field".into(), kind: AccessKind::NotFound }
+}
+
 impl Host {
     async fn find_door_caller(&self, from: SocketAddr) -> Result<Caller> {
         let server = self.settings.hook_port;
@@ -342,11 +349,12 @@ impl Host {
         use Problem::*;
         let server = on_server(&records[0]).0.to_owned();
         let refused = matches!(problem, LoginRefused | RefusedBefore | MaybeLocked | SecondFactor | NotAllowed | EndedOrNotAllowed);
+        let kind = if refused { AccessKind::RefusedByServer } else { AccessKind::Failed };
         log::warn(&format!("The server {server} gave nothing for {}: {problem}", records.join(", ")));
         for record in &records {
-            self.record(AccessEvent { secret: record.clone(), ..e.clone().now(if refused { AccessKind::RefusedByServer } else { AccessKind::Failed }) })?;
+            self.record(AccessEvent { secret: record.clone(), ..e.clone().now(kind) })?;
         }
-        Ok(ReadOutcome::ServerFailed { server, records, why: problem.to_string(), refused })
+        Ok(ReadOutcome::ServerFailed { server, records, why: problem.to_string(), kind })
     }
 
     /// `there`: the logins at servers, by name. The caller ends them.
@@ -370,6 +378,7 @@ impl Host {
             return Ok(ReadOutcome::NotAllowed(not_allowed));
         }
         let caller = self.find_door_caller(from).await?;
+        let mut missing_there = vec![];
         for record in &elsewhere {
             let ((name, inner), wanted) = (on_server(record), &records[record]);
             let e = order.event(AccessKind::Ask, record).by(&caller);
@@ -389,13 +398,16 @@ impl Host {
             let at = &there[name];
             match at.look(inner).await {
                 Ok(None) => {} // only the read will tell
-                Ok(Some(names)) => missing.extend(wanted.iter().filter(|s| !names.contains(&s.field)).map(plain)),
-                Err(Problem::Missing) => missing.extend(wanted.iter().map(plain)),
+                Ok(Some(names)) => missing_there.extend(wanted.iter().filter(|s| !names.contains(&s.field)).map(plain)),
+                Err(Problem::Missing) => missing_there.extend(wanted.iter().map(plain)),
                 Err(problem) => return self.server_failed(&at.event(e), vec![record.clone()], &problem),
             }
         }
         if !missing.is_empty() {
             return Ok(ReadOutcome::Missing(missing));
+        }
+        if !missing_there.is_empty() {
+            return Ok(not_on_server(missing_there));
         }
 
         let asker = caller.pid.map_or(from.to_string(), |pid| pid.to_string());
@@ -484,6 +496,7 @@ impl Host {
                 match fields.remove(&secret.field) {
                     Some(value) => drop(values.insert(plain(secret), value)),
                     None if values.contains_key(&plain(secret)) => {} // asked for twice
+                    None if !e.server.is_empty() => return Ok(not_on_server(vec![plain(secret)])),
                     None => return Ok(ReadOutcome::Missing(vec![plain(secret)])),
                 }
             }
