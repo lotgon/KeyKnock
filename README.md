@@ -25,12 +25,17 @@ OpenBao keeps the secrets and checks the rights. KeyKnock makes every access vis
 
 ## How it works
 
-![How KeyKnock works: a project keeps names, kk run asks OpenBao for the values, OpenBao asks KeyKnock first](docs/how-it-works.svg)
+![On the left what you see: a terminal, and KeyKnock's question. On the right what happens behind it: kk asks KeyKnock, KeyKnock looks into OpenBao, asks you, writes the history, and only then reads the value and gives it to kk. After a no the value is not read at all](docs/behind-the-question.gif)
+
+*Drawn, not recorded; all names are made up.*
+
+The same for a store on a server, as short animations: [docs/how-it-works.html](docs/how-it-works.html). GitHub shows only the source of this page, so download
+it and open it in a browser. Its first animation is what KeyKnock does today; the other two, with OpenBao on a server, are planned.
 
 1. `kk run -- program` reads `keyknock.env` in the project folder. The file has names and places, no values, and lives in git.
-2. For every secret it asks OpenBao, the store on your own PC.
-3. OpenBao asks KeyKnock before it answers. KeyKnock shows a corner window, asks you when this program has no permission for the secret, and writes the history.
-4. Only then the value goes back.
+2. `kk` asks KeyKnock for these secrets. It does not log in to OpenBao, the store on your own PC, itself.
+3. KeyKnock looks into OpenBao whether they are there, without reading a value, finds out which program asks, and asks you when this program has no permission for them.
+4. Only then KeyKnock reads the values. OpenBao reports this read before it answers; KeyKnock writes the history, shows a corner window, and gives the values to `kk`.
 5. The program starts with the values in its environment.
 6. The program's output passes through `kk`, which replaces the exact values with `***`. So you, or the AI agent that ran the command, see the output without them. This is a courtesy, not a guarantee: see [What it does not do](#what-it-does-not-do).
 
@@ -54,7 +59,7 @@ KeyKnock starts `bao.exe` itself, listens on `127.0.0.1` only, and keeps everyth
 - It cannot control what a program does with a secret after it got it. Give each project only what
   it needs.
 - The "why" in the question window is what the asking program says. Who asks and for which secret
-  comes from OpenBao.
+  is what KeyKnock finds out itself.
 - Output masking hides the exact value only, not an encoded form of it.
 
 ## Install
