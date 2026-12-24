@@ -10,7 +10,8 @@ applied, and take the permission back." KeyKnock becomes the control of access i
 
 - **On this computer (Managed):** what exists today; KeyKnock runs OpenBao, its backups and its recovery.
 - **On a server of the user, or an OpenBao that exists already (External):** KeyKnock connects with the rights it was given, changes nothing on the server, and moves
-  no secrets. The owner of the server answers for unsealing and backups. No local copy of values. Issue [37](https://github.com/lotgon/KeyKnock/issues/37).
+  no secrets. The owner of the server answers for unsealing and backups. No local copy of values.
+  KeyKnock's own small store is there in this case too: it keeps the logins and the permissions ([external.md](external.md)). Issue [37](https://github.com/lotgon/KeyKnock/issues/37).
 - **Command line and MCP** go through one check ([39](https://github.com/lotgon/KeyKnock/issues/39)); the corner window gets "open the history" and "take back" ([38](https://github.com/lotgon/KeyKnock/issues/38)).
 - Later stages: several profiles at once, a Docker Compose template, company logins, central audit and policies.
 - Two answers are separate: a permission in KeyKnock never widens the rights on the server, and the server's rights never skip KeyKnock's question.

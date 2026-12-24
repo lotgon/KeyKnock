@@ -8,6 +8,7 @@ These files are written for the AI that continues the work. Documentation for pe
 | [goals.md](goals.md) | What the owner wants, in the owner's order of importance; what is out of scope | always, first |
 | [architecture.md](architecture.md) | How KeyKnock is built: processes, the audit hook, data folder, users and rights, code map, `kk` commands | before touching code |
 | [rust.md](rust.md) | The rewrite in Rust: rules, stages, what was tried | before any work in `rust/` or a new feature |
+| [external.md](external.md) | An OpenBao that somebody else runs (issue 37): the design, and what such a server answers | before issue 37 or 39 |
 | [openbao-notes.md](openbao-notes.md) | Facts about OpenBao that were checked by experiment, and traps | before changing anything that talks to OpenBao |
 | [decisions.md](decisions.md) | Decisions already made and the alternatives that were rejected, with reasons | before proposing a different approach |
 | [status.md](status.md) | What works, what was verified and how, what was never verified, known defects, the list of issues | at the start of a task |
@@ -26,7 +27,7 @@ These files are written for the AI that continues the work. Documentation for pe
 ## Things that must stay true
 
 - **No record, no secret.** A read that KeyKnock could not write to the history gives no value.
-- **Every access is shown.** A corner window for each read, by any client.
+- **Every access is shown.** A corner window for each read of our own store, by any client, and for each read of a server that goes through KeyKnock.
 - **The owner decides.** For groups that ask, nothing is given without the owner's click.
 - **No values anywhere** except inside OpenBao and in the environment of the program that asked.
-- **Open source only**, and everything runs on the owner's own computer.
+- **Open source only**, and KeyKnock with its store runs on the owner's own computer. A server is possible by choice, never needed ([external.md](external.md)).

@@ -1,0 +1,104 @@
+# An OpenBao that somebody else runs (issue 37)
+
+Design of 2026-12-24, nothing of it is built. What it must do: checks E01-E05 in the issue.
+
+## In short
+
+    keyknock.env   JIRA_TOKEN=kk:acme/jira#token        the same line for everybody
+    this computer  "acme" is a server: https://bao.example.com, mount "team"
+    kk run  ->  door of KeyKnock  ->  who asks? allowed?  ->  GET team/data/jira on that server
+
+- **The first part of a record's name says where it is.** A server is added under a name that no local record uses as its first part. So `keyknock.env`, `kk`, the ask
+  rules and the windows need nothing new, and one person of a team can have `acme/*` on this computer and another on the server. *To be confirmed by the owner:* it is
+  a part of files that are committed.
+  The owner can still make a local `acme/x` or `acme` on the OpenBao page. So before a read from a server KeyKnock looks whether our own OpenBao has a record of that
+  name; if it has, nothing is read and both places are named.
+- **The check is the one of the door** (`rust/core/src/door.rs`), which never needed the audit hook. The hook stays the second lock of our own OpenBao and hears
+  nothing about a server, so nobody is asked twice.
+- **KeyKnock only reads from a server.** `kk set`, `import`, `new` and `client` refuse its names.
+
+## Where things are kept
+
+| What | Where | Why |
+|---|---|---|
+| Servers (id, name, address, CA, mount and folder in it, KV version) and their logins | our own OpenBao, `keyknock/data/servers/<id>` | Encrypted and in the backup. No second place for secrets. `kk` and its accounts have no right there, see below for KeyKnock's own |
+| Permissions | where they are now, with the id of the server | One list to look through and to take back |
+| Ask rules | where they are now | They go by the name |
+
+**The logins need more than a right.** The password of KeyKnock's own account lies in the data folder, and any program of this user can log in with it. So `gate.rs` does
+not let a read of `keyknock/data/servers/*` pass as it does for the permissions: it stays `OwnerOnly`, and only a request with the number of this very process and this very
+path goes through, as for changes (`Host::mark`). Everything else is refused and leaves a line. A test logs in as that account from outside and must get nothing.
+
+The readable KeePass copy holds only the records, not the servers. Who has only that copy adds the servers again; a login to a server is made new there, not rescued.
+
+So KeyKnock's own store is always there, also for somebody who only wants to use a server. The alternative, a file of its own, would need its own backup and its own way
+back after a new Windows; it can come later if people ask for it.
+
+`AccessEvent` and `Permission` get `server` (the id, empty for our own OpenBao), and a permission covers only its own server and account. The
+account is in `who`, as today: the user on that server, or the display name of the token (E05). An ask rule needs no id, since the first part of a name belongs to one
+server; it stays when the server is removed, which can only make KeyKnock ask more. The id is random and never used
+again. Removing a server takes back its permissions; so does another address, mount or account, because behind the same name there are other secrets then.
+
+"`acme/*` for 1 hour" would be the whole server: this button is not shown for its records.
+
+Only the usual account of KeyKnock (`default`) reads from servers: what a restricted account may read is written in the policies of our own OpenBao, which a server does
+not know.
+
+## The login
+
+A token, or a user and a password (userpass; a login for every order, ended after it). The owner types it into a window of KeyKnock, never into `kk` or a chat.
+
+- **One refused login is the last one.** Five wrong passwords lock the account on the server for 15 minutes, for everybody who uses it. After the first refusal KeyKnock
+  keeps "the login was refused" with the server, also over a restart, and sends no login until the owner has changed it or pressed "Try again".
+- https only, except for `127.0.0.1` (a server in Docker on this computer). While such a server is stopped, another user of this computer could take its port and get the
+  login; the window says so when such an address is added. An own CA can be given as a file; "do not check the certificate" does not exist.
+- No redirects: a header with the token would go along to another address. The answer names the address, and the owner decides.
+- `why`, program and folder stay here: they tell the owner of the server things about this computer.
+- The client for servers is a type of its own that can only ask for the state, log in and out, look and read. What it can not do (init, unseal, write) nobody can call by mistake.
+
+## A read
+
+1. All names are sorted by server. What can not be read is said before anybody is asked, as far as the server tells (below).
+2. One question for all records, whether they are here or on a server.
+3. After the answer: read, **write the line into the history, then give the value**. For our own OpenBao the hook writes that line; here nobody else does. When the line can not be
+   written, the value is thrown away and the program gets an error. The corner window comes with the line, as for
+   every read. "Allowed" is in the history from before the read, so the read in the server's own log is explained.
+4. All values or none, and never from another server than the named one.
+
+`Read` of a server is only what went through KeyKnock on this computer, and the history says so.
+
+## What a server answers
+
+Tried on 2026-12-24 with throwaway servers, OpenBao 2.7.4:
+
+| Case | Answer | Shown as |
+|---|---|---|
+| Not set up | `sys/health` 501; a read 503 "Vault is sealed" | the server is not set up |
+| Sealed | `sys/health` 503 with `sealed: true`; a read 503 | the server is sealed, its owner has to open it |
+| Nobody there, wrong name | no connection | not reachable |
+| Unknown CA | the TLS handshake fails | the certificate is not trusted |
+| http to an https port | 400, plain text, not JSON | not an OpenBao address, try https |
+| Wrong user or password | 400, the same for both | the login was refused |
+| Account locked after wrong passwords | 403 for the login, also with the right password (see `openbao-notes.md`; the text is still to be looked at in step 1) | the account may be locked, wait 15 minutes |
+| Token ended or made up | 403 with exactly `permission denied`, also for `auth/token/lookup-self` | the login has ended |
+| No right for this path | 403 with `1 error occurred: * permission denied` | the server does not allow it |
+| Namespace that does not exist | 404 `namespace not found` | (namespaces come later) |
+| Record not there, or deleted | 404 | no such record |
+
+- The two 403 differ only in their text, which can change. So a 403 of a read is followed by `lookup-self`, and when that is not clear either, KeyKnock says both.
+- **KV version:** `sys/internal/ui/mounts/<mount>/<record>` tells it to every login that may read there, also without the default policy.
+- **May it be read?** `sys/capabilities-self` answers with the default policy, without reading anything. Without that policy it is 403: then it is known only by reading.
+- **Does it exist, which fields?** `subkeys` needs a right of its own, which many logins will not have, and KV version 1 has no `subkeys`. Then "missing" is known only
+  after the owner's answer, `kk vars` says "not known before it is read", and a name can be typed although it is not in any list.
+
+In the history: `Refused` stays KeyKnock's own no, `RefusedByServer` is the server's, `Failed` is no answer or an ended login (B09 wants that line too).
+
+## Steps, a pull request each
+
+1. The client for servers, with the table above as tests against a second real OpenBao.
+2. Servers in our own store, their names, `server` in events and permissions.
+3. The door reads from both; the example of the concept as a test in both modes.
+4. The page "Servers" in the settings: add, try, change, remove.
+5. `kk list`, `kk vars`, the documents.
+
+Later: several accounts for one server, namespaces, renewing a token, proxies, http in the own network, writing.

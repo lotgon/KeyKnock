@@ -27,7 +27,7 @@ Last updated: 2026-12-24. Update this file in the same commit as the work.
 | `kk vars`: record, set up or missing, asks or not, comment; no value | test (output checked for values); manual run |
 | Ask rules (`kk ask add`, patterns with `*`): no answer, Deny, Allow once | test (answers injected); the corner/question windows of this version were not looked at |
 | "For 1 hour", "acme/* for 1 hour" (until 2026-12-24 "This record for 1 hour", "All of acme/* for 1 hour") | test (answers injected) |
-| The question windows of 2026-12-24: one main button, "Details", an unsigned program is never shown as signed, the name of a new record can be copied | tests of the windows; looked at as pictures, light and dark. On the owner's PC since 2026-12-24; a question and opening "Details" were not seen there yet |
+| The question windows of 2026-12-24: one main button, "Details", an unsigned program is never shown as signed, the name of a new record can be copied | tests of the windows; looked at as pictures, light and dark. On the owner's PC since 2026-12-24; the owner answered a question there: "much better", small flaws come later. Whether "Details" was opened is not known |
 | Who asks (issue 28): process, parents, signer; a claimed name only as claimed; question, answer and read with one request id | tests with real processes (two renamed copies of curl, one through `cmd`); seen in the windows, started from Git Bash under Claude Code |
 | First read asks, always / an hour / once, one permission taken back, kept over a restart, edited on the OpenBao page, an ask rule is stronger, one window for the records of one process, a window that closes when another answer covers it, an older store gets the right by itself (issue 29) | test against a real OpenBao; the windows driven by a test program on a temporary store and seen as pictures (2026-12-23). On the owner's store since 2026-12-23, not used for a whole day yet |
 | Ask rules in OpenBao: no program may write them (`default` gets 403); a change is recorded and shown; a new rule holds for the very next read | test |
@@ -109,7 +109,7 @@ independent of the backup work; 10 needs 9.
 | [29](https://github.com/lotgon/KeyKnock/issues/29) | Ask at the first read, remember the answer, take it back | done 2026-12-23; on the owner's store since then: one question answered with "once" |
 | [30](https://github.com/lotgon/KeyKnock/issues/30) | Small gaps from the review | |
 | [36](https://github.com/lotgon/KeyKnock/issues/36) | A hang of OpenBao in which `sys/seal-status` still answers | |
-| [37](https://github.com/lotgon/KeyKnock/issues/37) | Connect to an OpenBao that somebody else runs | 41 |
+| [37](https://github.com/lotgon/KeyKnock/issues/37) | Connect to an OpenBao that somebody else runs | 41; designed 2026-12-24, see `external.md`, nothing is built yet |
 | [38](https://github.com/lotgon/KeyKnock/issues/38) | Corner window: history and take back | done 2026-12-24 (Rust), on the owner's PC since then; its buttons were not clicked by a person yet |
 | [39](https://github.com/lotgon/KeyKnock/issues/39) | MCP server | 37 |
 | [52](https://github.com/lotgon/KeyKnock/issues/52) | `kk new`: a new token into the store and a GitHub secret | done 2026-12-24 (Rust), tested with scripts in place of Claude Code and GitHub CLI, and on the same day once for real on Windows: the owner made a Claude token, it went into the store and a GitHub secret, and Claude took it. Not tried: a pasted token of a real service; macOS |
