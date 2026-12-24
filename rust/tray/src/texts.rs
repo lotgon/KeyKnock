@@ -90,12 +90,8 @@ pub struct Head {
 /// The name and the origin so short that both fit into one line: neither can push the other out.
 pub fn head(app: &str) -> Head {
     let (full, origin) = (app_name(app), app_origin(app));
-    let said = full.to_lowercase().find("signed by");
-    // in lower case a letter may be longer, so the place is counted in letters
-    let name: Vec<char> = match said {
-        Some(at) => full.chars().take(full.to_lowercase()[..at].chars().count()).collect(),
-        None => full.chars().collect(),
-    };
+    let said = full.char_indices().map(|(at, _)| at).find(|at| full[*at..].to_lowercase().starts_with("signed by"));
+    let name: Vec<char> = full[..said.unwrap_or(full.len())].chars().collect();
     let is_cut = said.is_some() || name.len() > 32;
     let mut name: String = name.into_iter().take(31 + usize::from(!is_cut)).collect();
     if is_cut {
@@ -148,6 +144,9 @@ mod tests {
             let head = head(app);
             assert_eq!(("claude\u{2026}", true), (&*head.name, head.pretends));
         }
+        // letters that get longer in lower case
+        let odd = head("\u{130}\u{130}\u{130}\u{130} (SIGNED BY Example)");
+        assert_eq!(("\u{130}\u{130}\u{130}\u{130}\u{2026}", true), (&*odd.name, odd.pretends));
         let head = head(path);
         assert_eq!(("claude.exe", if cfg!(windows) { r"in C:\tools" } else { "in /opt" }, false), (&*head.name, &*head.origin, head.pretends));
         assert_eq!("signed by Example, Inc.", super::head("claude.exe (signed by Example, Inc.)").origin);

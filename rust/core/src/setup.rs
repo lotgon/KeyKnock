@@ -382,10 +382,11 @@ pub async fn write_fields(bao: &BaoClient, record: &str, fields: &BTreeMap<Strin
 
 // ---- ports -------------------------------------------------------------------------------------
 
-/// A port that is free together with the next two (OpenBao uses the next one, KeyKnock the one after).
+/// A port that is free together with the next two (OpenBao uses the next one, KeyKnock the one after). All are below 32768:
+/// from there on Linux gives them to connections that go out, and a free one may be taken a moment later.
 pub fn free_port() -> u16 {
     loop {
-        let port = 21000 + u16::from_le_bytes(crypto::random()) % 9000 * 3;
+        let port = 21000 + u16::from_le_bytes(crypto::random()) % 3900 * 3;
         if (port..port + 3).all(is_free) {
             return port;
         }
