@@ -213,7 +213,7 @@ The window that follows points to the taskbar settings and to the backups. Then 
 - kv v2 mount `keyknock` for KeyKnock's own records: the ask rules (`keyknock/data/ask`). Written by
   KeyKnock after a click, or by the owner; read by the tray and by every client (`kk` says when a read will wait for the owner).
   Also there: the lasting permissions, and since 2026-12-24 (Rust) the servers of others with their logins, `keyknock/data/servers/<name>`
-  ([external.md](external.md)). Only the owner and the process of KeyKnock itself get these.
+  ([external.md](external.md)). Only the owner and the process of KeyKnock itself get the servers; the permissions can also be read with KeyKnock's own account.
 - kv v2 mount `secrets` for the owner's records. A record is `secrets/data/<company>/<service>[-<role>]`, capitals allowed in the Rust version, with
   fields (`url`, `user`, `password`, or `value` for a secret with one value). The first part of the
   name needs no setup: it exists once a record is stored under it.
@@ -270,8 +270,8 @@ Owner: `set <company/service[#field]> [--from-env NAME]` (hidden input, a pipe, 
 `ask [add|remove <pattern>]`, `client set <name> --read <records>`, `client list`, `client remove <name>`,
 `setup [--bao <path>] [--port <n>]`, `status`.
 
-Exit codes: 2 wrong usage, 3 KeyKnock or OpenBao not available, 4 a variable has no record or field
-on this computer (nothing was started), 5 refused, denied or no answer; `kk run` otherwise returns
+Exit codes: 2 wrong usage, 3 KeyKnock or OpenBao (also one on a server) not available, 4 a variable has no record or field
+here or on its server (nothing was started; for a server this may be known only after the owner's answer), 5 refused, denied or no answer; `kk run` otherwise returns
 the program's own exit code. There is deliberately no command that prints a secret.
 
 The account: `--as`, else the environment variable `KEYKNOCK_CLIENT`, else `default`.

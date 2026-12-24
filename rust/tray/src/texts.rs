@@ -27,6 +27,8 @@ pub fn kind(e: &AccessEvent) -> String {
         AccessKind::Backup => "backup made",
         AccessKind::BackupFailed => "BACKUP FAILED",
         AccessKind::Admin => "changed the settings",
+        AccessKind::RefusedByServer => "REFUSED by the server",
+        AccessKind::Failed => "FAILED, nothing from the server",
     }
     .into()
 }
@@ -41,7 +43,7 @@ pub enum Tone {
 pub fn tone(kind: AccessKind) -> Tone {
     match kind {
         AccessKind::Read | AccessKind::Allowed | AccessKind::AllowedByGrant | AccessKind::Backup => Tone::Good,
-        AccessKind::Denied | AccessKind::NoAnswer | AccessKind::Refused | AccessKind::LoginFailed | AccessKind::BackupFailed => Tone::Bad,
+        AccessKind::Denied | AccessKind::NoAnswer | AccessKind::Refused | AccessKind::LoginFailed | AccessKind::BackupFailed | AccessKind::RefusedByServer | AccessKind::Failed => Tone::Bad,
         _ => Tone::Notable,
     }
 }

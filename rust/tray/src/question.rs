@@ -190,7 +190,7 @@ impl Ask {
             choices.push(("For 1 hour".into(), Answer::SecretForAnHour));
             let mut companies: Vec<_> = question.records.iter().map(|r| company(r)).collect();
             companies.dedup();
-            if let ([one], true) = (&companies[..], question.every_time)
+            if let ([one], true, false) = (&companies[..], question.every_time, question.on_server)
                 && one.ends_with('*')
             {
                 choices.push((format!("{one} for 1 hour"), Answer::CompanyForAnHour));
