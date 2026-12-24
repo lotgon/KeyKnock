@@ -1,7 +1,7 @@
 //! Between the windows (one thread, which must never wait) and everything else (the threads of tokio).
 
 use eframe::egui::{Context, Ui, ViewportId};
-use keyknock_core::{AccessEvent, ChangeQuestion, Error, Host, ReadQuestion, Result, log};
+use keyknock_core::{AccessEvent, ChangeQuestion, Error, Host, ReadQuestion, Result, TokenQuestion, log};
 use std::sync::{Arc, mpsc};
 use tokio::runtime::Handle;
 
@@ -11,6 +11,7 @@ pub enum Msg {
     BackupChanged,
     Ask(ReadQuestion),
     Change(ChangeQuestion),
+    Token(TokenQuestion),
     Started(Result<Arc<Host>>),
     /// Somebody changed the owner's password in OpenBao.
     OtherPassword,
@@ -84,6 +85,10 @@ impl keyknock_core::Ui for Link {
 
     fn ask_change(&self, question: ChangeQuestion) {
         self.send(Msg::Change(question));
+    }
+
+    fn ask_token(&self, question: TokenQuestion) {
+        self.send(Msg::Token(question));
     }
 }
 

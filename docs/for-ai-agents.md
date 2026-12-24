@@ -1,4 +1,39 @@
-# Text for an AI agent's instructions
+# For AI agents: how to use KeyKnock
+
+`kk help` has the rules and the commands; an agent on a computer with KeyKnock needs only that. So the owner can say to an
+agent that knows nothing about KeyKnock:
+
+> Make a Claude token for reviews of pull requests with KeyKnock, save it as `claude/personal/oauthToken` and put it into the
+> secrets of this repository. How: run `<folder of KeyKnock>/kk help`.
+
+On a computer without KeyKnock give a link to this page instead. KeyKnock has to be installed there first (see the
+[README](../README.md)), and every computer has a store of its own.
+
+## A new token, for example for reviews on GitHub
+
+```
+kk new claude-token claude/personal/oauthToken --github <owner/repository> --why "reviews of pull requests"
+```
+
+1. A KeyKnock window at the lower right asks the owner, who may change the name of the record.
+2. KeyKnock runs `claude setup-token` where nobody sees it. Claude's page opens in the browser, and the owner authorizes there
+   with the account that the record is for.
+3. KeyKnock saves the token in the store, and only then copies it into the GitHub Actions secret `CLAUDE_CODE_OAUTH_TOKEN`
+   (another name: `--github-secret`). For that [GitHub CLI](https://cli.github.com) has to be logged in.
+4. The command prints the name of the record and never the token. The field `copied_to` of the record says where
+   KeyKnock has copied it.
+
+Codex has no command that makes a token. `kk new codex-token codex/oauthToken` opens a window with a button for the page
+of ChatGPT (workspaces of Business and Enterprise only) and a hidden field to paste into. `kk new token <record>` does the
+same for the token of any other service.
+
+A token that is stored already does not have to be made again; `kk help` has the command that copies it to GitHub. Do not
+copy the login files of Claude Code or Codex (`auth.json`): they renew themselves, and a copy can end the login of the other one.
+
+The workflow uses `${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}`. Let it run on `pull_request`. With `pull_request_target` and the
+code of the pull request, anybody who opens one could take the token.
+
+## Text for a project's instructions
 
 Paste the block below into a project's `CLAUDE.md` or `AGENTS.md`, or into your global instructions
 for all projects. It tells a coding agent how to use the project's secrets through KeyKnock without
@@ -25,6 +60,8 @@ ever seeing them.
 - `kk set <company/service#field> --from-env NAME --why "<reason>"` and `kk import` store secrets, `kk ask`
   and `kk client` change rules. The owner sees a window with the changes and allows or denies them; the
   command waits for the answer. Make related changes with one command, not with many windows.
+- A new token: `kk new claude-token <record> [--github owner/repository]`, only when the user asked for a new one. Never let
+  the user paste a token into the chat.
 - When kk says a variable is missing, that the owner denied it or did not answer, or that the account
   may not read it: stop and tell the user what kk said. Do not work around it.
 ```

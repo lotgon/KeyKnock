@@ -171,7 +171,12 @@ async fn wrong_use_does_nothing() {
     let folder = tempfile::tempdir().unwrap();
     let kk = Kk::new(&folder.path().join("store"), &folder.path().join("project"));
     has(&kk.run(&[]).await, 2, &["kk run"]);
-    has(&kk.run(&["help"]).await, 0, &["kk run", "Exit codes"]);
+    has(&kk.run(&["help"]).await, 0, &["kk run", "Exit codes", "For AI agents"]);
+    for bad in [&["new"][..], &["new", "gold", "acme/x"], &["new", "claude-token"]] {
+        has(&kk.run(bad).await, 2, &["usage: kk new claude-token|codex-token|token"]);
+    }
+    has(&kk.run(&["new", "token", "acme/x", "--github", "acme/shop"]).await, 2, &["--github-secret"]);
+    has(&kk.run(&["new", "token", "acme/x", "--github-secret", "X"]).await, 2, &["--github-secret needs --github"]);
     has(&kk.run(&["get", "acme/jira"]).await, 2, &["no command 'get'"]);
     has(&kk.run(&["status"]).await, 1, &["Not set up"]);
     has(&kk.run(&["list"]).await, 2, &["not set up"]);
@@ -321,6 +326,12 @@ async fn a_program_gets_its_secrets_and_nobody_sees_them() {
     child.stdin.take().unwrap().write_all(b"fake-viewer-pass\n").unwrap();
     let (_, _out) = read_until(out, "ANSWER ***");
     assert!(wait(child).success());
+
+    // a new token: the program gets its name, and the owner may have changed that
+    has(&kk.run(&["new", "codex-token", "codex/oauthToken"]).await, 5, &["the owner denied or stopped it"]);
+    *owner.token.lock().unwrap() = Some(("codex/business/oauthToken".into(), "fake-codex".into()));
+    has(&kk.run(&["new", "codex-token", "codex/oauthToken", "--why", "reviews"]).await, 0, &["stored codex/business/oauthToken", "CODEX_ACCESS_TOKEN=kk:codex/business/oauthToken"]);
+    has(&kk.run(&["new", "codex-token", "codex"]).await, 2, &["bad record name"]);
 
     // something is missing: nothing is read and nothing starts
     let before = all_lines(&host).len();

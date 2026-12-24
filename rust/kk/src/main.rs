@@ -35,6 +35,10 @@ Records (every change waits for the owner's click in a KeyKnock window; --why "<
          (to move a secret from another tool that puts it there). Field "value" when no #field.
   kk set --from-env NAME,NAME [--file keyknock.env]
          Stores these environment variables under the records keyknock.env names for them, with one question.
+  kk new claude-token|codex-token|token <company/service> [--github <owner/repository> [--github-secret NAME]]
+         A new token that nobody has to see or copy. KeyKnock makes a Claude token with 'claude setup-token' and the owner
+         authorizes in the browser; other tokens the owner pastes into the window. It is stored, and then copied to the
+         GitHub Actions secret, if you name a repository. You get the name of the record, not the token.
   kk list                               All records and their field names, no values.
   kk import <.env file> --to <company> [--out keyknock.env]
          Moves the secrets of a .env file into records <company>/<variable> and writes keyknock.env with the
@@ -56,7 +60,30 @@ Accounts: kk uses the account "default", which may read every record. A restrict
 
 Exit codes: 2 wrong use, 3 KeyKnock or OpenBao can not do it now, 4 a variable or record has no value here, 5 refused or no answer.
 "kk run" gives back the exit code of the program.
-There is no command that prints a secret."#;
+There is no command that prints a secret.
+
+For AI agents, in any project:
+  - Never read, print or copy a secret value, never ask the owner to paste one into the chat, and do not look for files of
+    KeyKnock or OpenBao. What needs a secret runs through "kk run".
+  - The owner answers in a KeyKnock window at the lower right of the screen, and it waits as long as it takes. Say in the chat
+    that it waits. Run the command in the background or with a long time limit. Do not press anything in that window yourself.
+  - Always give --why, in a few words: the owner decides by it.
+  - Exit code 5 is a no: stop and tell the owner. Do not try again and do not look for another way.
+  - Name a record by service and account, such as claude/personal/oauthToken, and look with "kk list" whether it is there
+    already. Use a token that is there: make a new one only when the owner asked for a new one.
+  - Write the variables of a project into its keyknock.env, one line each, no values:
+      CLAUDE_CODE_OAUTH_TOKEN=kk:claude/personal/oauthToken  # reviews of pull requests
+  - The first time in a project, add two lines to its CLAUDE.md or AGENTS.md: that its secrets are in KeyKnock, and that
+    "kk help" (with the full path of kk) says how to use them.
+
+  A token for reviews of pull requests on GitHub:
+    kk new claude-token claude/personal/oauthToken --github <owner/repository> --why "reviews of pull requests"
+  The same with a token that is stored already, from a folder whose keyknock.env has the line above, in a POSIX shell:
+    kk run --only CLAUDE_CODE_OAUTH_TOKEN --why "copy to GitHub" -- sh -c 'printf %s "$CLAUDE_CODE_OAUTH_TOKEN" | gh secret set CLAUDE_CODE_OAUTH_TOKEN -R <owner/repository>'
+  The workflow takes it as ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}. Let it run on "pull_request", never on
+  "pull_request_target" with the code of the pull request: that would give the token to anybody who opens one.
+
+The same text for a computer without KeyKnock: https://github.com/lotgon/KeyKnock/blob/main/docs/for-ai-agents.md"#;
 
 /// Why kk ends without having done what was asked.
 #[derive(Debug, PartialEq, Eq)]
@@ -127,6 +154,7 @@ async fn command(mut args: Vec<OsString>) -> Result<i32> {
         "run" => run(args).await,
         "vars" => vars(options(&["--as", "--file"])?).await,
         "import" => import::command(options(&["--to", "--out", "--why", "--as"])?).await,
+        "new" => new_token(options(&["--github", "--github-secret", "--why", "--as"])?).await,
         "set" => set(options(&["--from-env", "--file", "--why", "--as"])?).await,
         "list" => list(options(&["--as"])?).await,
         "ask" => ask(options(&["--why", "--as"])?).await,
@@ -352,6 +380,35 @@ async fn set_from_project(o: &Options, names: &[&str]) -> Result<i32> {
         }
     }
     Ok(0)
+}
+
+/// Has a token made. It goes from the service into the store and to GitHub; this program does not get it.
+async fn new_token(o: Options) -> Result<i32> {
+    const USAGE: &str = "usage: kk new claude-token|codex-token|token <company/service> [--github <owner/repository> [--github-secret NAME]] [--why \"<text>\"]";
+    o.only(2, USAGE)?;
+    let kind = TokenKind::ALL.into_iter().find(|k| k.name() == o.positional[0]).ok_or_else(|| usage(USAGE))?;
+    let github = match (o.get("--github"), o.get("--github-secret").or(kind.variable())) {
+        (Some(repository), Some(name)) => Some(GitHubSecret { repository: repository.into(), name: name.into() }),
+        (Some(_), None) => return Err(usage("name the secret on GitHub with --github-secret")),
+        (None, _) if o.get("--github-secret").is_some() => return Err(usage("--github-secret needs --github <owner/repository>")),
+        (None, _) => None,
+    };
+    let wanted = NewToken { kind, record: o.positional[1].clone(), github };
+    match waiting(door()?.new_token(&order(&o, &format!("kk new {}", kind.name())), &wanted)).await? {
+        TokenOutcome::Made { record, not_copied } => {
+            say(format!("stored {record}"));
+            say(format!("in keyknock.env: {}={}{record}", kind.variable().unwrap_or("<VARIABLE>"), SecretRef::SCHEME));
+            if let Some(problem) = not_copied {
+                return Err(Stop { code: 3, text: format!("the token is stored, but not copied to GitHub: {problem}\nDo not make another one for that: 'kk help' says how to copy a stored value.") });
+            }
+            if let Some(to) = &wanted.github {
+                say(format!("copied to {to}"));
+            }
+            Ok(0)
+        }
+        TokenOutcome::Refused(AccessKind::Denied) => Err(refused("the owner denied or stopped it, there is no new token")),
+        TokenOutcome::Refused(_) => Err(refused("no answer from the owner, there is no new token")),
+    }
 }
 
 async fn list(o: Options) -> Result<i32> {

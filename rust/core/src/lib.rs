@@ -17,6 +17,7 @@ mod host;
 mod keepass_file;
 mod locks;
 pub mod log;
+mod new_token;
 mod output_mask;
 mod permission;
 mod questions;
@@ -25,6 +26,7 @@ mod record;
 mod recovery;
 pub mod setup;
 mod system;
+mod terminal;
 
 pub use access_event::{AccessEvent, AccessKind, Reported, one_line};
 pub use backup_file::{BackupContent, BackupFile};
@@ -41,6 +43,7 @@ pub use history::History;
 pub use host::{Host, Reply, Ui};
 pub use keepass_file::{Entry as KeePassEntry, read as read_keepass_file, write as write_keepass_file};
 pub use locks::{KeyLock, StoreKey, StoreLocks, phrase};
+pub use new_token::{GitHubSecret, NewToken, Stage, TokenAnswer, TokenKind, TokenOutcome, TokenQuestion};
 pub use output_mask::OutputMask;
 pub use permission::{Permission, company};
 pub use questions::{Answer, ReadQuestion, Waits};
@@ -60,7 +63,7 @@ pub enum Error {
     OtherPassword,
     #[error("{0}")]
     Damaged(&'static str),
-    #[error("bad record name '{0}': use company/service or company/service#field, in lower case, such as acme/jira-viewer#password")]
+    #[error("bad record name '{0}': use company/service or company/service#field, such as acme/jira-viewer#password")]
     BadRecordName(String),
     /// What was asked for makes no sense. Nothing was done.
     #[error("{0}")]

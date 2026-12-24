@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-23. Update this file in the same commit as the work.
+Last updated: 2026-12-24. Update this file in the same commit as the work.
 
 ## Works
 
@@ -111,4 +111,5 @@ independent of the backup work; 10 needs 9.
 | [37](https://github.com/lotgon/KeyKnock/issues/37) | Connect to an OpenBao that somebody else runs | 41 |
 | [38](https://github.com/lotgon/KeyKnock/issues/38) | Corner window: history and take back | done 2026-12-24 (Rust), on the owner's PC since then; its buttons were not clicked by a person yet |
 | [39](https://github.com/lotgon/KeyKnock/issues/39) | MCP server | 37 |
+| [52](https://github.com/lotgon/KeyKnock/issues/52) | `kk new`: a new token into the store and a GitHub secret | done 2026-12-24 (Rust), tested with scripts in place of Claude Code and GitHub CLI; **no real token was made yet** |
 | [41](https://github.com/lotgon/KeyKnock/issues/41) | Rewrite in Rust | stages 1 to 5 of 6 done 2026-12-23 (`src/` is still there), see `rust.md` |

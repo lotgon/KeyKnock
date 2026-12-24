@@ -35,6 +35,9 @@ Do not reopen these without a new fact. When a decision changes, edit the line a
 | `keyknock.env` is the project's committed list of variables, comments kept, no client name | Shared by the team; each person's store holds their own credentials under the same names. The mapping "variable → record field" is in the file, because the project decides which account it uses |
 | `kk run` checks every variable through `subkeys` before reading any value | A missing record must start nothing and ask nobody; the error names the `kk set` command for each, which is how a new team member learns what to enter |
 | One read per record per `kk run` | One corner line and at most one question for the three fields of one account |
+| The rules for AI agents are in `kk help` | The owner has to tell an agent in a strange project one thing only. A separate `kk guide` was rejected: `--help` is what everybody tries first |
+| Records are named by service and account: `claude/<account>/oauthToken` | Owner's wish, 2026-12-24: one token of an account serves several tasks. So capitals are allowed in names; ask rules do not look at the case, or `acme/Prod-db` would get around `*/prod-*` |
+| The login files of Claude Code and Codex are not copied into the store | They renew themselves; two users of one login can end it for each other |
 | `kk import` reuses a value that is already stored | The owner's `.env` files overlap |
 | `kk run` puts secrets into the environment and masks them in the output | Programs keep working as with `.env`; an AI agent that reads the output does not see the value |
 | No command prints a secret | Nothing "leaks by convenience". The owner can see values in the OpenBao UI |

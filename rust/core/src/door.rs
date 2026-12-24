@@ -10,7 +10,7 @@ use crate::data_folder::new_password;
 use crate::host::{may_pass, same};
 use crate::questions::MOST_RECORDS;
 use crate::setup::{self, Fields, client_secret};
-use crate::{AccessEvent, AccessKind, BaoClient, Caller, Change, ChangeOutcome, DataFolder, Error, Host, Result, SecretRef, one_line};
+use crate::{AccessEvent, AccessKind, BaoClient, Caller, Change, ChangeOutcome, DataFolder, Error, Host, NewToken, Result, SecretRef, TokenOutcome, one_line};
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::{Next, from_fn_with_state};
@@ -25,6 +25,7 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
@@ -100,6 +101,12 @@ struct ReadRequest {
 }
 
 #[derive(Serialize, Deserialize)]
+struct TokenRequest {
+    order: Order,
+    wanted: NewToken,
+}
+
+#[derive(Serialize, Deserialize)]
 struct ChangeRequest {
     order: Order,
     changes: Vec<Change>,
@@ -117,6 +124,7 @@ pub(crate) fn routes(data: &DataFolder) -> Result<Router<Arc<Host>>> {
         .route("/list", post(list))
         .route("/rules", post(rules))
         .route("/change", post(change))
+        .route("/new", post(new_token))
         .route("/backup", post(backup))
         .route_layer(from_fn_with_state(key.clone(), only_with_key))
         .route("/hello", post(async move |question: String| proof(&key, &question))))
@@ -173,24 +181,24 @@ async fn rules(State(host): State<Arc<Host>>) -> Result<Json<Vec<String>>> {
 }
 
 /// A program that waits until the changes of others are decided.
-struct InLine(Arc<Host>);
+pub(crate) struct InLine(watch::Sender<usize>);
 
 impl InLine {
-    fn new(host: &Arc<Host>) -> InLine {
-        host.in_line.send_modify(|count| *count += 1);
-        InLine(host.clone())
+    pub(crate) fn new(line: &watch::Sender<usize>) -> InLine {
+        line.send_modify(|count| *count += 1);
+        InLine(line.clone())
     }
 }
 
 impl Drop for InLine {
     fn drop(&mut self) {
-        self.0.in_line.send_modify(|count| *count -= 1);
+        self.0.send_modify(|count| *count -= 1);
     }
 }
 
 async fn change(State(host): State<Arc<Host>>, ConnectInfo(from): ConnectInfo<SocketAddr>, Json(wanted): Json<ChangeRequest>) -> Result<Json<ChangeOutcome>> {
     // who gives up while others are asked about does not get a window later
-    let in_line = InLine::new(&host);
+    let in_line = InLine::new(&host.in_line);
     let turn = host.changing.clone().lock_owned().await;
     drop(in_line);
     let gone = CancellationToken::new();
@@ -200,6 +208,18 @@ async fn change(State(host): State<Arc<Host>>, ConnectInfo(from): ConnectInfo<So
         host.password_of(&wanted.order.client)?;
         let caller = host.find_door_caller(from).await?;
         host.carry_out(&wanted.order, wanted.changes, &caller, gone).await
+    })
+    .await?
+    .map(Json)
+}
+
+async fn new_token(State(host): State<Arc<Host>>, ConnectInfo(from): ConnectInfo<SocketAddr>, Json(wanted): Json<TokenRequest>) -> Result<Json<TokenOutcome>> {
+    let gone = CancellationToken::new();
+    let _here = gone.clone().drop_guard();
+    tokio::spawn(async move {
+        host.password_of(&wanted.order.client)?;
+        let caller = host.find_door_caller(from).await?;
+        host.make_token(&wanted.order, wanted.wanted, &caller, gone).await
     })
     .await?
     .map(Json)
@@ -225,7 +245,7 @@ impl Host {
         self.data.load_secret(&name)
     }
 
-    async fn login_of(&self, client: &str, e: &AccessEvent) -> Result<BaoClient> {
+    pub(crate) async fn login_of(&self, client: &str, e: &AccessEvent) -> Result<BaoClient> {
         let password = self.password_of(client)?;
         let mut bao = BaoClient::for_order(self.settings.address(), e);
         self.login(&mut bao, client, &password).await?;
@@ -413,6 +433,11 @@ impl Door {
     /// Reads no value, so nothing is shown to the owner and nothing is asked. In the order of `secrets`.
     pub async fn check(&self, order: &Order, secrets: &[String]) -> Result<Vec<VarCheck>> {
         self.call("check", &ReadRequest { order: order.clone(), secrets: secrets.into() }).await
+    }
+
+    /// Waits for the owner, who may take long in the browser.
+    pub async fn new_token(&self, order: &Order, wanted: &NewToken) -> Result<TokenOutcome> {
+        self.call("new", &TokenRequest { order: order.clone(), wanted: wanted.clone() }).await
     }
 
     /// All records.

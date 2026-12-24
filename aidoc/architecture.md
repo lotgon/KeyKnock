@@ -210,7 +210,7 @@ The window that follows points to the taskbar settings and to the backups. Then 
 - `sys/init` with one recovery share. OpenBao's own recovery key is dropped, so nobody can make a root token later.
 - kv v2 mount `keyknock` for KeyKnock's own records: the ask rules (`keyknock/data/ask`). Written by
   KeyKnock after a click, or by the owner; read by the tray and by every client (`kk` says when a read will wait for the owner).
-- kv v2 mount `secrets` for the owner's records. A record is `secrets/data/<company>/<service>[-<role>]`, lower case, with
+- kv v2 mount `secrets` for the owner's records. A record is `secrets/data/<company>/<service>[-<role>]`, capitals allowed in the Rust version, with
   fields (`url`, `user`, `password`, or `value` for a secret with one value). The first part of the
   name needs no setup: it exists once a record is stored under it.
 - Users (auth method userpass): `owner` (policy `keyknock-owner`: everything), `keyknock` (the
@@ -261,7 +261,8 @@ The window that follows points to the taskbar settings and to the backups. Then 
 
 In a project folder: `run [--why <text>] [--only <NAMES>] [--as <client>] [--file <file>] [--no-mask] -- <program>`,
 `vars [--as <client>] [--file <file>]`.
-Owner: `set <company/service[#field]> [--from-env NAME]` (hidden input, a pipe, or an environment variable), `list`, `import <.env> --to <company> [--out <file>]`,
+Owner: `set <company/service[#field]> [--from-env NAME]` (hidden input, a pipe, or an environment variable), `new claude-token|codex-token|token <record>
+[--github <owner/repository> [--github-secret NAME]]` (Rust version, see `rust.md`), `list`, `import <.env> --to <company> [--out <file>]`,
 `ask [add|remove <pattern>]`, `client set <name> --read <records>`, `client list`, `client remove <name>`,
 `setup [--bao <path>] [--port <n>]`, `status`.
 

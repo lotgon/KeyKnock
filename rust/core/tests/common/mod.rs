@@ -5,7 +5,7 @@ use keyknock_core::*;
 use reqwest::Method;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::AtomicBool};
 use std::time::Duration;
 use zeroize::Zeroizing;
 
@@ -48,7 +48,27 @@ pub struct Owner {
     pub keep_changes: Mutex<bool>,
     pub open_changes: Mutex<Vec<ChangeQuestion>>,
     pub problems: Mutex<Vec<String>>,
+    /// The record and the pasted value for every new token, or "no".
+    pub token: Mutex<Option<(String, String)>>,
+    /// The answers to new tokens come later: the questions stay in `open_tokens`.
+    pub keep_tokens: Mutex<bool>,
+    pub open_tokens: Mutex<Vec<OpenToken>>,
+    /// The questions about new tokens, after the answer.
+    pub tokens: Mutex<Vec<TokenAsked>>,
 }
+
+#[derive(Debug, Clone)]
+pub struct TokenAsked {
+    pub maker: String,
+    pub copier: String,
+    pub records: Vec<String>,
+    pub replaces_copy: bool,
+    pub stage: tokio::sync::watch::Receiver<Stage>,
+    pub stop: tokio_util::sync::CancellationToken,
+}
+
+/// A question about a new token without its answer yet, and whether the owner is in the middle of it.
+pub type OpenToken = (Reply<Option<TokenAnswer>>, Arc<AtomicBool>);
 
 impl Ui for Owner {
     fn problem(&self, text: &str) {
@@ -72,6 +92,15 @@ impl Ui for Owner {
             Some(answer) => q.reply.send(answer),
             None => self.open.lock().unwrap().push(q),
         }
+    }
+
+    fn ask_token(&self, q: TokenQuestion) {
+        self.tokens.lock().unwrap().push(TokenAsked { maker: q.maker, copier: q.copier, records: q.records, replaces_copy: q.replaces_copy, stage: q.stage, stop: q.stop });
+        if *self.keep_tokens.lock().unwrap() {
+            return self.open_tokens.lock().unwrap().push((q.reply, q.is_begun));
+        }
+        let answer = self.token.lock().unwrap().clone();
+        q.reply.send(answer.map(|(record, value)| TokenAnswer { record, value: Zeroizing::new(value) }));
     }
 
     fn ask_change(&self, q: ChangeQuestion) {

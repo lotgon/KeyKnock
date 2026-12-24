@@ -1,10 +1,12 @@
-//! The two questions to the owner. Closing one, or waiting too long, gives nothing and changes nothing.
+//! The questions to the owner. Closing one, or waiting too long, gives nothing and changes nothing.
 
 use crate::texts::{self, Tone};
 use crate::{look, windows::Window};
 use eframe::egui::{self, Button, Grid, Key, RichText, ScrollArea, Ui, ViewportCommand};
-use keyknock_core::{Answer, ChangeQuestion, ReadQuestion, Waits, company};
+use keyknock_core::{Answer, ChangeQuestion, ReadQuestion, SecretRef, Stage, TokenAnswer, TokenKind, TokenQuestion, Waits, company};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
+use zeroize::Zeroizing;
 
 /// A window that comes up under the mouse must not take a click that was meant for something else.
 const TOO_SOON: Duration = Duration::from_millis(700);
@@ -239,5 +241,186 @@ impl Window for AskChange {
                 false
             }
         }
+    }
+}
+
+/// A new token: the question, and then the same window shows how the work goes.
+pub struct AskToken {
+    question: TokenQuestion,
+    /// `None`: the owner said yes.
+    reply: Option<keyknock_core::Reply<Option<TokenAnswer>>>,
+    record: String,
+    /// A token that is pasted.
+    value: Zeroizing<String>,
+    problem: String,
+    clock: Clock,
+}
+
+fn token_name(kind: TokenKind) -> &'static str {
+    match kind {
+        TokenKind::Claude => "Claude token",
+        TokenKind::Codex => "Codex token",
+        TokenKind::Other => "token",
+    }
+}
+
+impl AskToken {
+    pub fn new(mut question: TokenQuestion, seconds: u64) -> AskToken {
+        // the question itself keeps a closed one
+        let reply = std::mem::replace(&mut question.reply, keyknock_core::Reply::new().0);
+        AskToken { record: question.wanted.record.clone(), question, reply: Some(reply), value: Default::default(), problem: String::new(), clock: Clock::new(seconds) }
+    }
+
+    pub fn title(question: &TokenQuestion) -> String {
+        format!("KeyKnock: {} asks for a new token", texts::app_name(&question.event.app))
+    }
+
+    fn ask(&mut self, ui: &mut Ui) -> bool {
+        let (calm, left) = self.clock.tick(ui, Some(&self.question.waits));
+        if left == Some(0) || self.reply.as_ref().is_none_or(|r| r.is_closed()) {
+            return false;
+        }
+        let q = &self.question;
+        let (kind, name) = (q.wanted.kind, token_name(q.wanted.kind));
+        ui.heading(if kind.is_pasted() { format!("Save a new {name}?") } else { format!("Make a new {name}?") });
+        ui.label(texts::who_asks(&q.event));
+        ui.add_space(4.0);
+        // Enter in a field takes the focus away, and the next one would be for "Deny"
+        let stay = |(edit, entered): (egui::Response, bool)| if entered { edit.request_focus() };
+        ui.horizontal(|ui| stay(look::field(ui, "Save it as", &mut self.record, 320.0)));
+        let record = self.record.trim().parse::<SecretRef>();
+        match &record {
+            Err(_) => look::problem(ui, "A name is like claude/personal/oauthToken: letters, digits, \"-\", \"_\" and \".\", with \"/\" between."),
+            Ok(record) if q.records.contains(&record.name) => look::problem(ui, "There is such a record already. A new token replaces the old one in it."),
+            Ok(_) => look::hint(ui, "A new record. You can change the name."),
+        }
+        if let Some(to) = &q.wanted.github {
+            ui.add(egui::Label::new(format!("Then a copy goes to: {to}{}", if q.replaces_copy { ", in place of the one there" } else { "" })).wrap());
+            look::hint(ui, format!("Taken there by {}", q.copier));
+        }
+        if kind.is_pasted() {
+            ui.horizontal(|ui| stay(look::hidden_field(ui, "The token", &mut self.value, 320.0)));
+            let begin = || q.is_begun.store(true, Ordering::Relaxed);
+            if !self.value.is_empty() {
+                begin();
+            }
+            if let Some(page) = kind.page()
+                && ui.button("Open the page where it is made").clicked()
+            {
+                begin();
+                std::thread::spawn(move || webbrowser::open(page));
+            }
+        }
+        if !self.problem.is_empty() {
+            look::problem(ui, &self.problem);
+        }
+        if self.clock.is_over {
+            look::problem(ui, format!("{} does not wait any more. The token is made and saved all the same.", texts::app_name(&q.event.app)));
+        }
+        ui.add_space(4.0);
+        let yes = if kind.is_pasted() { "Save" } else { "Create" };
+        let chosen = choices(ui, &[("Deny".into(), false), (yes.into(), true)], calm);
+        ui.add_space(4.0);
+        let about = if kind.is_pasted() {
+            "Copy the token on its page and paste it here with Ctrl+V. The program that asks does not get it.".into()
+        } else {
+            format!("KeyKnock runs {} and opens Claude's page in your browser, where you authorize. Nobody sees the token, and the program that asks does not get it.", q.maker)
+        };
+        look::hint(ui, format!("{about} {}", until(left)));
+        match chosen {
+            None => return true,
+            Some(true) if record.is_err() => return true,
+            Some(true) if kind.is_pasted() && self.value.trim().is_empty() => {
+                self.problem = "Paste the token first.".into();
+                return true;
+            }
+            Some(true) if kind.is_pasted() && self.value.trim().contains(char::is_whitespace) => {
+                self.problem = "There are spaces or line breaks in the middle of this, so it is not a token as its page shows it.".into();
+                return true;
+            }
+            Some(_) => {}
+        }
+        closed(ui.ctx());
+        let answer = (chosen == Some(true)).then(|| TokenAnswer { record: self.record.trim().into(), value: Zeroizing::new(self.value.trim().into()) });
+        let is_yes = answer.is_some();
+        self.value = Default::default();
+        self.reply.take().expect("not answered yet").send(answer);
+        is_yes
+    }
+
+    fn work(&mut self, ui: &mut Ui) -> bool {
+        ui.ctx().request_repaint_after(Duration::from_millis(300));
+        let is_over = self.question.stage.has_changed().is_err();
+        let stage = self.question.stage.borrow().clone();
+        let button = |ui: &mut Ui, text: &str| {
+            ui.add_space(8.0);
+            ui.add_sized([110.0, 34.0], Button::new(text)).clicked()
+        };
+        let running = |ui: &mut Ui, text: &str| {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(text);
+            });
+        };
+        if matches!(stage, Stage::Copying | Stage::Made { .. }) && self.question.is_begun.swap(false, Ordering::Relaxed) {
+            ui.ctx().copy_text(String::new()); // it was copied to get here, and is not needed there any more
+        }
+        match stage {
+            Stage::Made { record, not_copied } => {
+                ui.heading("The token is saved");
+                ui.label(format!("In KeyKnock as {record}."));
+                match (&self.question.wanted.github, not_copied) {
+                    (_, Some(problem)) => look::problem(ui, format!("It was not copied to GitHub. {problem}")),
+                    (Some(to), None) => _ = ui.label(format!("Copied to: {to}.")),
+                    (None, None) => {}
+                }
+                !button(ui, "Close")
+            }
+            Stage::Failed(problem) => {
+                ui.heading("There is no new token");
+                look::problem(ui, problem);
+                !button(ui, "Close")
+            }
+            _ if is_over => false, // stopped, or KeyKnock ends
+            Stage::Asking | Stage::Saving => {
+                running(ui, "Saving the token in KeyKnock...");
+                true
+            }
+            Stage::Copying => {
+                running(ui, "Saved. Copying it to GitHub...");
+                true
+            }
+            Stage::Browser => {
+                ui.heading("Authorize in your browser");
+                running(ui, "Waiting for you on Claude's page...");
+                ui.label(format!("Take the account that {} is for. KeyKnock gets the token by itself: there is nothing to copy.", self.record.trim()));
+                if button(ui, "Stop") {
+                    self.question.stop.cancel();
+                    return false;
+                }
+                true
+            }
+        }
+    }
+}
+
+/// Also when the window is closed: nobody would know what the open page in the browser is for.
+impl Drop for AskToken {
+    fn drop(&mut self) {
+        self.question.stop.cancel();
+    }
+}
+
+impl Window for AskToken {
+    fn is_over(&self) -> bool {
+        self.reply.as_ref().is_some_and(|r| r.is_closed())
+    }
+
+    fn is_in_use(&self) -> bool {
+        self.reply.is_none() || self.question.is_begun.load(Ordering::Relaxed)
+    }
+
+    fn show(&mut self, ui: &mut Ui) -> bool {
+        if self.reply.is_some() { self.ask(ui) } else { self.work(ui) }
     }
 }

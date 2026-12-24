@@ -9,6 +9,8 @@ use crate::{AccessEvent, AccessKind, BaoClient, Caller, Error, Host, Order, Repl
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
@@ -76,7 +78,7 @@ impl Drop for Run<'_> {
     }
 }
 
-struct Step {
+pub(crate) struct Step {
     name: String,
     lines: Vec<ChangeLine>,
     paths: Vec<String>,
@@ -129,28 +131,41 @@ impl Host {
         self.record(e.clone())?;
         let (reply, replied) = Reply::new();
         self.ui.ask_change(ChangeQuestion { event: e.clone(), lines, waits: Waits(vec![gone.clone()]), reply });
-        // nobody waits for this one any more, and somebody waits for the next
-        let gives_way = async {
-            gone.cancelled().await;
-            let _ = self.in_line.subscribe().wait_for(|count| *count > 0).await;
-        };
-        let kind = tokio::select! {
-            replied = replied => match replied {
-                Ok(true) => AccessKind::Allowed,
-                Ok(false) => AccessKind::Denied,
-                Err(_) => AccessKind::NoAnswer,
-            },
-            _ = self.time_is_up() => AccessKind::NoAnswer,
-            _ = gives_way => AccessKind::NoAnswer,
+        let kind = match self.answer_to(replied, &gone, &self.in_line, &AtomicBool::new(false)).await {
+            Some(true) => AccessKind::Allowed,
+            Some(false) => AccessKind::Denied,
+            None => AccessKind::NoAnswer,
         };
         if self.record(e.clone().now(kind))? != AccessKind::Allowed {
             return Ok(ChangeOutcome::Refused(kind));
         }
+        self.carry(&e, steps).await.map(ChangeOutcome::Done)
+    }
 
+    /// The owner's answer to a question that others wait behind in `line`. `None`: there is none. `is_begun`: the owner is in
+    /// the middle of it.
+    pub(crate) async fn answer_to<T>(&self, replied: oneshot::Receiver<T>, gone: &CancellationToken, line: &watch::Sender<usize>, is_begun: &AtomicBool) -> Option<T> {
+        // nobody waits for this one any more, and somebody waits for the next
+        let gives_way = async {
+            gone.cancelled().await;
+            let _ = line.subscribe().wait_for(|count| *count > 0).await;
+            if is_begun.load(Ordering::Relaxed) {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::select! {
+            replied = replied => replied.ok(),
+            _ = self.time_is_up() => None,
+            _ = gives_way => None,
+        }
+    }
+
+    /// Does what the owner allowed. Gives back the names of what was changed.
+    pub(crate) async fn carry(&self, e: &AccessEvent, steps: Vec<Step>) -> Result<Vec<String>> {
         let _writing = self.writing.lock().await;
         let paths: Vec<_> = steps.iter().flat_map(|s| s.paths.clone()).collect();
         let mut done = vec![];
-        let (bao, run) = self.begin_own(&e, paths).await?;
+        let (bao, run) = self.begin_own(e, paths).await?;
         let mut failed = None;
         for step in steps {
             if let Err(x) = self.act(&bao, &step.act).await {
@@ -165,7 +180,7 @@ impl Host {
             log::error(&format!("A change failed after: {before}"), &x);
             return Err(Error::State(format!("{x}\nDone before that: {before}")));
         }
-        Ok(ChangeOutcome::Done(done))
+        Ok(done)
     }
 
     async fn act(&self, bao: &BaoClient, act: &Act) -> Result<()> {
@@ -214,7 +229,7 @@ impl Host {
     }
 
     /// Checks the changes and says what each will do now. Changes that change nothing are left out.
-    async fn plan(&self, changes: Vec<Change>) -> Result<Vec<Step>> {
+    pub(crate) async fn plan(&self, changes: Vec<Change>) -> Result<Vec<Step>> {
         let mut records: Vec<(String, BTreeMap<String, Zeroizing<String>>)> = vec![];
         let mut rules = vec![];
         let mut clients = vec![];

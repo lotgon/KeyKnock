@@ -85,13 +85,13 @@ fn guesses_secrets_by_name() {
 
 #[test]
 fn a_record_name_round_trips() {
-    for text in ["kk:acme/gitlab", "kk:acme/jira-viewer#password", "kk:a/b/c.d_e"] {
+    for text in ["kk:acme/gitlab", "kk:acme/jira-viewer#password", "kk:a/b/c.d_e", "kk:claude/ultraPersonal/oauthToken"] {
         assert_eq!(text, text.parse::<SecretRef>().unwrap().to_string());
     }
     let r: SecretRef = "acme/jira-viewer#password".parse().unwrap();
     assert_eq!(("acme/jira-viewer", "password", "acme"), (&*r.name, &*r.field, r.first()));
     assert_eq!("secrets/data/acme/jira-viewer", r.data_path());
-    for bad in ["kk:nocompany", "kk:Acme/Jira", "acme/", "/jira", "acme//jira", "acme/*", "acme/jira#", "acme/jira#a#b", "acme/jira\n", "acme/-x", "acme/../x", ""] {
+    for bad in ["kk:nocompany", "acme/", "/jira", "acme//jira", "acme/*", "acme/jira#", "acme/jira#a#b", "acme/jira\n", "acme/-x", "acme/../x", ""] {
         assert_eq!(Err(Error::BadRecordName(bad.into())), bad.parse::<SecretRef>(), "{bad}");
     }
 }

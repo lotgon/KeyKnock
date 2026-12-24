@@ -4,7 +4,7 @@ use crate::gate::{PERMISSIONS_PATH, RULES_MOUNT, TRAY_USER};
 use crate::questions::{Questions, ReadQuestion, Saved};
 use crate::recovery::RECOVERY_PHRASE;
 use crate::{AccessEvent, AccessKind, BackupState, BaoClient, BaoServer, Caller, DataFolder, Error, History, Reported, Result, Settings, StoreKey};
-use crate::{Verdict, door, log, matches, setup};
+use crate::{Verdict, door, log, new_token::{Pasted, TokenQuestion}, record::matches_any_case, setup};
 use axum::{Extension, Router, routing::post};
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::StatusCode;
@@ -32,6 +32,7 @@ pub trait Ui: Send + Sync {
     fn backup_changed(&self) {}
     fn ask(&self, _: ReadQuestion) {}
     fn ask_change(&self, _: ChangeQuestion) {}
+    fn ask_token(&self, _: TokenQuestion) {}
 }
 
 /// The way back for an answer. Dropped: there is no answer.
@@ -94,6 +95,10 @@ pub struct Host {
     pub(crate) running: Mutex<HashMap<String, Running>>,
     /// One change at a time: a program can not cover the screen with windows, and nothing changes behind an open question.
     pub(crate) changing: Arc<tokio::sync::Mutex<()>>,
+    /// The same for tokens that are pasted, with the last one: who waited meanwhile for just that has it now.
+    pub(crate) pasting: Arc<tokio::sync::Mutex<Option<Pasted>>>,
+    /// How many wait for `pasting`.
+    pub(crate) pasting_line: tokio::sync::watch::Sender<usize>,
     /// How many wait for `changing`.
     pub(crate) in_line: tokio::sync::watch::Sender<usize>,
 
@@ -133,6 +138,8 @@ impl Host {
             questions: Questions::default(),
             running: Mutex::default(),
             changing: Default::default(),
+            pasting: Default::default(),
+            pasting_line: Default::default(),
             in_line: Default::default(),
             locking: Default::default(),
             recovering: AtomicBool::new(false),
@@ -448,7 +455,7 @@ impl Host {
 
     /// The same by what is known now.
     pub(crate) fn has_rule_for(&self, record: &str) -> bool {
-        self.rules.lock().unwrap().as_ref().is_none_or(|rules| rules.iter().any(|p| matches(p, record)))
+        self.rules.lock().unwrap().as_ref().is_none_or(|rules| rules.iter().any(|p| matches_any_case(p, record)))
     }
 
     fn refuse(&self, e: AccessEvent) -> Result<AccessKind> {

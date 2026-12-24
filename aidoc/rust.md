@@ -99,6 +99,14 @@ windows and back (a window never waits), one file for every window. `system.rs` 
   - `kk` has no time limit of its own; an AI agent usually has one for its commands. Not checked: an agent that ends only its shell leaves `kk` waiting, and then
     every new try opens one more window, up to 5.
   - A read of several records: permissions that cover some of them are looked at again after the owner has answered about the others.
+- **A new token** (issue 52; `core/src/new_token.rs`, `terminal.rs`, `AskToken` in `question.rs`). `kk new` asks through the door (`/new`). KeyKnock looks first whether it can
+  work (the programs are there, GitHub CLI may write to the repository), then asks, and the same window shows how the work goes; "Stop" or closing it ends it while the browser is
+  open. The lock of the changes is held during the question only; a question for a token that is pasted does not take it, and does not give way once the owner has begun (opened the page or pasted), because the token is made meanwhile. Who waited behind it for the same gets its result and no second question. For Claude it runs `claude setup-token` in a hidden terminal (ConPTY, `portable-pty`) of 1000 columns and
+  takes the token from the screen as `vt100` draws it, only when it stands alone on a line and the text after it is there: a part of a broken one must not be saved. Tried with Claude Code 2.1.170:
+  without a terminal around it, it starts, opens the browser and waits; the end was seen in its source text only. The token is saved first and then goes to
+  `gh secret set` through its input. The copy is a "read" line in the history, and `copied_to` beside the token says where it is. If the copy fails, the token stays and the command
+  says so (exit code 3). A program chooses a kind and a record; it can give neither a command nor an address of a page. Codex has no command that makes a token (0.171.0): the
+  owner makes it on the page of ChatGPT and pastes it into a hidden field.
 - **The corner window says why nobody was asked** and can act (issue 38): a line of a read ends in "always allowed", "allowed until 15:04" or "you allowed it"; "History" opens
   the history at this record; "Take back", only where a permission exists, ends every permission that covers this read ("acme/*" for an hour as a whole). The reason
   is in the history line of the read too (`Always`, `Until`, `Asked`); older lines have none. A click counts only when the lines stood still
