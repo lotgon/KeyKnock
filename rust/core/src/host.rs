@@ -4,7 +4,7 @@ use crate::gate::{PERMISSIONS_PATH, RULES_MOUNT, SERVERS_DATA, SERVERS_META, TRA
 use crate::questions::{Questions, ReadQuestion, Saved};
 use crate::recovery::RECOVERY_PHRASE;
 use crate::{AccessEvent, AccessKind, BackupState, BaoClient, BaoServer, Caller, DataFolder, Error, History, Reported, Result, Settings, StoreKey};
-use crate::{Verdict, door, log, new_token::{Pasted, TokenQuestion}, record::matches_any_case, setup};
+use crate::{Verdict, door, log, new_token::{Pasted, TokenQuestion}, record::matches_any_case, server::Login, setup};
 use axum::{Extension, Router, routing::post};
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::StatusCode;
@@ -99,6 +99,8 @@ pub struct Host {
     pub(crate) pasting: Arc<tokio::sync::Mutex<Option<Pasted>>>,
     /// The name of a server → held while a password is sent there: when it is refused, nobody else sends it.
     pub(crate) server_logins: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// The name of a server → the address and the login it refused. Also in OpenBao, but that can fail just then.
+    pub(crate) refused_logins: Mutex<HashMap<String, (String, Login)>>,
     /// How many wait for `pasting`.
     pub(crate) pasting_line: tokio::sync::watch::Sender<usize>,
     /// How many wait for `changing`.
@@ -143,6 +145,7 @@ impl Host {
             pasting: Default::default(),
             pasting_line: Default::default(),
             server_logins: Mutex::default(),
+            refused_logins: Mutex::default(),
             in_line: Default::default(),
             locking: Default::default(),
             recovering: AtomicBool::new(false),

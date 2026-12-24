@@ -57,7 +57,8 @@ A token, or a user and a password (userpass; a login for every order, ended afte
 
 - **One refused login is the last one.** Five wrong passwords lock the account on the server for 15 minutes, for everybody who uses it. After the first refusal KeyKnock
   keeps "the login was refused" with the server, also over a restart, and sends no login until the owner has changed it or pressed "Try again". Logins with a
-  password go to a server one after another, so that several programs at once are one try too. A token locks nothing and is tried every time.
+  password go to a server one after another, so that several programs at once are one try too. A token locks nothing and is tried every time. A refusal that can not be
+  saved is kept in memory, so it holds until KeyKnock is closed.
 - **Another address needs the login once more**: a login must not get to a server it was not made for.
 - https only, except for `127.0.0.1` (a server in Docker on this computer). While such a server is stopped, another user of this computer could take its port and get the
   login; the window says so when such an address is added. An own CA can be given as a file, and then only that one is trusted, not those of the system; "do not check the certificate" does not exist.

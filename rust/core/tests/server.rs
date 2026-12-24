@@ -514,6 +514,21 @@ async fn a_refused_password_is_sent_once() {
     host.change_server("acme", foreign.place(), Some(password("me", PASSWORD))).await.unwrap();
     assert_eq!(Ok("me".into()), log_in(&host, "acme").await);
 
+    // a refusal that can not be saved counts all the same
+    let page = store.page(&host).await;
+    let policy = page.get("sys/policies/acl/keyknock-tray").await.unwrap()["data"]["policy"].as_str().unwrap().to_owned();
+    let set_policy = async |text: &str| page.must(Method::PUT, "sys/policies/acl/keyknock-tray", Some(&json!({ "policy": text }))).await.map(drop).unwrap();
+    let reads_only = policy.replace(r#"path "keyknock/data/servers/*" { capabilities = ["create", "read", "update"] }"#, r#"path "keyknock/data/servers/*" { capabilities = ["read"] }"#);
+    assert_ne!(policy, reads_only);
+    host.change_server("acme", foreign.place(), Some(password("me", "wrong-2"))).await.unwrap();
+    set_policy(&reads_only).await;
+    assert_eq!(Err(Problem::LoginRefused), log_in(&host, "acme").await);
+    assert_eq!(Err(Problem::RefusedBefore), log_in(&host, "acme").await);
+    assert!(only_server(&host).await.login_refused);
+    set_policy(&policy).await;
+    host.try_login_again("acme").await.unwrap();
+    assert!(!only_server(&host).await.login_refused);
+
     // nothing is known about a login that could not be sent
     let nobody = Place { address: format!("http://127.0.0.1:{}", setup::free_port()), ..foreign.place() };
     assert!(matches!(host.change_server("acme", nobody.clone(), None).await, Err(Error::BadInput(_))), "a login goes only where it was made for");
@@ -638,7 +653,8 @@ async fn permissions_go_with_the_secrets_behind_the_name() {
         host.change_server("acme", place, login).await.unwrap();
         assert_ne!(before, id().await);
         assert_eq!(vec![""], servers());
-        assert!(all_lines(&host).iter().any(|e| e.kind == AccessKind::TakenBack && e.server == before && e.app == "/x/tool"));
+        let line = all_lines(&host).into_iter().find(|e| e.kind == AccessKind::TakenBack && e.server == before).unwrap();
+        assert_eq!(("/x/tool", "acme/jira on the server acme"), (&*line.app, &*line.what()));
         before = id().await;
     }
     // a renewed token opens the same records
@@ -655,6 +671,9 @@ async fn permissions_go_with_the_secrets_behind_the_name() {
     host.add_server("acme", place.clone(), token("made-up")).await.unwrap();
     let last = id().await;
     assert_ne!(before, last);
+
+    page.post("keyknock/data/servers/sub/note", json!({ "data": { "x": "of the owner" } })).await.unwrap();
+    assert_eq!(last, id().await, "that is no server");
 
     // the owner sees which of the two secrets of one name it is about
     allow(&last).await;

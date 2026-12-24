@@ -110,7 +110,7 @@ impl Host {
         let mut all = vec![];
         for name in self.server_names().await? {
             let content = self.server_content(&name).await?;
-            all.push(Entry::from_json(&name, &content).map(|entry| entry.info).ok_or(name));
+            all.push(self.entry_from(&name, &content).map(|entry| entry.info).ok_or(name));
         }
         Ok(all)
     }
@@ -136,7 +136,10 @@ impl Host {
         let place = Server::new(place)?.place().clone();
         let mut after = before.clone();
         match login {
-            Some(login) => (after.login, after.info.login_refused) = (login.check()?, false),
+            Some(login) => {
+                (after.login, after.info.login_refused) = (login.check()?, false);
+                self.refused_logins.lock().unwrap().remove(name);
+            }
             None if place.address != before.info.place.address => return Err(Error::BadInput("another address needs the login once more".into())),
             None => {}
         }
@@ -178,6 +181,7 @@ impl Host {
         let _writing = self.writing.lock().await;
         let mut entry = self.known_server(name).await?;
         entry.info.login_refused = false;
+        self.refused_logins.lock().unwrap().remove(name);
         self.write_server(&entry).await
     }
 
@@ -203,14 +207,22 @@ impl Host {
         let session = Server::new(entry.info.place.clone())?.login(&entry.login).await;
         if entry.info.user.is_some() && matches!(session, Err(Problem::LoginRefused | Problem::MaybeLocked)) {
             let _writing = self.writing.lock().await;
-            // the owner may have typed another one meanwhile, or changed only the rest
-            if let Some(mut now) = self.server_entry(name).await? && now.login == entry.login && now.info.place.address == entry.info.place.address {
-                now.info.login_refused = true;
-                self.write_server(&now).await?;
-            }
+            // here first: whoever waits for the turn must see it, whatever happens to OpenBao
+            self.refused_logins.lock().unwrap().insert(name.into(), (entry.info.place.address.clone(), entry.login.clone()));
             entry.info.login_refused = true;
+            if let Err(x) = self.save_refusal(name).await {
+                log::error(&format!("The refused login of the server {name} is noted only until KeyKnock is closed"), &x);
+            }
         }
         Ok(Some((entry.info, session)))
+    }
+
+    async fn save_refusal(&self, name: &str) -> Result<()> {
+        match self.server_entry(name).await? {
+            // not when the owner has typed another login meanwhile
+            Some(now) if now.info.login_refused => self.write_server(&now).await,
+            _ => Ok(()),
+        }
     }
 
     /// Ids are never used again, so a permission for one that nothing has any more is only clutter in the owner's list.
@@ -236,7 +248,8 @@ impl Host {
             async move {
                 let names = setup::list_own(&bao, SERVERS_META).await;
                 drop(run);
-                names
+                // what the owner has put there under other names is not of KeyKnock
+                names.map(|names| names.into_iter().filter(|name| check_name(name).is_ok()).collect())
             }
         })
         .await
@@ -262,11 +275,18 @@ impl Host {
         }
         match self.server_content(name).await? {
             Value::Null => Ok(None),
-            content => match Entry::from_json(name, &content) {
+            content => match self.entry_from(name, &content) {
                 None => Err(Error::State(format!("what KeyKnock knows about the server {name} is damaged: remove the server and add it again"))),
                 entry => Ok(entry),
             },
         }
+    }
+
+    fn entry_from(&self, name: &str, content: &Value) -> Option<Entry> {
+        let mut entry = Entry::from_json(name, content)?;
+        let refused = self.refused_logins.lock().unwrap();
+        entry.info.login_refused |= refused.get(name).is_some_and(|(address, login)| *address == entry.info.place.address && *login == entry.login);
+        Some(entry)
     }
 
     async fn known_server(&self, name: &str) -> Result<Entry> {

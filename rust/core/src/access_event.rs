@@ -1,3 +1,4 @@
+use crate::permission::with_server;
 use crate::gate::{RULES_MOUNT, SERVERS_DATA, TRAY_USER};
 use crate::{Caller, SecretRef, Verdict, judge};
 use chrono::{DateTime, FixedOffset, Local};
@@ -107,6 +108,11 @@ impl AccessEvent {
             always: false,
             asked: false,
         }
+    }
+
+    /// The record as the owner sees it.
+    pub fn what(&self) -> String {
+        with_server(&self.secret, &self.server)
     }
 
     pub(crate) fn by(self, caller: &Caller) -> AccessEvent {

@@ -26,17 +26,22 @@ impl Permission {
         record && !self.app.is_empty() && self.who == e.who && self.server == e.server && same_app(&self.app, &e.app)
     }
 
-    /// For the owner: "acme/jira", or "acme/jira on the server acme". Behind the same name here is another secret.
+    /// For the owner, see [`with_server`].
     pub fn what(&self) -> String {
-        match self.record.split_once('/') {
-            Some((name, _)) if !self.server.is_empty() => format!("{} on the server {name}", self.record),
-            _ => self.record.clone(),
-        }
+        with_server(&self.record, &self.server)
     }
 
     /// The same permission, whenever it was given.
     pub fn is_same(&self, other: &Permission) -> bool {
         self.who == other.who && same_app(&self.app, &other.app) && self.server == other.server && self.record == other.record && self.until == other.until
+    }
+}
+
+/// "acme/jira", or "acme/jira on the server acme": behind the same name here is another secret.
+pub(crate) fn with_server(record: &str, server: &str) -> String {
+    match record.split_once('/') {
+        Some((name, _)) if !server.is_empty() => format!("{record} on the server {name}"),
+        _ => record.into(),
     }
 }
 
