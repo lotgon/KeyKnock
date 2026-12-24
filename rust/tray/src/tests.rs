@@ -15,7 +15,7 @@ use eframe::egui::{self, Key};
 use egui_kittest::{Harness, kittest::Queryable};
 use keyknock_core::*;
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::oneshot::{Receiver, error::TryRecvError};
 
 struct Screen(Harness<'static, (Box<dyn Window>, bool)>);
@@ -77,7 +77,9 @@ impl Screen {
 
     #[track_caller]
     fn wait_until(&mut self, done: impl Fn(&Screen) -> bool) {
-        for _ in 0..1200 {
+        // a backup with its check takes 20 seconds, on a busy machine of GitHub more than a minute
+        let end = Instant::now() + Duration::from_secs(180);
+        while Instant::now() < end {
             self.steps();
             if done(self) {
                 return;

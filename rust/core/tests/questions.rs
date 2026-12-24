@@ -419,7 +419,7 @@ async fn a_question_stays_when_the_program_gives_up() {
     let question = owner.open_changes.lock().unwrap().pop().unwrap();
     question.reply.send(true);
     assert!(matches!(second.await.unwrap(), Ok(ChangeOutcome::Done(_))));
-    assert_eq!(["acme/b*"], *host.ask_rules());
+    soon(|| host.ask_rules() == ["acme/b*"]).await; // read again in the background; a read of a record waits for that
     host.stop().await;
 }
 
