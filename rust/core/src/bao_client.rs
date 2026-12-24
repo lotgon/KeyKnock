@@ -12,7 +12,7 @@ pub(crate) const FOLDER_HEADER: &str = "X-KeyKnock-Folder";
 /// Marks a request KeyKnock makes after the owner allowed it.
 pub(crate) const CHANGE_HEADER: &str = "X-KeyKnock-Change";
 
-const PLAIN: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~');
+pub(crate) const PLAIN: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~');
 
 /// The few OpenBao API calls KeyKnock needs.
 #[derive(Clone)]
@@ -145,7 +145,7 @@ impl BaoClient {
     }
 }
 
-fn login_path(user: &str) -> String {
+pub(crate) fn login_path(user: &str) -> String {
     format!("auth/userpass/login/{}", utf8_percent_encode(user, PLAIN))
 }
 

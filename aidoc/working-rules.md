@@ -18,7 +18,8 @@ cargo clippy --all-targets -- -D warnings
 ```
 
 `KEYKNOCK_BAO` counts here too; without it the tests with a real OpenBao only say SKIPPED (on GitHub they fail). The code for the other systems can be checked from
-Windows: `cargo clippy --all-targets --target x86_64-unknown-linux-gnu --target-dir target/linux`, the same with `aarch64-apple-darwin`.
+Windows: `cargo clippy --all-targets --target x86_64-unknown-linux-gnu --target-dir target/linux`, the same with `aarch64-apple-darwin`. Since the TLS library came in
+(2026-12-24, aws-lc, partly C) this also needs a C compiler for that system; without one GitHub is the only check for Linux and macOS.
 
 After a change of a file format write the exchange files again, first C#, then Rust, and run both suites: `KEYKNOCK_WRITE_FIXTURES=1 dotnet test --filter Writes_files`,
 `cargo test --test files -- --ignored`.

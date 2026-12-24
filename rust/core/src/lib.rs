@@ -24,6 +24,7 @@ mod questions;
 mod readable_copy;
 mod record;
 mod recovery;
+pub mod server;
 pub mod setup;
 mod system;
 mod terminal;
@@ -94,13 +95,17 @@ impl From<std::io::Error> for Error {
 
 impl From<reqwest::Error> for Error {
     fn from(x: reqwest::Error) -> Error {
-        // the last cause says what happened: "connection refused"
-        let mut cause: &dyn std::error::Error = &x;
-        while let Some(next) = cause.source() {
-            cause = next;
-        }
-        Error::Connection(cause.to_string())
+        Error::Connection(last_cause(&x))
     }
+}
+
+/// It says what happened: "connection refused".
+fn last_cause(x: &dyn std::error::Error) -> String {
+    let mut cause = x;
+    while let Some(next) = cause.source() {
+        cause = next;
+    }
+    cause.to_string()
 }
 
 /// A task beside the caller failed, which is a mistake in KeyKnock.

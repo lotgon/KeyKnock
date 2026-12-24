@@ -366,11 +366,14 @@ pub async fn read_secret(bao: &BaoClient, record: &str) -> Result<Option<BTreeMa
     match status {
         404 => Ok(None),
         300.. => Err(Error::Bao { status, message: format!("GET {record}: {status}") }),
-        _ => {
-            let text = |v: &Value| Zeroizing::new(v.as_str().map_or_else(|| if v.is_null() { String::new() } else { v.to_string() }, str::to_owned));
-            Ok(body["data"]["data"].as_object().map(|f| f.iter().map(|(name, value)| (name.clone(), text(value))).collect()))
-        }
+        _ => Ok(values(&body["data"]["data"])),
     }
+}
+
+/// The fields of a record as OpenBao gives them.
+pub(crate) fn values(fields: &Value) -> Option<BTreeMap<String, Zeroizing<String>>> {
+    let text = |v: &Value| Zeroizing::new(v.as_str().map_or_else(|| if v.is_null() { String::new() } else { v.to_string() }, str::to_owned));
+    fields.as_object().map(|f| f.iter().map(|(name, value)| (name.clone(), text(value))).collect())
 }
 
 /// Sets fields of a record and keeps its other fields, without reading any value.
