@@ -41,7 +41,7 @@ account is in `who`, as today: the user on that server, or the display name of t
 name wherever the record is, which can only make KeyKnock ask more. The id is random and never used
 again. Removing a server takes back its permissions. Another address, mount, folder or account gives the server a new id and takes back the permissions of the old one,
 because behind the same name there are other secrets then; an answer to a question that was still open holds for nothing. What the owner edits by hand on the OpenBao page
-keeps the id.
+keeps the id. So does a new token in place of an old one: mostly it is the old one renewed, the same records are behind it, and its display name in `who` still has to be the same.
 
 The path has the name and not the id, so there are never two servers of one name. A name can not be changed: it is a part of every record's name. Two names
 that differ only in capital letters are refused.

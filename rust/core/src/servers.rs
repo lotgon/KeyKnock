@@ -104,11 +104,14 @@ fn event(what: &str) -> AccessEvent {
 }
 
 impl Host {
-    /// The servers, by name.
-    pub async fn servers(&self) -> Result<Vec<ServerInfo>> {
+    /// The servers, by name. `Err`: the name of one that is damaged and can only be removed; it must not hide the others.
+    pub async fn servers(&self) -> Result<Vec<std::result::Result<ServerInfo, String>>> {
         let mut all = vec![];
         for name in self.server_names().await? {
-            all.extend(self.server_entry(&name).await?.map(|entry| entry.info));
+            let content = self.server_content(&name).await?;
+            if !content.is_null() {
+                all.push(Entry::from_json(&name, &content).map(|entry| entry.info).ok_or(name));
+            }
         }
         Ok(all)
     }
@@ -141,6 +144,7 @@ impl Host {
             None => {}
         }
         (after.info.place, after.info.user) = (place, after.login.user());
+        // a new token is mostly the old one renewed, and the same records are behind it
         let secrets = |s: &ServerInfo| (s.place.address.clone(), s.place.mount.clone(), s.place.folder.clone(), s.user.clone());
         let are_others = secrets(&before.info) != secrets(&after.info);
         if are_others {

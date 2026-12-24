@@ -395,7 +395,7 @@ fn only_places_that_make_sense() {
 async fn only_server(host: &Host) -> ServerInfo {
     let mut all = host.servers().await.unwrap();
     assert_eq!(1, all.len(), "{all:?}");
-    all.remove(0)
+    all.remove(0).expect("not damaged")
 }
 
 /// Who the login is there, or why there is none.
@@ -468,8 +468,12 @@ async fn a_server_is_kept_with_its_login_and_no_program_gets_it() {
     // what the owner has spoiled there is not guessed, and can be removed
     page.post(path, json!({ "data": { "id": known.id, "address": "https://bao.example.com" } })).await.unwrap();
     assert!(matches!(host.log_in_at("acme").await, Err(Error::State(text)) if text.contains("damaged")));
+    host.add_server("beta", foreign.place(), token("made-up")).await.unwrap();
+    let all = host.servers().await.unwrap();
+    assert_eq!((2, &Err("acme".into())), (all.len(), &all[0]));
+    assert!(matches!(&all[1], Ok(beta) if beta.name == "beta"), "it does not hide the others");
     host.remove_server("acme").await.unwrap();
-    assert_eq!(Ok(vec![]), host.servers().await);
+    assert_eq!("beta", only_server(&host).await.name);
 
     let written = std::fs::read_to_string(store.data.history_file()).unwrap();
     assert!(!written.contains(PASSWORD), "no login in the history");
@@ -567,7 +571,10 @@ async fn permissions_go_with_the_secrets_behind_the_name() {
         assert!(all_lines(&host).iter().any(|e| e.kind == AccessKind::TakenBack && e.server == before && e.app == "/x/tool"));
         before = id().await;
     }
+    // a renewed token opens the same records
     allow(&before).await;
+    host.change_server("acme", Place { address: "https://bao2.example.com".into(), ..place.clone() }, Some(token("made-up-3"))).await.unwrap();
+    assert_eq!((before.clone(), 2), (id().await, host.permissions().len()));
     host.remove_server("acme").await.unwrap();
     assert_eq!(vec![""], servers());
     host.reload_rules().await.unwrap();
