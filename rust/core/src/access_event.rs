@@ -144,6 +144,10 @@ impl Reported {
             if mount == RULES_MOUNT && operation == "read" && (!failed || who == TRAY_USER) {
                 return None;
             }
+            let is_about = area == "metadata";
+            // the form of the OpenBao page sends all settings, whatever was changed there
+            let only = |of: &Value, name| of.as_object().is_some_and(|of| of.len() == 1 && of.contains_key(name));
+            let describes = only(&request["data"], "custom_metadata") && only(&request["data"]["custom_metadata"], "description");
             let names_only = matches!(operation, "list" | "help") || area != "data" && operation == "read";
             let response = &audit["response"];
             let kind = match operation {
@@ -156,7 +160,13 @@ impl Reported {
                 _ if matches!(area, "delete" | "destroy") => AccessKind::Delete,
                 _ => AccessKind::Write,
             };
-            (kind, who, record)
+            // the value stays when only these change
+            let what = match kind {
+                AccessKind::Write if is_about && describes => format!("{record} (description)"),
+                AccessKind::Write if is_about => format!("{record} (metadata)"),
+                _ => record,
+            };
+            (kind, who, what)
         } else {
             let change = matches!(operation, "create" | "update" | "delete" | "patch");
             let shown = if change { ADMIN.is_match(path) } else { path.starts_with("sys/storage/raft/snapshot") };
@@ -223,5 +233,9 @@ fn record_path(path: &str) -> Option<(&str, &str, String)> {
 
 /// A text a program gave, for one line of a window or the history: no line ends, no invisible signs, not endless.
 pub fn one_line(text: &str) -> String {
-    SPACES.replace_all(text, " ").trim().chars().take(300).collect()
+    all_in_one_line(text).chars().take(300).collect()
+}
+
+pub(crate) fn all_in_one_line(text: &str) -> String {
+    SPACES.replace_all(text, " ").trim().into()
 }

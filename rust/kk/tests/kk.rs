@@ -420,16 +420,16 @@ async fn changes_go_through_the_owner() {
     owner.change.lock().unwrap().replace(true);
 
     // import: one question about reading and one about storing; what asks every time is not read for a comparison
-    let old = kk.file(".env", "URL=https://x.example.com\nONE_TOKEN=fake-import-1\nSAME_TOKEN=fake-gitlab-token\n");
+    let old = kk.file(".env", "URL=https://x.example.com\n\n# the first one\nONE_TOKEN=fake-import-1\n# was fake-import-1 before\nSAME_TOKEN=fake-gitlab-token\n");
     owner.say(Answer::Once);
     let import = |to: &'static str, out: &'static str| [vec!["import", ".env", "--to", to], if out.is_empty() { vec![] } else { vec!["--out", out] }].concat();
     let output = kk.run(&import("web", "")).await;
-    has(&output, 0, &["SAME_TOKEN: already stored as acme/gitlab#value, shared", "ONE_TOKEN: stored as web/one-token", "asks every time: acme/jira-admin\n"]);
+    has(&output, 0, &["SAME_TOKEN: already stored as acme/gitlab#value, shared", "ONE_TOKEN: stored as web/one-token", "comments: 1 with a secret in them", "asks every time: acme/jira-admin\n"]);
     assert_eq!(vec!["acme/gitlab", "acme/jira-viewer", "made/by-click", "many/one", "many/two"], owner.question().records);
-    assert_eq!(vec!["new record: web/one-token#value"], owner.change_question());
+    assert_eq!(vec!["new record: web/one-token#value", "description of web/one-token: the first one"], owner.change_question());
     assert_eq!("fake-import-1", read(&page, "web/one-token").await);
     let written = std::fs::read_to_string(kk.folder.join("keyknock.env")).unwrap();
-    assert!(written.starts_with("# keyknock.env:") && written.ends_with("\n\nURL=https://x.example.com\nONE_TOKEN=kk:web/one-token\nSAME_TOKEN=kk:acme/gitlab\n"), "{written}");
+    assert!(written.starts_with("# keyknock.env:") && written.ends_with("\n\nURL=https://x.example.com\n\n# the first one\nONE_TOKEN=kk:web/one-token\n# was <secret> before\nSAME_TOKEN=kk:acme/gitlab\n") && !written.contains("fake-"), "{written}");
     assert!(old.exists());
     has(&kk.run(&import("web", "")).await, 2, &["already exists"]);
     // without a comparison nothing is shared, and a taken name is a problem
@@ -467,6 +467,28 @@ async fn changes_go_through_the_owner() {
     owner.no_question();
 
     has(&kk.run(&["list"]).await, 0, &["  acme/jira-viewer   password, url\n", "  acme/jira-admin   password   (asks the owner)", "  made/by-click   password, user\n", "Ask the owner for: acme/jira-admin"]);
+    // what the records are: from the comments of a project, one by one, or with the value
+    owner.changes.lock().unwrap().clear();
+    kk.file("about.env", "# ---- Many ----\n# The first of many\nKK_A=kk:many/one#password\nKK_B=kk:many/one#user # its user\nKK_C=kk:many/two\nKK_D=kk:many/none # not here\n");
+    has(&kk.run(&["describe", "--file", "about.env"]).await, 0, &["described many/one\n"]);
+    assert_eq!(vec!["description of many/one: The first of many; its user"], owner.change_question());
+    has(&kk.run(&["describe", "--file", "about.env"]).await, 0, &["nothing to do"]);
+    has(&kk.run(&["describe", "many/two", "The second"]).await, 0, &["described many/two\n"]);
+    has(&kk.run(&["list"]).await, 0, &["  many/one   password, user\n      The first of many; its user\n", "      The second\n"]);
+    has(&kk.run(&["vars", "--file", "many.env"]).await, 0, &["many/two", "The second"]);
+    has(&kk.run(&["describe", "many/two", ""]).await, 0, &["many/two has no description now"]);
+    has(&kk.run(&["describe", "many/none", "x"]).await, 2, &["there is no record many/none", "Nothing was changed."]);
+    has(&kk.run(&["describe", "many/one"]).await, 2, &["usage: kk describe"]);
+    // a comment that repeats a value is left out, and the values are stored
+    owner.changes.lock().unwrap().clear();
+    kk.file("keyknock.env", "KK_TEST_VALUE=kk:noted/one#url # see fake-from-env\nKK_TEST_OTHER=kk:noted/two # of a test\n");
+    has(&kk.with(&[("KK_TEST_VALUE", "fake-from-env"), ("KK_TEST_OTHER", "fake-other")], &["set", "--from-env", "KK_TEST_VALUE,KK_TEST_OTHER"]).await, 0, &["noted/one", "noted/two"]);
+    assert_eq!(vec!["new record: noted/one#url", "new record: noted/two#value", "description of noted/two: of a test"], owner.change_question());
+    owner.changes.lock().unwrap().clear();
+    has(&kk.with(&value, &["set", "made/described", "--from-env", "KK_TEST_VALUE", "--about", "Made by a test"]).await, 0, &["stored made/described#value"]);
+    assert_eq!(vec!["new record: made/described#value", "description of made/described: Made by a test"], owner.change_question());
+    has(&kk.with(&value, &["set", "--from-env", "KK_TEST_VALUE", "--about", "x"]).await, 2, &["--about describes one record"]);
+
     has(&kk.run(&["client", "set", "robot", "--read", "acme/gitlab"]).await, 0, &[]);
     has(&kk.run(&["client", "remove", "robot"]).await, 0, &["client robot removed"]);
     host.stop().await;

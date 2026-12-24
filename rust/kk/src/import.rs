@@ -1,6 +1,6 @@
 //! Moves the secrets of a project's .env file into records.
 
-use crate::{PROJECT_FILE, Result, change, door, options::Options, order, say, usage, waiting};
+use crate::{PROJECT_FILE, Result, Variable, change, descriptions, door, options::Options, order, say, usage, waiting};
 use keyknock_core::*;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -119,6 +119,7 @@ impl Plan {
     fn new(source: &str, to: &str, stored: &Stored) -> Plan {
         let (mut names, mut values) = (stored.names.clone(), stored.values.clone());
         let (mut changes, mut report, mut problems) = (vec![], vec![], vec![]);
+        let mut records: HashMap<String, SecretRef> = HashMap::new();
         let text = rewrite_env(source, |e| {
             let key = &e.key;
             if e.value.starts_with("encrypted:") {
@@ -131,6 +132,7 @@ impl Plan {
             }
             if let Some(same) = values.get(&e.value) {
                 report.push(format!("  {key}: already stored as {}#{}, shared", same.name, same.field));
+                records.insert(key.clone(), same.clone());
                 return Some(same.to_string());
             }
             let secret: SecretRef = match format!("{to}/{}", key.to_ascii_lowercase().replace('_', "-")).parse() {
@@ -147,11 +149,43 @@ impl Plan {
             report.push(format!("  {key}: stored as {}", secret.name));
             changes.push(Change::Set { secret: secret.to_string(), value: Zeroizing::new(e.value.clone()) });
             let line = secret.to_string();
+            records.insert(key.clone(), secret.clone());
             values.insert(e.value.clone(), secret);
             Some(line)
         });
+        let lines = parse_env(source);
+        // a comment may repeat a secret, or be a line with one that somebody has switched off
+        let off = source.lines().filter_map(|line| parse_env_line(line.trim().strip_prefix('#')?.trim_start_matches('#')));
+        let mut secrets: Vec<_> = lines.iter().cloned().chain(off).filter(|e| looks_secret(&e.key) && e.value.len() > 3).map(|e| e.value).collect();
+        secrets.retain(|value| !value.starts_with(SecretRef::SCHEME));
+        secrets.sort_by_key(|value| std::cmp::Reverse(value.len()));
+        let (text, count) = without_secrets(&text, &secrets);
+        if count > 0 {
+            report.push(format!("  comments: {count} with a secret in them, which is {TAKEN_OUT} in the new file"));
+        }
+        let described = lines.into_iter().filter(|e| !secrets.iter().any(|value| e.comment.contains(value.as_str())));
+        let described: Vec<Variable> = described.map(|e| (e.clone(), records.get(&e.key).cloned())).collect();
+        if !changes.is_empty() {
+            changes.extend(descriptions(&described));
+        }
         Plan { text: format!("{HEADER}{text}"), changes, report, problems }
     }
+}
+
+const TAKEN_OUT: &str = "<secret>";
+
+/// The new file gets committed, so its comments may not repeat a secret. Gives back how many did.
+fn without_secrets(text: &str, secrets: &[String]) -> (String, usize) {
+    let mut count = 0;
+    let lines = text.lines().map(|line| {
+        let comment = if line.trim_start().starts_with('#') { line.len() } else { parse_env_line(line).map_or(0, |e| e.comment.len()) };
+        let (kept, comment) = line.trim_end().split_at(line.trim_end().len().saturating_sub(comment));
+        let clean = secrets.iter().fold(comment.to_owned(), |text, secret| text.replace(secret.as_str(), TAKEN_OUT));
+        count += usize::from(clean != comment);
+        if clean == comment { line.to_owned() } else { format!("{kept}{clean}") }
+    });
+    let text = lines.collect::<Vec<_>>().join("\n") + "\n";
+    (text, count)
 }
 
 #[cfg(test)]
@@ -177,8 +211,22 @@ mod tests {
             plan.text
         );
         let set = |secret: &str, value: &str| Change::Set { secret: secret.into(), value: Zeroizing::new(value.into()) };
-        assert_eq!(vec![set("kk:acme/web/one-token", "fake-1"), set("kk:acme/web/two-token", "fake-2")], plan.changes);
+        let first = Change::Describe { record: "acme/web/one-token".into(), text: "first".into(), only_new: true };
+        assert_eq!(vec![set("kk:acme/web/one-token", "fake-1"), set("kk:acme/web/two-token", "fake-2"), first], plan.changes);
         assert!(plan.problems.is_empty() && !plan.report.join("").contains("fake-"));
+    }
+
+    #[test]
+    fn no_comment_takes_a_secret_along() {
+        let source = "# was fake-one before\nA_TOKEN=fake-one-longer  # not fake-one-longer, é\n#B_TOKEN=fake-off\n## export C_KEY=\"fake off\" # old\nURL=https://x.example.com # with fake-two\nD_KEY='fake-two'\n# PLAIN=5432\n# see kk:acme/x\nE_KEY=fake-one\n";
+        let plan = Plan::new(source, "acme/web", &stored(&[]));
+        assert_eq!(
+            format!("{HEADER}# was <secret> before\nA_TOKEN=kk:acme/web/a-token  # not <secret>, é\n#B_TOKEN=<secret>\n## export C_KEY=\"<secret>\" # old\nURL=https://x.example.com # with <secret>\nD_KEY=kk:acme/web/d-key\n# PLAIN=5432\n# see kk:acme/x\nE_KEY=kk:acme/web/e-key\n"),
+            plan.text
+        );
+        assert!(plan.report.iter().any(|line| line.contains("comments: 5 with a secret")), "{:?}", plan.report);
+        let described: Vec<_> = plan.changes.iter().filter(|c| matches!(c, Change::Describe { .. })).collect();
+        assert!(!format!("{described:?}").contains("fake"), "{described:?}");
     }
 
     #[test]

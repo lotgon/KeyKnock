@@ -61,6 +61,8 @@ ever seeing them.
 - `kk set <company/service#field> --from-env NAME --why "<reason>"` and `kk import` store secrets, `kk ask`
   and `kk client` change rules. The owner sees a window with the changes and allows or denies them; the
   command waits for the answer. Make related changes with one command, not with many windows.
+- Say what a record is: `--about "<service, account, what it may do>"` with `kk set` and `kk new`, or `kk describe <record> "<text>"`. `kk describe` alone
+  takes the comments of `keyknock.env` for the records that have none. Never write a secret value there.
 - A new token: `kk new claude-token <record> [--github owner/repository]`, only when the user asked for a new one. Never let
   the user paste a token into the chat.
 - When kk says a variable is missing, that the owner denied it or did not answer, or that the account

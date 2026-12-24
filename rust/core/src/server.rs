@@ -72,6 +72,9 @@ pub enum Problem {
     Other(u16),
 }
 
+/// An answer about one record is much smaller. More would only fill the memory of KeyKnock.
+const LARGEST_ANSWER: usize = 4 << 20;
+
 type Answered<T> = std::result::Result<T, Problem>;
 
 #[derive(Clone)]
@@ -159,13 +162,19 @@ impl Server {
         if let Some(body) = body {
             request = request.json(&body);
         }
-        let response = request.send().await.map_err(no_answer)?;
+        let mut response = request.send().await.map_err(no_answer)?;
         let status = response.status().as_u16();
         if (300..400).contains(&status) {
             let to = response.headers().get(LOCATION).and_then(|to| to.to_str().ok()).and_then(|to| Url::parse(to).ok());
             return Err(Problem::Moved(to.map_or("not named".into(), |to| to.origin().ascii_serialization())));
         }
-        let bytes = response.bytes().await.map_err(no_answer)?;
+        let mut bytes = vec![];
+        while let Some(more) = response.chunk().await.map_err(no_answer)? {
+            bytes.extend_from_slice(&more);
+            if bytes.len() > LARGEST_ANSWER {
+                return Err(Problem::NotOpenBao(status));
+            }
+        }
         match serde_json::from_slice(&bytes) {
             Ok(body @ Value::Object(_)) => Ok((status, body)),
             _ if status == 204 => Ok((status, Value::Null)),

@@ -30,19 +30,25 @@ In a project folder (keyknock.env lists the variables the project may use):
          Every variable: the record it comes from, set up here or missing, asks every time or not, its comment. No values.
 
 Records (every change waits for the owner's click in a KeyKnock window; --why "<text>" is shown there):
-  kk set <company/service[#field]> [--from-env NAME]
+  kk set <company/service[#field]> [--from-env NAME] [--about "<text>"]
          Stores a value: typed hidden, read from a pipe, or taken from the environment variable NAME
          (to move a secret from another tool that puts it there). Field "value" when no #field.
+         --about: the description of the record, see 'kk describe'.
   kk set --from-env NAME,NAME [--file keyknock.env]
          Stores these environment variables under the records keyknock.env names for them, with one question.
-  kk new claude-token|codex-token|token <company/service> [--github <owner/repository> [--github-secret NAME]]
+  kk new claude-token|codex-token|token <company/service> [--github <owner/repository> [--github-secret NAME]] [--about "<text>"]
          A new token that nobody has to see or copy. KeyKnock makes a Claude token with 'claude setup-token' and the owner
          authorizes in the browser; other tokens the owner pastes into the window. It is stored, and then copied to the
          GitHub Actions secret, if you name a repository. You get the name of the record, not the token.
-  kk list                               All records and their field names, no values.
+  kk list                               All records with their field names and descriptions, no values.
+  kk describe <company/service> "<text>"
+         What the record is and what for: which service, which account, what it may do. Shown in "kk list", in the question to the
+         owner and on the OpenBao page (Metadata). Up to 512 bytes, never a secret value. An empty text removes it.
+  kk describe [--file keyknock.env]
+         Gives the records of keyknock.env that have no description the comments of their variables, with one question.
   kk import <.env file> --to <company> [--out keyknock.env]
          Moves the secrets of a .env file into records <company>/<variable> and writes keyknock.env with the
-         same lines and comments. A value that is already stored is reused, whatever record holds it.
+         same lines and comments, which become the descriptions. A value that is already stored is reused, whatever record holds it.
   kk ask [add|remove <pattern>]         Records the owner must allow on every read: acme/jira-admin, */prod-*
                                         The rules are kept in OpenBao: the owner allows every change of them.
 
@@ -71,6 +77,7 @@ For AI agents, in any project:
   - Exit code 5 is a no: stop and tell the owner. Do not try again and do not look for another way.
   - Name a record by service and account, such as claude/personal/oauthToken, and look with "kk list" whether it is there
     already. Use a token that is there: make a new one only when the owner asked for a new one.
+  - Say what a new record is with --about: the service, the account, what it may do. The owner sees only names otherwise.
   - Write the variables of a project into its keyknock.env, one line each, no values:
       CLAUDE_CODE_OAUTH_TOKEN=kk:claude/personal/oauthToken  # reviews of pull requests
   - The first time in a project, add two lines to its CLAUDE.md or AGENTS.md: that its secrets are in KeyKnock, and that
@@ -154,8 +161,9 @@ async fn command(mut args: Vec<OsString>) -> Result<i32> {
         "run" => run(args).await,
         "vars" => vars(options(&["--as", "--file"])?).await,
         "import" => import::command(options(&["--to", "--out", "--why", "--as"])?).await,
-        "new" => new_token(options(&["--github", "--github-secret", "--why", "--as"])?).await,
-        "set" => set(options(&["--from-env", "--file", "--why", "--as"])?).await,
+        "new" => new_token(options(&["--github", "--github-secret", "--about", "--why", "--as"])?).await,
+        "set" => set(options(&["--from-env", "--file", "--about", "--why", "--as"])?).await,
+        "describe" => describe(options(&["--file", "--why", "--as"])?).await,
         "list" => list(options(&["--as"])?).await,
         "ask" => ask(options(&["--why", "--as"])?).await,
         "client" => client(options(&["--read", "--why", "--as"])?).await,
@@ -198,10 +206,10 @@ async fn waiting<T>(work: impl Future<Output = T>) -> T {
     }
 }
 
-/// Asks KeyKnock to make the changes. KeyKnock shows them to the owner and makes them itself after a click.
-async fn change(o: &Options, command: &str, changes: &[Change]) -> Result<()> {
+/// Asks KeyKnock to make the changes. KeyKnock shows them to the owner and makes them itself after a click. Returns the names of what was changed.
+async fn change(o: &Options, command: &str, changes: &[Change]) -> Result<Vec<String>> {
     match waiting(door()?.change(&order(o, command), changes)).await {
-        Ok(ChangeOutcome::Done(_)) => Ok(()),
+        Ok(ChangeOutcome::Done(names)) => Ok(names),
         Ok(ChangeOutcome::Refused(AccessKind::Denied)) => Err(refused("the owner denied it, nothing was changed")),
         Ok(ChangeOutcome::Refused(_)) => Err(refused("no answer from the owner, nothing was changed")),
         Err(x @ (Error::BadInput(_) | Error::BadRecordName(_))) => Err(usage(format!("{x}\nNothing was changed."))),
@@ -309,7 +317,7 @@ async fn vars(o: Options) -> Result<i32> {
             rows.push([line.key, "plain value in the file".into(), String::new(), line.comment]);
             continue;
         };
-        let check = checks.next().ok_or(Error::State("KeyKnock did not check every variable".into()))?;
+        let mut check = checks.next().ok_or(Error::State("KeyKnock did not check every variable".into()))?;
         let state = match check.state {
             VarState::Present if check.asks => "set up, asks every time",
             VarState::Present => "set up",
@@ -321,7 +329,7 @@ async fn vars(o: Options) -> Result<i32> {
         if matches!(check.state, VarState::MissingRecord | VarState::MissingField) && !missing.contains(&set) {
             missing.push(set);
         }
-        rows.push([line.key, short_name(&secret), state.into(), line.comment]);
+        rows.push([line.key, short_name(&secret), state.into(), if line.comment.is_empty() { std::mem::take(&mut check.about) } else { line.comment }]);
     }
     say(format!("{}, account '{}':\n", std::path::absolute(&file)?.display(), order.client));
     let [a, b, c] = [0, 1, 2].map(|i| rows.iter().map(|r| r[i].chars().count()).max().unwrap_or_default());
@@ -339,9 +347,12 @@ async fn vars(o: Options) -> Result<i32> {
 
 async fn set(o: Options) -> Result<i32> {
     if let (0, Some(names)) = (o.positional.len(), o.get("--from-env")) {
+        if o.get("--about").is_some() {
+            return Err(usage("--about describes one record: name it, or write comments into keyknock.env"));
+        }
         return set_from_project(&o, &split_list(names)).await;
     }
-    o.only(1, "usage: kk set <company/service[#field]> [--from-env NAME] | kk set --from-env NAME,NAME [--file keyknock.env]")?;
+    o.only(1, "usage: kk set <company/service[#field]> [--from-env NAME] [--about \"<text>\"] | kk set --from-env NAME,NAME [--file keyknock.env]")?;
     let secret: SecretRef = o.positional[0].parse()?;
     let name = full_name(&secret);
     let value = if let Some(variable) = o.get("--from-env") {
@@ -357,7 +368,11 @@ async fn set(o: Options) -> Result<i32> {
     if value.is_empty() {
         return Err(usage("empty value, nothing stored"));
     }
-    change(&o, "kk set", &[Change::Set { secret: name.clone(), value }]).await?;
+    let mut changes = vec![Change::Set { secret: name.clone(), value }];
+    if let Some(about) = o.get("--about") {
+        changes.push(Change::Describe { record: secret.name, text: about.into(), only_new: false });
+    }
+    change(&o, "kk set", &changes).await?;
     say(format!("stored {name}"));
     Ok(0)
 }
@@ -366,13 +381,17 @@ async fn set(o: Options) -> Result<i32> {
 async fn set_from_project(o: &Options, names: &[&str]) -> Result<i32> {
     let (file, variables) = project_file(o.get("--file"))?;
     let mut changes = vec![];
+    let mut described = vec![];
     let mut seen = HashSet::new();
     for name in names.iter().filter(|name| seen.insert(**name)) {
-        let secret = variables.iter().find(|(line, _)| line.key == **name).and_then(|(_, secret)| secret.as_ref());
+        let variable = variables.iter().find(|(line, _)| line.key == **name);
+        described.extend(variable.cloned());
+        let secret = variable.and_then(|(_, secret)| secret.as_ref());
         let secret = secret.ok_or_else(|| usage(format!("{} has no record for {name}, nothing stored", file.display())))?;
         let value = std::env::var(name).ok().filter(|v| !v.is_empty()).ok_or_else(|| usage(format!("no environment variable {name}, nothing stored")))?;
         changes.push(Change::Set { secret: full_name(secret), value: Zeroizing::new(value) });
     }
+    changes.extend(descriptions(&described));
     change(o, "kk set", &changes).await?;
     for c in &changes {
         if let Change::Set { secret, .. } = c {
@@ -382,9 +401,44 @@ async fn set_from_project(o: &Options, names: &[&str]) -> Result<i32> {
     Ok(0)
 }
 
+/// The comments of variables as descriptions for their records, where there is none yet.
+fn descriptions(variables: &[Variable]) -> Vec<Change> {
+    let mut comments: Vec<(&str, Vec<&str>)> = vec![];
+    for (line, secret) in variables {
+        let Some(secret) = secret else { continue };
+        match comments.iter_mut().find(|(record, _)| *record == secret.name) {
+            Some((_, all)) => all.push(&line.comment),
+            None => comments.push((&secret.name, vec![&line.comment])),
+        }
+    }
+    let described = comments.into_iter().map(|(record, all)| (record, description_from(&all))).filter(|(_, text)| !text.is_empty());
+    described.map(|(record, text)| Change::Describe { record: record.into(), text, only_new: true }).collect()
+}
+
+async fn describe(o: Options) -> Result<i32> {
+    match &o.words()[..] {
+        [] => {
+            let (file, variables) = project_file(o.get("--file"))?;
+            let changes = descriptions(&variables);
+            if changes.is_empty() {
+                return Err(usage(format!("{} has no comments for its records", file.display())));
+            }
+            let done = change(&o, "kk describe", &changes).await?;
+            say(if done.is_empty() { "nothing to do: the records that are here have descriptions".into() } else { format!("described {}", done.join(", ")) });
+        }
+        [record, text] if o.get("--file").is_none() => {
+            let record = record.parse::<SecretRef>()?.name;
+            change(&o, "kk describe", &[Change::Describe { record: record.clone(), text: text.to_string(), only_new: false }]).await?;
+            say(if text.trim().is_empty() { format!("{record} has no description now") } else { format!("described {record}") });
+        }
+        _ => return Err(usage("usage: kk describe <company/service> \"<text>\" | kk describe [--file keyknock.env]")),
+    }
+    Ok(0)
+}
+
 /// Has a token made. It goes from the service into the store and to GitHub; this program does not get it.
 async fn new_token(o: Options) -> Result<i32> {
-    const USAGE: &str = "usage: kk new claude-token|codex-token|token <company/service> [--github <owner/repository> [--github-secret NAME]] [--why \"<text>\"]";
+    const USAGE: &str = "usage: kk new claude-token|codex-token|token <company/service> [--github <owner/repository> [--github-secret NAME]] [--about \"<text>\"] [--why \"<text>\"]";
     o.only(2, USAGE)?;
     let kind = TokenKind::ALL.into_iter().find(|k| k.name() == o.positional[0]).ok_or_else(|| usage(USAGE))?;
     let github = match (o.get("--github"), o.get("--github-secret").or(kind.variable())) {
@@ -393,11 +447,14 @@ async fn new_token(o: Options) -> Result<i32> {
         (None, _) if o.get("--github-secret").is_some() => return Err(usage("--github-secret needs --github <owner/repository>")),
         (None, _) => None,
     };
-    let wanted = NewToken { kind, record: o.positional[1].clone(), github };
+    let wanted = NewToken { kind, record: o.positional[1].clone(), github, about: o.get("--about").unwrap_or_default().into() };
     match waiting(door()?.new_token(&order(&o, &format!("kk new {}", kind.name())), &wanted)).await? {
-        TokenOutcome::Made { record, not_copied } => {
+        TokenOutcome::Made { record, not_copied, not_described } => {
             say(format!("stored {record}"));
             say(format!("in keyknock.env: {}={}{record}", kind.variable().unwrap_or("<VARIABLE>"), SecretRef::SCHEME));
+            if let Some(problem) = not_described {
+                say(format!("the description was not written: {problem}\n  kk describe {} \"<text>\"", record.split('#').next().unwrap_or_default()));
+            }
             if let Some(problem) = not_copied {
                 return Err(Stop { code: 3, text: format!("the token is stored, but not copied to GitHub: {problem}\nDo not make another one for that: 'kk help' says how to copy a stored value.") });
             }
@@ -421,6 +478,9 @@ async fn list(o: Options) -> Result<i32> {
     }
     for r in records {
         say(format!("  {}   {}{}", r.name, r.fields.join(", "), if r.asks { "   (asks the owner)" } else { "" }));
+        if !r.about.is_empty() {
+            say(format!("      {}", r.about));
+        }
     }
     say(match &*rules {
         [] => "\nNo record asks the owner. Add a rule with: kk ask add <pattern>".into(),

@@ -1,7 +1,7 @@
 //! KEY=VALUE files: a project's old .env, or keyknock.env, the committed list of the variables a project may use,
 //! with record names instead of secret values.
 
-use crate::{Result, SecretRef};
+use crate::{Result, SecretRef, setup::LONGEST_DESCRIPTION};
 
 /// A variable with the comment that explains it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,7 +25,11 @@ pub fn parse_env(text: &str) -> Vec<EnvLine> {
     for raw in text.split('\n') {
         let line = clean(raw);
         if line.starts_with('#') {
-            comment.push(comment_text(line));
+            let text = comment_text(line);
+            // "---- Databases ----" is about more than the next variable
+            if !["--", "=="].iter().any(|line| text.starts_with(line)) {
+                comment.push(text);
+            }
             continue;
         }
         if let Some(mut e) = parse_env_line(line) {
@@ -78,6 +82,27 @@ pub fn rewrite_env(text: &str, mut replace: impl FnMut(&EnvLine) -> Option<Strin
         output.push('\n');
     }
     output.trim_end_matches('\n').to_owned() + "\n"
+}
+
+/// The description of a record from the comments of its variables: cut when it is too long, and empty when a comment looks like
+/// a line with a secret that somebody has switched off.
+pub fn description_from(comments: &[&str]) -> String {
+    let mut parts: Vec<&str> = vec![];
+    for comment in comments.iter().map(|c| c.trim()).filter(|c| !c.is_empty()) {
+        if !parts.contains(&comment) {
+            parts.push(comment);
+        }
+    }
+    let mut text = parts.join("; ");
+    let words = text.replace(" =", "=").replace("= ", "=");
+    if words.split_whitespace().filter_map(parse_env_line).any(|e| looks_secret(&e.key) && !e.value.is_empty() && !e.value.starts_with(SecretRef::SCHEME)) {
+        return String::new();
+    }
+    if text.len() > LONGEST_DESCRIPTION {
+        text.truncate(text.floor_char_boundary(LONGEST_DESCRIPTION - 3));
+        text += "...";
+    }
+    text
 }
 
 /// Lines whose value can not be moved safely. They are named by number only: such a line may be a part of a secret.

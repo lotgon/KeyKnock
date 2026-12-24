@@ -76,7 +76,7 @@ async fn the_door_gives_what_the_owner_allows() {
     let looked = door.check(&order(""), &names(&[viewer, admin, "acme/jira-viewer#user", "acme/none"])).await.unwrap();
     let states: Vec<_> = looked.iter().map(|c| (c.state, c.asks)).collect();
     assert_eq!(vec![(VarState::Present, false), (VarState::Present, true), (VarState::MissingField, false), (VarState::MissingRecord, false)], states);
-    let record = |name: &str, fields: &[&str], asks| RecordInfo { name: name.into(), fields: names(fields), asks };
+    let record = |name: &str, fields: &[&str], asks| RecordInfo { name: name.into(), fields: names(fields), asks, about: String::new() };
     let all = [record("acme/gitlab", &["value"], false), record("acme/jira-admin", &["password"], true), record("acme/jira-viewer", &["password", "url"], false), record("acme/prod-db", &["password"], true)];
     assert_eq!(all, *door.list(&order("")).await.unwrap());
     assert_eq!(names(&["acme/jira-admin", "*/prod-*"]), door.rules().await.unwrap());
@@ -429,5 +429,112 @@ async fn nobody_writes_or_reads_around_keyknock() {
     assert_eq!("fake-after", read(&page, "other/after-refusals").await);
     assert_eq!(200, page.health().await);
     assert!(owner.problems.lock().unwrap().is_empty());
+    host.stop().await;
+}
+
+fn describe(record: &str, text: &str, only_new: bool) -> Change {
+    Change::Describe { record: record.into(), text: text.into(), only_new }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_record_says_what_it_is_for() {
+    if no_bao() {
+        return;
+    }
+    let store = a_store().await;
+    let owner = &store.owner;
+    let host = store.start().await;
+    let page = store.page(&host).await;
+    write(&page, "acme/jira", "fake-jira").await;
+    // a store of an older KeyKnock: the right to describe is missing, and comes with the next start
+    let policy = page.get("sys/policies/acl/keyknock-tray").await.unwrap()["data"]["policy"].as_str().unwrap().to_owned();
+    let older: Vec<_> = policy.lines().filter(|l| !l.contains("secrets/metadata/")).collect();
+    assert_ne!(policy.lines().count(), older.len());
+    page.must(Method::PUT, "sys/policies/acl/keyknock-tray", Some(&json!({ "policy": older.join("\n") }))).await.unwrap();
+    host.stop().await;
+    let host = store.start().await;
+    let page = store.page(&host).await;
+    // what the owner noted on the page of OpenBao stays
+    page.post("secrets/metadata/acme/jira", json!({ "custom_metadata": { "until": "2027" } })).await.unwrap();
+    let door = Door::new(&store.data).unwrap();
+    let about = async |record: &str| door.list(&order("")).await.unwrap().into_iter().find(|r| r.name == record).unwrap().about;
+    let change = async |changes: &[Change]| door.change(&order("tidy up"), changes).await;
+
+    owner.change.lock().unwrap().replace(false);
+    assert_eq!(Ok(ChangeOutcome::Refused(AccessKind::Denied)), change(&[describe("acme/jira", "Jira", false)]).await);
+    assert_eq!(vec!["description of acme/jira: Jira"], owner.change_question());
+    assert_eq!("", about("acme/jira").await);
+
+    owner.change.lock().unwrap().replace(true);
+    let done = |records: &[&str]| Ok(ChangeOutcome::Done(names(records)));
+    assert_eq!(done(&["acme/jira"]), change(&[describe("acme/jira", " Jira of Acme,\n reads only, 5 € ", false)]).await);
+    owner.change_question();
+    assert_eq!("Jira of Acme, reads only, 5 €", about("acme/jira").await);
+    let notes = page.get("secrets/metadata/acme/jira").await.unwrap()["data"]["custom_metadata"].clone();
+    assert_eq!(json!({ "description": "Jira of Acme, reads only, 5 €", "until": "2027" }), notes);
+    let line = &all_lines(&host).into_iter().find(|l| l.kind == AccessKind::Write && l.program == "kk test").unwrap();
+    assert_eq!(("acme/jira (description)", "tidy up"), (&*line.secret, &*line.why));
+
+    // a new value keeps it, and the question about the record shows it
+    assert!(change(&[set("acme/jira", "fake-jira-2")]).await.is_ok());
+    owner.change_question();
+    let checked = door.check(&order(""), &names(&["acme/jira", "acme/none"])).await.unwrap();
+    assert_eq!(vec!["Jira of Acme, reads only, 5 €", ""], checked.iter().map(|c| &*c.about).collect::<Vec<_>>());
+    owner.first_is_fine.store(false, Ordering::SeqCst);
+    owner.say(Answer::Once);
+    same(values(&[("acme/jira#value", "fake-jira-2")]), door.read(&order(""), &names(&["acme/jira#value"])).await);
+    assert_eq!("Jira of Acme, reads only, 5 €", owner.question().about["acme/jira"]);
+
+    // the comments of a project fill only what is empty; a new record gets its own with the value
+    let order_of_project = [set("acme/wiki", "fake-wiki"), describe("acme/wiki", "Wiki", true), describe("acme/jira", "other words", true), describe("acme/none", "nothing there", true)];
+    assert_eq!(done(&["acme/wiki", "acme/wiki"]), change(&order_of_project).await);
+    assert_eq!(vec!["new record: acme/wiki#value", "description of acme/wiki: Wiki"], owner.change_question());
+    assert_eq!(done(&[]), change(&order_of_project[1..]).await);
+    assert!(owner.changes.lock().unwrap().is_empty());
+
+    // both texts are shown when one takes the place of the other, and an empty one removes it
+    assert_eq!(done(&["acme/wiki"]), change(&[describe("acme/wiki", "Wiki, admin", false)]).await);
+    assert_eq!(vec!["no more the description of acme/wiki: Wiki", "description of acme/wiki: Wiki, admin"], owner.change_question());
+    assert_eq!(done(&["acme/jira"]), change(&[describe("acme/jira", "", false)]).await);
+    owner.change_question();
+    assert_eq!("", about("acme/jira").await);
+    assert_eq!("2027", page.get("secrets/metadata/acme/jira").await.unwrap()["data"]["custom_metadata"]["until"]);
+
+    // what the owner writes on the page while the question is open stays
+    let on_page = async |text: &str| drop(page.post("secrets/metadata/acme/jira", json!({ "custom_metadata": { "description": text } })).await.unwrap());
+    let changed = while_open(owner, &door, describe("acme/jira", "of a project", true), on_page("of the owner")).await;
+    assert_eq!(done(&[]), changed);
+    let changed = while_open(owner, &door, describe("acme/jira", "x", false), on_page("newer")).await;
+    assert!(matches!(changed, Err(Error::State(text)) if text.contains("meanwhile")));
+    assert_eq!("newer", about("acme/jira").await);
+    owner.changes.lock().unwrap().clear();
+    // other settings of a record are not called a description, not even when the page sends it with them
+    for settings in [json!({ "max_versions": 7 }), json!({ "max_versions": 8, "custom_metadata": { "description": "newer" } }), json!({ "custom_metadata": { "description": "newer", "until": "2028" } })] {
+        page.post("secrets/metadata/acme/jira", settings).await.unwrap();
+        assert_eq!("acme/jira (metadata)", all_lines(&host).into_iter().find(|l| l.kind == AccessKind::Write).unwrap().secret);
+    }
+
+    // nothing of this can be meant, so nobody is asked
+    let long = "é".repeat(257);
+    for bad in [
+        vec![describe("acme/none", "x", false)],
+        vec![describe("acme", "x", false)],
+        vec![describe("acme/jira", &long, false)],
+        vec![describe("acme/jira", "a", false), describe("acme/jira", "b", false)],
+        vec![set("acme/new", "fake-secret"), describe("acme/new", "the value is fake-secret", false)],
+    ] {
+        let text = change(&bad).await.unwrap_err().to_string();
+        assert!(!text.contains("fake-secret"), "{text}");
+    }
+    assert!(owner.changes.lock().unwrap().is_empty());
+    // the longest one that fits
+    assert!(change(&[describe("acme/jira", &long[2..], false)]).await.is_ok());
+
+    // no program can write one by itself
+    let body = json!({ "custom_metadata": { "description": "x" } });
+    for bao in [store.login("default").await, store.tray().await] {
+        assert!(bao.must(Method::PATCH, "secrets/metadata/acme/wiki", Some(&body)).await.is_err());
+    }
+    assert_eq!("Wiki, admin", about("acme/wiki").await);
     host.stop().await;
 }

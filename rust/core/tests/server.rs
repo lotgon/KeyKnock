@@ -179,9 +179,9 @@ async fn says_what_it_knows_before_a_read() {
     assert_eq!(Err(Problem::Missing), looks.fields("nothing").await);
 
     // names that look different in a URL
-    owner.post("team/data/B%C3%BCro%20%2B1/jira", json!({ "data": { "token": "made-up-2" } })).await.unwrap();
-    owner.post("sys/policies/acl/office", json!({ "policy": "path \"team/data/Büro +1/*\" { capabilities = [\"read\"] }" })).await.unwrap();
-    let office = Server::new(Place { folder: "Büro +1".into(), ..foreign.place() }).unwrap();
+    owner.post("team/data/Caf%C3%A9%20%2B1/jira", json!({ "data": { "token": "made-up-2" } })).await.unwrap();
+    owner.post("sys/policies/acl/office", json!({ "policy": "path \"team/data/Café +1/*\" { capabilities = [\"read\"] }" })).await.unwrap();
+    let office = Server::new(Place { folder: "Café +1".into(), ..foreign.place() }).unwrap();
     let office = office.login(&token(&new_token(&owner, json!({ "policies": ["office"] })).await)).await.unwrap();
     assert_eq!(Ok(Some(true)), office.may_read("jira").await);
     assert_eq!(Ok(Some(Kv::V2)), office.kv("jira").await);
@@ -337,6 +337,29 @@ async fn a_login_does_not_follow_to_another_address() {
         assert_eq!(Problem::Moved(format!("http://127.0.0.1:{elsewhere}")), problem(&server, &login).await);
     }
     assert_eq!("", *heard.lock().unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_without_an_end_is_cut_off() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (sent, all) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let _ = stream.read(&mut [0; 65536]);
+        let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1000000000\r\n\r\n");
+        let part = [b' '; 65536];
+        let mut count = 0;
+        while count < 1_000_000_000 && stream.write_all(&part).is_ok() {
+            count += part.len();
+        }
+        sent.send(count).unwrap();
+    });
+    let server = Server::new(Place { address: format!("http://127.0.0.1:{port}"), mount: "team".into(), ..Place::default() }).unwrap();
+    assert_eq!(Err(Problem::NotOpenBao(200)), server.state().await);
+    let count = all.recv_timeout(Duration::from_secs(20)).unwrap();
+    assert!(count < 100_000_000, "{count}");
 }
 
 #[test]

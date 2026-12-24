@@ -82,6 +82,9 @@ pub struct VarCheck {
     pub state: VarState,
     /// An ask rule matches: the owner is asked on every read.
     pub asks: bool,
+    /// The description of the record, or empty.
+    #[serde(default)]
+    pub about: String,
 }
 
 /// A record without its values.
@@ -92,6 +95,9 @@ pub struct RecordInfo {
     pub fields: Vec<String>,
     /// An ask rule matches: the owner is asked on every read.
     pub asks: bool,
+    /// Its description, or empty.
+    #[serde(default)]
+    pub about: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -258,15 +264,16 @@ impl Host {
         for secret in secrets {
             let secret: SecretRef = secret.parse()?;
             if !known.contains_key(&secret.name) {
-                known.insert(secret.name.clone(), setup::fields(bao, &secret.name).await?);
+                known.insert(secret.name.clone(), setup::look(bao, &secret.name).await?);
             }
-            let state = match &known[&secret.name] {
+            let (fields, about) = &known[&secret.name];
+            let state = match fields {
                 Fields::NotAllowed => VarState::NotAllowed,
                 Fields::Missing => VarState::MissingRecord,
                 Fields::Names(names) if names.contains(&secret.field) => VarState::Present,
                 Fields::Names(_) => VarState::MissingField,
             };
-            result.push(VarCheck { state, asks: self.asks_every_time(&secret.name).await });
+            result.push(VarCheck { state, asks: self.asks_every_time(&secret.name).await, about: about.clone() });
         }
         Ok(result)
     }
@@ -275,9 +282,9 @@ impl Host {
         let mut result = vec![];
         for name in setup::list_secrets(bao).await? {
             // the owner can make any name on the OpenBao page, and an odd one would be a path to something else
-            let fields = if name.parse::<SecretRef>().is_ok() { setup::fields(bao, &name).await? } else { Fields::Missing };
+            let (fields, about) = if name.parse::<SecretRef>().is_ok() { setup::look(bao, &name).await? } else { (Fields::Missing, String::new()) };
             let fields = if let Fields::Names(fields) = fields { fields } else { vec![] };
-            result.push(RecordInfo { asks: self.asks_every_time(&name).await, name, fields });
+            result.push(RecordInfo { asks: self.asks_every_time(&name).await, name, fields, about });
         }
         Ok(result)
     }

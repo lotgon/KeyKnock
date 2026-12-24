@@ -66,6 +66,8 @@ Written C:\work\project-a\keyknock.env (no values inside: commit it, it is the p
   secret has an unusual name, store it with `kk set` and write `NAME=kk:company/service#field` yourself.
 - A value with several lines (a private key) or with escaped quotes stops the import, and nothing is changed. Store it
   through a pipe, `Get-Content key.pem -Raw | kk set acme/deploy-key`, take it out of `.env` and import the rest.
+- Comments are copied, because they explain the variables. A secret of the same file in a comment, or a line with a secret that is
+  switched off (`# OLD_TOKEN=...`), becomes `<secret>`. Look through the comments before you commit the file all the same.
 - The import names each record after its variable (`acme/jira-password`). Tidy up where you like: store
   the value under a better name (`kk set acme/jira-viewer#password`), change the line in
   `keyknock.env`, and delete the old record on the OpenBao page.

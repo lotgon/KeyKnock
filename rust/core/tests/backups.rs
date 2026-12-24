@@ -169,6 +169,7 @@ async fn every_backup_brings_a_copy_that_opens_without_keyknock() {
 
     // a record with a question is in it too, and nobody is asked: the phrase was the answer
     let typed = format!(" {}", store.phrase.to_uppercase());
+    page.post("secrets/metadata/acme/jira", json!({ "custom_metadata": { "description": "Jira of Acme" } })).await.unwrap();
     let (done, stolen) = with_a_thief(&store, "acme/jira#password", host.switch_on_readable(&typed)).await;
     done.unwrap();
     assert_eq!(BTreeSet::from(["500".to_owned()]), stolen);
@@ -178,6 +179,7 @@ async fn every_backup_brings_a_copy_that_opens_without_keyknock() {
     let first = text(&made[0], &store.phrase).unwrap();
     assert!(first.contains(&"acme/jira#Password=fake-jira-pass".into()));
     assert!(first.contains(&"acme/prod-db#key=fake-line-1\nfake-line-2".into()));
+    assert!(first.iter().any(|line| line.starts_with("acme/jira#Notes=Jira of Acme\n\nKeyKnock: acme/jira")), "{first:?}");
 
     // nothing readable stays behind, and no value or phrase is in the files KeyKnock writes
     assert!(!store.data.root().join("restore-check").exists());

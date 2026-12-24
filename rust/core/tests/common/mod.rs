@@ -27,6 +27,7 @@ pub struct Asked {
     pub chain: String,
     pub program: String,
     pub records: Vec<String>,
+    pub about: BTreeMap<String, String>,
     pub every_time: bool,
     pub may_remember: bool,
 }
@@ -84,6 +85,7 @@ impl Ui for Owner {
             chain: q.event.chain.clone(),
             program: q.event.program.clone(),
             records: q.records.clone(),
+            about: q.about.clone(),
             every_time: q.every_time,
             may_remember: q.may_remember,
         });

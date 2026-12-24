@@ -221,6 +221,9 @@ impl Window for Ask {
         let app = texts::app_name(&e.app);
         if let [record] = &records[..] {
             head(ui, e, &format!("Read {record}?"));
+            if let Some(about) = question.about.get(record) {
+                look::hint(ui, about);
+            }
         } else {
             head(ui, e, &format!("Read {} secrets?", records.len()));
             // every name can be reached: the list scrolls when it is long
@@ -228,6 +231,9 @@ impl Window for Ask {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 for record in records {
                     ui.label(record);
+                    if let Some(about) = question.about.get(record) {
+                        look::hint(ui, about);
+                    }
                 }
             });
         }
@@ -382,6 +388,10 @@ impl AskToken {
             Ok(record) if q.records.contains(&record.name) => look::notable(ui, "There is such a record already. A new token replaces the old one in it."),
             Ok(_) => {}
         }
+        if !q.wanted.about.is_empty() {
+            let is_there = record.as_ref().is_ok_and(|record| q.records.contains(&record.name));
+            look::hint(ui, format!("Description{}: {}", if is_there { ", if it has none" } else { "" }, q.wanted.about));
+        }
         if kind.is_pasted() {
             stay(look::wide_field(ui, "The token", &mut self.value, true));
             let begin = || q.is_begun.store(true, Ordering::Relaxed);
@@ -459,13 +469,16 @@ impl AskToken {
             ui.ctx().copy_text(String::new()); // it was copied to get here, and is not needed there any more
         }
         match stage {
-            Stage::Made { record, not_copied } => {
+            Stage::Made { record, not_copied, not_described } => {
                 ui.heading("The token is saved");
                 ui.label(format!("In KeyKnock as {record}."));
                 match (&self.question.wanted.github, not_copied) {
                     (_, Some(problem)) => look::problem(ui, format!("It was not copied to GitHub. {problem}")),
                     (Some(to), None) => _ = ui.label(format!("Copied to: {to}.")),
                     (None, None) => {}
+                }
+                if let Some(problem) = not_described {
+                    look::notable(ui, format!("The description was not written: {problem}."));
                 }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {

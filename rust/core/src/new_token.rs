@@ -104,13 +104,16 @@ pub struct NewToken {
     /// Such as "claude/ultraPersonal/oauthToken".
     pub record: String,
     pub github: Option<GitHubSecret>,
+    /// The description of the record, or empty. One that is there already stays.
+    #[serde(default)]
+    pub about: String,
 }
 
 /// What came of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TokenOutcome {
     /// It is in the store. The owner may have chosen another record than the program.
-    Made { record: String, not_copied: Option<String> },
+    Made { record: String, not_copied: Option<String>, not_described: Option<String> },
     /// Denied, stopped or no answer. There is no new token.
     Refused(AccessKind),
 }
@@ -124,7 +127,7 @@ pub enum Stage {
     Browser,
     Saving,
     Copying,
-    Made { record: String, not_copied: Option<String> },
+    Made { record: String, not_copied: Option<String>, not_described: Option<String> },
     Failed(String),
 }
 
@@ -179,6 +182,7 @@ impl Host {
     pub(crate) async fn make_token(self: &Arc<Self>, order: &Order, wanted: NewToken, caller: &Caller, gone: CancellationToken) -> Result<TokenOutcome> {
         let arrived = Instant::now();
         let secret: SecretRef = wanted.record.parse()?;
+        let wanted = NewToken { about: setup::check_description(&wanted.about)?, ..wanted };
         if let Some(github) = &wanted.github {
             github.check()?;
         }
@@ -264,6 +268,11 @@ impl Host {
             };
             stage.send_replace(Stage::Saving);
             self.save_token(&e, &secret, &token).await.map_err(|x| Error::State(format!("The new token could not be saved, so it is lost. End it on the page of the service. {x}")))?;
+            // the token is safe, so this may not look like a failure of the whole
+            let not_described = self.describe_token(&e, &secret.name, &wanted.about).await.unwrap_or_else(|x| {
+                log::error("The new token has no description", &x);
+                Some(x.to_string())
+            });
             let not_copied = match &github {
                 Some((gh, to, _)) => {
                     stage.send_replace(Stage::Copying);
@@ -271,15 +280,15 @@ impl Host {
                 }
                 None => None,
             };
-            Ok(TokenOutcome::Made { record: secret.to_string()[SecretRef::SCHEME.len()..].into(), not_copied: not_copied.map(|x| x.to_string()) })
+            Ok(TokenOutcome::Made { record: secret.to_string()[SecretRef::SCHEME.len()..].into(), not_copied: not_copied.map(|x| x.to_string()), not_described })
         };
         let outcome: Result<TokenOutcome> = work.await;
         match &outcome {
-            Ok(TokenOutcome::Made { record, not_copied }) => {
+            Ok(made @ TokenOutcome::Made { record, not_copied, not_described }) => {
                 log::info(&format!("A new token is in {record}"));
-                stage.send_replace(Stage::Made { record: record.clone(), not_copied: not_copied.clone() });
+                stage.send_replace(Stage::Made { record: record.clone(), not_copied: not_copied.clone(), not_described: not_described.clone() });
                 if let Some(pasting) = &mut pasting {
-                    **pasting = Some(Pasted { wanted, outcome: TokenOutcome::Made { record: record.clone(), not_copied: not_copied.clone() }, at: Instant::now() });
+                    **pasting = Some(Pasted { wanted, outcome: made.clone(), at: Instant::now() });
                 }
             }
             Ok(TokenOutcome::Refused(_)) => {}
@@ -289,6 +298,17 @@ impl Host {
             }
         }
         outcome
+    }
+
+    /// Only where there is none: the window does not show the old text. Gives back why it was not written.
+    async fn describe_token(&self, e: &AccessEvent, record: &str, text: &str) -> Result<Option<String>> {
+        if text.is_empty() {
+            return Ok(None);
+        }
+        let about = Change::Describe { record: record.into(), text: text.into(), only_new: true };
+        self.carry(e, self.plan(vec![about]).await?).await?;
+        let (_, now) = self.tray(|bao| async move { setup::look(&bao, record).await }).await?;
+        Ok((now != text).then(|| "the record had a description already, and it stays".into()))
     }
 
     /// OpenBao may just be starting again, and a token is shown only once.
