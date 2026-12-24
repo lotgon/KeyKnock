@@ -6,6 +6,7 @@ use common::*;
 use keyknock_core::*;
 use std::path::PathBuf;
 use std::time::Duration;
+use zeroize::Zeroizing;
 
 const TOKEN: &str = "sk-ant-oat01-fake0fake1fake2fake3fake4fake5fake6fake7fake8fake9fake0fake1fake2fake3fake4fake5fake6fake7fakeAA";
 
@@ -101,7 +102,13 @@ async fn a_token_goes_into_the_store_and_then_to_github() {
 
     // once more, into the same record; and a pasted one
     assert_eq!(made(business), door.new_token(&order(), &wanted(TokenKind::Claude, Some("other"))).await.unwrap());
-    assert!(store.owner.tokens.lock().unwrap().remove(0).replaces_copy);
+    let asked = store.owner.tokens.lock().unwrap().remove(0);
+    assert!(asked.replaces_copy && asked.copier.contains("gh"), "{asked:?}");
+    // and without a copy: the note is not about this token any more
+    yes(&store, business, "");
+    assert_eq!(made(business), door.new_token(&order(), &wanted(TokenKind::Claude, None)).await.unwrap());
+    assert_eq!("nowhere", read(&page, "claude/business/oauthToken#copied_to").await);
+    store.owner.tokens.lock().unwrap().clear();
     yes(&store, "codex/oauthToken", "fake-codex");
     assert_eq!(made("codex/oauthToken"), door.new_token(&order(), &wanted(TokenKind::Codex, None)).await.unwrap());
     assert_eq!(("fake-codex".into(), ""), (read(&page, "codex/oauthToken").await, &*store.owner.tokens.lock().unwrap()[0].maker));
@@ -172,4 +179,40 @@ async fn a_program_that_fails_is_said() {
         assert!(text.contains("no rights") && store.owner.tokens.lock().unwrap().is_empty(), "{text}");
         host.stop().await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pasted_token_is_not_lost() {
+    if no_bao() {
+        return;
+    }
+    let store = store_with(HANG, FAIL).await;
+    let host = store.start().await;
+    let door = Door::new(&store.data).unwrap();
+    *store.owner.keep_tokens.lock().unwrap() = true;
+    let asker = Door::new(&store.data).unwrap();
+    let waiting = tokio::spawn(async move { asker.new_token(&order(), &wanted(TokenKind::Codex, None)).await });
+    let reply = loop {
+        if let Some(reply) = store.owner.open_tokens.lock().unwrap().pop() {
+            break reply;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    // the owner is on the page where the token is made; the program that asked ends, and another one wants a change
+    waiting.abort();
+    store.owner.change.lock().unwrap().replace(true);
+    tokio::time::timeout(Duration::from_secs(20), door.change(&order(), &[Change::AskAdd("*/prod-*".into())])).await.expect("not held up").unwrap();
+
+    // OpenBao ends just when the owner answers
+    let before = host.bao_pid();
+    let pid = before.to_string();
+    let (program, args) = if cfg!(windows) { ("taskkill", ["/F", "/PID", &pid]) } else { ("kill", ["-s", "KILL", &pid]) };
+    assert!(std::process::Command::new(program).args(args).output().unwrap().status.success());
+    reply.send(Some(TokenAnswer { record: "codex/oauthToken".into(), value: Zeroizing::new("fake-codex".into()) }));
+    let mut stage = store.owner.tokens.lock().unwrap().remove(0).stage;
+    tokio::time::timeout(Duration::from_secs(60), stage.wait_for(|stage| matches!(stage, Stage::Made { .. } | Stage::Failed(_)))).await.unwrap().unwrap();
+    assert_eq!(Stage::Made { record: "codex/oauthToken".into(), not_copied: None }, *stage.borrow());
+    assert_ne!(before, host.bao_pid());
+    assert_eq!("fake-codex", read(&store.page(&host).await, "codex/oauthToken").await);
+    host.stop().await;
 }

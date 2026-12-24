@@ -251,6 +251,8 @@ pub struct AskToken {
     record: String,
     /// A token that is pasted.
     value: Zeroizing<String>,
+    /// The owner makes one on its page now, or has pasted it.
+    is_begun: bool,
     problem: String,
     clock: Clock,
 }
@@ -267,7 +269,7 @@ impl AskToken {
     pub fn new(mut question: TokenQuestion, seconds: u64) -> AskToken {
         // the question itself keeps a closed one
         let reply = std::mem::replace(&mut question.reply, keyknock_core::Reply::new().0);
-        AskToken { record: question.wanted.record.clone(), question, reply: Some(reply), value: Default::default(), problem: String::new(), clock: Clock::new(seconds) }
+        AskToken { record: question.wanted.record.clone(), question, reply: Some(reply), value: Default::default(), is_begun: false, problem: String::new(), clock: Clock::new(seconds) }
     }
 
     pub fn title(question: &TokenQuestion) -> String {
@@ -284,7 +286,9 @@ impl AskToken {
         ui.heading(if kind.is_pasted() { format!("Save a new {name}?") } else { format!("Make a new {name}?") });
         ui.label(texts::who_asks(&q.event));
         ui.add_space(4.0);
-        ui.horizontal(|ui| look::field(ui, "Save it as", &mut self.record, 320.0));
+        // Enter in a field takes the focus away, and the next one would be for "Deny"
+        let stay = |(edit, entered): (egui::Response, bool)| if entered { edit.request_focus() };
+        ui.horizontal(|ui| stay(look::field(ui, "Save it as", &mut self.record, 320.0)));
         let record = self.record.trim().parse::<SecretRef>();
         match &record {
             Err(_) => look::problem(ui, "A name is like claude/personal/oauthToken: letters, digits, \"-\", \"_\" and \".\", with \"/\" between."),
@@ -293,12 +297,15 @@ impl AskToken {
         }
         if let Some(to) = &q.wanted.github {
             ui.add(egui::Label::new(format!("Then a copy goes to: {to}{}", if q.replaces_copy { ", in place of the one there" } else { "" })).wrap());
+            look::hint(ui, format!("Taken there by {}", q.copier));
         }
         if kind.is_pasted() {
-            ui.horizontal(|ui| look::hidden_field(ui, "The token", &mut self.value, 320.0));
+            ui.horizontal(|ui| stay(look::hidden_field(ui, "The token", &mut self.value, 320.0)));
+            self.is_begun |= !self.value.is_empty();
             if let Some(page) = kind.page()
                 && ui.button("Open the page where it is made").clicked()
             {
+                self.is_begun = true;
                 std::thread::spawn(move || webbrowser::open(page));
             }
         }
@@ -325,14 +332,15 @@ impl AskToken {
                 self.problem = "Paste the token first.".into();
                 return true;
             }
+            Some(true) if kind.is_pasted() && self.value.trim().contains(char::is_whitespace) => {
+                self.problem = "There are spaces or line breaks in the middle of this, so it is not a token as its page shows it.".into();
+                return true;
+            }
             Some(_) => {}
         }
         closed(ui.ctx());
         let answer = (chosen == Some(true)).then(|| TokenAnswer { record: self.record.trim().into(), value: Zeroizing::new(self.value.trim().into()) });
         let is_yes = answer.is_some();
-        if is_yes && kind.is_pasted() {
-            ui.ctx().copy_text(String::new()); // it was copied to get here
-        }
         self.value = Default::default();
         self.reply.take().expect("not answered yet").send(answer);
         is_yes
@@ -354,6 +362,9 @@ impl AskToken {
         };
         match stage {
             Stage::Made { record, not_copied } => {
+                if std::mem::take(&mut self.is_begun) {
+                    ui.ctx().copy_text(String::new()); // it was copied to get here, and is not needed there any more
+                }
                 ui.heading("The token is saved");
                 ui.label(format!("In KeyKnock as {record}."));
                 match (&self.question.wanted.github, not_copied) {
@@ -403,8 +414,8 @@ impl Window for AskToken {
         self.reply.as_ref().is_some_and(|r| r.is_closed())
     }
 
-    fn is_answered(&self) -> bool {
-        self.reply.is_none()
+    fn is_in_use(&self) -> bool {
+        self.reply.is_none() || self.is_begun
     }
 
     fn show(&mut self, ui: &mut Ui) -> bool {

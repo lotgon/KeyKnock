@@ -101,8 +101,8 @@ windows and back (a window never waits), one file for every window. `system.rs` 
   - A read of several records: permissions that cover some of them are looked at again after the owner has answered about the others.
 - **A new token** (issue 52; `core/src/new_token.rs`, `terminal.rs`, `AskToken` in `question.rs`). `kk new` asks through the door (`/new`). KeyKnock looks first whether it can
   work (the programs are there, GitHub CLI may write to the repository), then asks, and the same window shows how the work goes; "Stop" or closing it ends it while the browser is
-  open. The lock of the changes is held during the question only. For Claude it runs `claude setup-token` in a hidden terminal (ConPTY, `portable-pty`) of 1000 columns and
-  takes the token from the screen as `vt100` draws it, only when it stands alone on a line: a part of a broken one must not be saved. Tried with Claude Code 2.1.170:
+  open. The lock of the changes is held during the question only; a question for a token that is pasted does not take it and does not give way, because the owner makes the token meanwhile. For Claude it runs `claude setup-token` in a hidden terminal (ConPTY, `portable-pty`) of 1000 columns and
+  takes the token from the screen as `vt100` draws it, only when it stands alone on a line and the text after it is there: a part of a broken one must not be saved. Tried with Claude Code 2.1.170:
   without a terminal around it, it starts, opens the browser and waits; the end was seen in its source text only. The token is saved first and then goes to
   `gh secret set` through its input. The copy is a "read" line in the history, and `copied_to` beside the token says where it is. If the copy fails, the token stays and the command
   says so (exit code 3). A program chooses a kind and a record; it can give neither a command nor an address of a page. Codex has no command that makes a token (0.171.0): the

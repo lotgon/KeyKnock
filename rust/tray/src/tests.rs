@@ -182,7 +182,7 @@ fn ask_token(kind: TokenKind) -> Token {
     let github = Some(GitHubSecret { repository: "acme/shop".into(), name: "CLAUDE_TOKEN".into() });
     let wanted = NewToken { kind, record: "claude/personal/oauthToken".into(), github };
     let (event, records) = (event("claude.exe"), vec!["claude/old".into()]);
-    let question = TokenQuestion { event, wanted, maker: "claude.exe (signed by Example)".into(), records, replaces_copy: true, waits: Waits::default(), reply, stage: seen, stop: stop.clone() };
+    let question = TokenQuestion { event, wanted, maker: "claude.exe (signed by Example)".into(), copier: "gh.exe (signed by Example)".into(), records, replaces_copy: true, waits: Waits::default(), reply, stage: seen, stop: stop.clone() };
     let mut screen = Screen::new(AskToken::new(question, 0));
     std::thread::sleep(A_WHILE);
     screen.steps();
@@ -193,6 +193,7 @@ fn ask_token(kind: TokenKind) -> Token {
 fn a_new_token_is_named_by_the_owner_and_never_shown() {
     let Token { mut screen, mut answer, stage, stop } = ask_token(TokenKind::Claude);
     assert!(screen.has("Make a new Claude token?") && screen.has("A new record") && screen.has("GitHub secret CLAUDE_TOKEN of acme/shop, in place of the one there"));
+    assert!(screen.has("Taken there by gh.exe (signed by Example)"));
     screen.fill("Save it as", "no name");
     screen.press("Create");
     assert!(screen.has("A name is like") && matches!(answer.try_recv(), Err(TryRecvError::Empty)));
@@ -238,10 +239,26 @@ fn a_pasted_token_does_not_show() {
     assert!(screen.has("Save a new Codex token?") && screen.has("Open the page where it is made"));
     screen.press("Save");
     assert!(screen.has("Paste the token first.") && screen.is_open());
-    screen.0.get_by_role_and_label(egui::Role::PasswordInput, "The token").focus();
-    screen.steps();
-    screen.0.get_by_role_and_label(egui::Role::PasswordInput, "The token").type_text(" fake-codex ");
-    screen.steps();
+    let field = |screen: &mut Screen, text: &str| {
+        let field = screen.0.get_by_role_and_label(egui::Role::PasswordInput, "The token");
+        field.focus();
+        field.type_text(text);
+        screen.steps();
+    };
+    field(&mut screen, " fake codex ");
+    screen.press("Save");
+    assert!(screen.is_open() && screen.has("spaces or line breaks"));
+    // Enter, twice, is not "Deny"
+    field(&mut screen, "");
+    for _ in 0..2 {
+        screen.0.key_press(egui::Key::Enter);
+        screen.steps();
+    }
+    assert!(screen.is_open() && matches!(answer.try_recv(), Err(TryRecvError::Empty)));
+    drop(screen);
+
+    let Token { mut screen, mut answer, stage: _stage, .. } = ask_token(TokenKind::Codex);
+    field(&mut screen, " fake-codex ");
     assert!(!screen.has("fake-codex"));
     screen.press("Save");
     let answer = answer.try_recv().unwrap().unwrap();

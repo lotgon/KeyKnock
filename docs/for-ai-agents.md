@@ -20,11 +20,12 @@ kk new claude-token claude/personal/oauthToken --github <owner/repository> --why
    with the account that the record is for.
 3. KeyKnock saves the token in the store, and only then copies it into the GitHub Actions secret `CLAUDE_CODE_OAUTH_TOKEN`
    (another name: `--github-secret`). For that [GitHub CLI](https://cli.github.com) has to be logged in.
-4. The command prints the name of the record and never the token. The field `copied_to` of the record says where the copy is.
+4. The command prints the name of the record and never the token. The field `copied_to` of the record says where
+   KeyKnock has copied it.
 
 Codex has no command that makes a token. `kk new codex-token codex/oauthToken` opens a window with a button for the page
 of ChatGPT (workspaces of Business and Enterprise only) and a hidden field to paste into. `kk new token <record>` does the
-same for any other service.
+same for the token of any other service.
 
 A token that is stored already does not have to be made again; `kk help` has the command that copies it to GitHub. Do not
 copy the login files of Claude Code or Codex (`auth.json`): they renew themselves, and a copy can end the login of the other one.

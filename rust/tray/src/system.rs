@@ -1,5 +1,5 @@
 //! The few things KeyKnock wants from the desktop of each system.
-#![allow(unsafe_code)] // three calls of Windows
+#![allow(unsafe_code)] // four calls of Windows
 
 use eframe::egui::Rect;
 #[cfg(windows)]
@@ -33,6 +33,19 @@ pub fn is_full_screen() -> bool {
     let done = unsafe { SHQueryUserNotificationState(&mut state) };
     done == 0 && matches!(state, QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
 }
+
+/// Windows would look for a library in the current folder too, and the terminal for `claude` looks for a `conpty.dll`: a file
+/// of the project that KeyKnock was started from must not get into it.
+#[cfg(windows)]
+pub fn no_libraries_of_this_folder() {
+    // SAFETY: an empty text with its end
+    if unsafe { windows_sys::Win32::System::LibraryLoader::SetDllDirectoryW([0u16].as_ptr()) } == 0 {
+        log::error("Windows may load libraries from the current folder", &std::io::Error::last_os_error());
+    }
+}
+
+#[cfg(not(windows))]
+pub fn no_libraries_of_this_folder() {}
 
 /// What the settings of this system offer beside KeyKnock's own.
 pub const HAS_DESKTOP_SETTINGS: bool = cfg!(windows);

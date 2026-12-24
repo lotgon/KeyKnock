@@ -50,6 +50,7 @@ fn message(text: &str) {
 fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let data = DataFolder::usual()?;
     log::open(&data);
+    system::no_libraries_of_this_folder();
     let from_variable = std::env::var_os("KEYKNOCK_DATA").is_some_and(|d| !d.is_empty());
     let program = std::env::current_exe().unwrap_or_default();
     log::info(&format!(

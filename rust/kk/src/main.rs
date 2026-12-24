@@ -79,7 +79,7 @@ For AI agents, in any project:
   A token for reviews of pull requests on GitHub:
     kk new claude-token claude/personal/oauthToken --github <owner/repository> --why "reviews of pull requests"
   The same with a token that is stored already, from a folder whose keyknock.env has the line above, in a POSIX shell:
-    kk run --why "copy to GitHub" -- sh -c 'printf %s "$CLAUDE_CODE_OAUTH_TOKEN" | gh secret set CLAUDE_CODE_OAUTH_TOKEN -R <owner/repository>'
+    kk run --only CLAUDE_CODE_OAUTH_TOKEN --why "copy to GitHub" -- sh -c 'printf %s "$CLAUDE_CODE_OAUTH_TOKEN" | gh secret set CLAUDE_CODE_OAUTH_TOKEN -R <owner/repository>'
   The workflow takes it as ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}. Let it run on "pull_request", never on
   "pull_request_target" with the code of the pull request: that would give the token to anybody who opens one.
 

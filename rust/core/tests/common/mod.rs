@@ -50,6 +50,9 @@ pub struct Owner {
     pub problems: Mutex<Vec<String>>,
     /// The record and the pasted value for every new token, or "no".
     pub token: Mutex<Option<(String, String)>>,
+    /// The answers to new tokens come later: the questions stay in `open_tokens`.
+    pub keep_tokens: Mutex<bool>,
+    pub open_tokens: Mutex<Vec<Reply<Option<TokenAnswer>>>>,
     /// The questions about new tokens, after the answer.
     pub tokens: Mutex<Vec<TokenAsked>>,
 }
@@ -57,6 +60,7 @@ pub struct Owner {
 #[derive(Debug, Clone)]
 pub struct TokenAsked {
     pub maker: String,
+    pub copier: String,
     pub records: Vec<String>,
     pub replaces_copy: bool,
     pub stage: tokio::sync::watch::Receiver<Stage>,
@@ -88,7 +92,10 @@ impl Ui for Owner {
     }
 
     fn ask_token(&self, q: TokenQuestion) {
-        self.tokens.lock().unwrap().push(TokenAsked { maker: q.maker, records: q.records, replaces_copy: q.replaces_copy, stage: q.stage, stop: q.stop });
+        self.tokens.lock().unwrap().push(TokenAsked { maker: q.maker, copier: q.copier, records: q.records, replaces_copy: q.replaces_copy, stage: q.stage, stop: q.stop });
+        if *self.keep_tokens.lock().unwrap() {
+            return self.open_tokens.lock().unwrap().push(q.reply);
+        }
         let answer = self.token.lock().unwrap().clone();
         q.reply.send(answer.map(|(record, value)| TokenAnswer { record, value: Zeroizing::new(value) }));
     }

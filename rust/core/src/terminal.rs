@@ -16,9 +16,9 @@ const COLUMNS: NonZeroU16 = NonZeroU16::new(1000).unwrap();
 /// Nothing new for so long: the screen is not in the middle of a change.
 const CALM: Duration = Duration::from_millis(300);
 
-/// Runs the program until `look` finds something on its screen, and then ends it. `None`: the program ended without that, or
-/// `stop` came first. It blocks the thread.
-pub(crate) fn watch<T>(program: &Path, args: &[&str], without: &[&str], stop: &CancellationToken, look: impl Fn(&str) -> Option<T>) -> Result<Option<T>> {
+/// Runs the program until `look` finds something on its screen, and then ends it. `look` hears too whether this is the last
+/// screen. `None`: the program ended without that, or `stop` came first. It blocks the thread.
+pub(crate) fn watch<T>(program: &Path, args: &[&str], without: &[&str], stop: &CancellationToken, look: impl Fn(&str, bool) -> Option<T>) -> Result<Option<T>> {
     let failed = |x: &dyn std::fmt::Display| Error::State(format!("{} does not start: {x}", program.display()));
     let pair = native_pty_system().openpty(PtySize { rows: ROWS.get(), cols: COLUMNS.get(), pixel_width: 0, pixel_height: 0 }).map_err(|x| failed(&x))?;
     let mut command = CommandBuilder::new(program);
@@ -34,9 +34,8 @@ pub(crate) fn watch<T>(program: &Path, args: &[&str], without: &[&str], stop: &C
     std::thread::spawn(move || {
         let mut buffer = Zeroizing::new([0; 8192]);
         while let Ok(count @ 1..) = reader.read(&mut *buffer) {
-            if sender.send(Zeroizing::new(buffer[..count].to_vec())).is_err() {
-                break;
-            }
+            // on to the end, also when nobody wants it any more: an older Windows closes a terminal only after all of it is read
+            let _ = sender.send(Zeroizing::new(buffer[..count].to_vec()));
         }
     });
 
@@ -62,7 +61,7 @@ pub(crate) fn watch<T>(program: &Path, args: &[&str], without: &[&str], stop: &C
         if last.elapsed() < CALM && !is_closed {
             continue;
         }
-        let found = look(&Zeroizing::new(screen.screen().contents()));
+        let found = look(&Zeroizing::new(screen.screen().contents()), has_ended);
         if found.is_some() || has_ended {
             break found;
         }

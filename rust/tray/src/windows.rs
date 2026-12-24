@@ -13,8 +13,8 @@ pub trait Window: Send {
         false
     }
 
-    /// Of a question: the owner has said yes, and the window shows how the work goes.
-    fn is_answered(&self) -> bool {
+    /// Of a question: the owner is in the middle of it, so it stays when others are refused.
+    fn is_in_use(&self) -> bool {
         false
     }
 
@@ -157,7 +157,7 @@ impl Windows {
         let mut refused = vec![];
         self.open.retain_mut(|o| {
             let mut slot = o.slot.lock().unwrap_or_else(PoisonError::into_inner);
-            let is_waiting = matches!(o.kind, Kind::Question(_)) && !slot.closed && !slot.window.is_answered();
+            let is_waiting = matches!(o.kind, Kind::Question(_)) && !slot.closed && !slot.window.is_in_use();
             if is_waiting {
                 slot.closed = true;
                 refused.push(std::mem::take(&mut o.about));

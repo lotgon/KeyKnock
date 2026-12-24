@@ -180,10 +180,10 @@ async fn rules(State(host): State<Arc<Host>>) -> Result<Json<Vec<String>>> {
 }
 
 /// A program that waits until the changes of others are decided.
-struct InLine(Arc<Host>);
+pub(crate) struct InLine(Arc<Host>);
 
 impl InLine {
-    fn new(host: &Arc<Host>) -> InLine {
+    pub(crate) fn new(host: &Arc<Host>) -> InLine {
         host.in_line.send_modify(|count| *count += 1);
         InLine(host.clone())
     }
@@ -213,15 +213,12 @@ async fn change(State(host): State<Arc<Host>>, ConnectInfo(from): ConnectInfo<So
 }
 
 async fn new_token(State(host): State<Arc<Host>>, ConnectInfo(from): ConnectInfo<SocketAddr>, Json(wanted): Json<TokenRequest>) -> Result<Json<TokenOutcome>> {
-    let in_line = InLine::new(&host);
-    let turn = host.changing.clone().lock_owned().await;
-    drop(in_line);
     let gone = CancellationToken::new();
     let _here = gone.clone().drop_guard();
     tokio::spawn(async move {
         host.password_of(&wanted.order.client)?;
         let caller = host.find_door_caller(from).await?;
-        host.make_token(&wanted.order, wanted.wanted, &caller, gone, turn).await
+        host.make_token(&wanted.order, wanted.wanted, &caller, gone).await
     })
     .await?
     .map(Json)

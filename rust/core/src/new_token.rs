@@ -3,21 +3,24 @@
 //! program chooses from the kinds here and names a record; it gives no command and no address of its own, and it never gets the
 //! value.
 
-use crate::setup::{self, DEFAULT_CLIENT};
+use crate::door::InLine;
+use crate::setup::{self, DEFAULT_CLIENT, Fields};
 use crate::{AccessEvent, AccessKind, Caller, Change, Error, Host, Order, Reply, Result, SecretRef, Waits, log, system, terminal};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::LazyLock;
-use std::time::Duration;
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
-use tokio::sync::{OwnedMutexGuard, watch};
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 /// The field that says where the copy of a token is, so that a new one gets there too.
 const COPIED_TO: &str = "copied_to";
+/// How long KeyKnock tries to save a token.
+const PATIENCE: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TokenKind {
@@ -146,6 +149,8 @@ pub struct TokenQuestion {
     pub wanted: NewToken,
     /// The program KeyKnock will run, as [`Caller::app`] names one. Empty: the token is pasted.
     pub maker: String,
+    /// The program that takes the copy to GitHub; empty without one.
+    pub copier: String,
     /// All records there are: a new value in one of them replaces the old one.
     pub records: Vec<String>,
     /// There is a secret of this name on GitHub already.
@@ -159,9 +164,8 @@ pub struct TokenQuestion {
 }
 
 impl Host {
-    /// Asks the owner, has the token made and saves it. `turn`: held while the owner is asked, not longer: the owner may take
-    /// long in the browser.
-    pub(crate) async fn make_token(&self, order: &Order, wanted: NewToken, caller: &Caller, gone: CancellationToken, turn: OwnedMutexGuard<()>) -> Result<TokenOutcome> {
+    /// Asks the owner, has the token made and saves it.
+    pub(crate) async fn make_token(self: &Arc<Self>, order: &Order, wanted: NewToken, caller: &Caller, gone: CancellationToken) -> Result<TokenOutcome> {
         let secret: SecretRef = wanted.record.parse()?;
         if let Some(github) = &wanted.github {
             github.check()?;
@@ -179,12 +183,28 @@ impl Host {
             }
             None => None,
         };
+        let (program, gh) = (claude.clone(), github.as_ref().map(|(gh, ..)| gh.clone()));
+        let identity = |program: Option<PathBuf>| program.as_deref().map(system::identity).unwrap_or_default();
+        let (maker, copier) = tokio::task::spawn_blocking(move || (identity(program), identity(gh))).await?;
+
+        // One question at a time, and not longer than that: the owner may take long in the browser. A token that is pasted is made
+        // there while the question is open, so it holds up only others of its kind, and does not give way to anybody.
+        let is_pasted = wanted.kind.is_pasted();
+        let turn = async {
+            if is_pasted {
+                return self.pasting.clone().lock_owned().await;
+            }
+            let _in_line = InLine::new(self);
+            self.changing.clone().lock_owned().await
+        };
+        let turn = tokio::select! {
+            turn = turn => turn,
+            _ = gone.cancelled() => return Ok(TokenOutcome::Refused(AccessKind::NoAnswer)),
+        };
         let e = order.event(AccessKind::AskChange, &secret.name).by(caller);
         let mut bao = self.login_of(DEFAULT_CLIENT, &e).await?;
         let records = setup::list_secrets(&bao).await;
         bao.logout().await;
-        let program = claude.clone();
-        let maker = tokio::task::spawn_blocking(move || program.as_deref().map(system::identity).unwrap_or_default()).await?;
 
         self.record(e.clone())?;
         let (reply, replied) = Reply::new();
@@ -193,6 +213,7 @@ impl Host {
         self.ui.ask_token(TokenQuestion {
             event: e.clone(),
             maker,
+            copier,
             records: records?,
             replaces_copy: github.as_ref().is_some_and(|(_, _, replaces)| *replaces),
             waits: Waits(vec![gone.clone()]),
@@ -201,7 +222,7 @@ impl Host {
             stop: stop.clone(),
             wanted,
         });
-        let answer = self.answer_to(replied, &gone).await;
+        let answer = self.answer_to(replied, &if is_pasted { CancellationToken::new() } else { gone }).await;
         drop(turn);
         let TokenAnswer { record, value: pasted } = match answer {
             Some(Some(answer)) => answer,
@@ -222,7 +243,7 @@ impl Host {
                 None => pasted,
             };
             stage.send_replace(Stage::Saving);
-            self.save(&e, &secret, token.clone()).await?;
+            self.save_token(&e, &secret, &token).await.map_err(|x| Error::State(format!("The new token could not be saved, so it is lost. End it on the page of the service. {x}")))?;
             let not_copied = match &github {
                 Some((gh, to, _)) => {
                     stage.send_replace(Stage::Copying);
@@ -247,8 +268,32 @@ impl Host {
         outcome
     }
 
-    async fn save(&self, e: &AccessEvent, secret: &SecretRef, value: Zeroizing<String>) -> Result<()> {
-        let steps = self.plan(vec![Change::Set { secret: secret.to_string(), value }]).await?;
+    /// OpenBao may just be starting again, and a token is shown only once.
+    async fn save_token(&self, e: &AccessEvent, secret: &SecretRef, token: &Zeroizing<String>) -> Result<()> {
+        let start = Instant::now();
+        while let Err(x) = self.try_save_token(e, secret, token).await {
+            if start.elapsed() > PATIENCE || self.stop.is_cancelled() {
+                return Err(x);
+            }
+            log::error("The new token is not saved yet, trying it again", &x);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        Ok(())
+    }
+
+    async fn try_save_token(&self, e: &AccessEvent, secret: &SecretRef, token: &Zeroizing<String>) -> Result<()> {
+        let mut values = vec![(secret.clone(), token.clone())];
+        // what is noted there is about the token before this one
+        let record = secret.name.clone();
+        let fields = self.tray(|bao| { let record = record.clone(); async move { setup::fields(&bao, &record).await } }).await?;
+        if secret.field != COPIED_TO && matches!(fields, Fields::Names(names) if names.iter().any(|n| n == COPIED_TO)) {
+            values.push((SecretRef { field: COPIED_TO.into(), ..secret.clone() }, Zeroizing::new("nowhere".into())));
+        }
+        self.save(e, values).await
+    }
+
+    async fn save(&self, e: &AccessEvent, values: Vec<(SecretRef, Zeroizing<String>)>) -> Result<()> {
+        let steps = self.plan(values.into_iter().map(|(secret, value)| Change::Set { secret: secret.to_string(), value }).collect()).await?;
         self.carry(e, steps).await.map(drop)
     }
 
@@ -259,7 +304,7 @@ impl Host {
         sent.inspect_err(|x| log::error("The token is saved but not copied", x))?;
         if secret.field != COPIED_TO {
             let note = SecretRef { field: COPIED_TO.into(), ..secret.clone() };
-            if let Err(x) = self.save(e, &note, Zeroizing::new(to.to_string())).await {
+            if let Err(x) = self.save(e, vec![(note, Zeroizing::new(to.to_string()))]).await {
                 log::error(&format!("{secret} is copied, but that is not noted beside it"), &x);
             }
         }
@@ -297,15 +342,19 @@ async fn claude_token(claude: PathBuf, stop: CancellationToken) -> Result<Option
     }
 }
 
-fn look_for_token(screen: &str) -> Option<Result<Zeroizing<String>>> {
-    // alone on its line: a part of one that was broken in two must not be taken for a token
-    static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*(sk-ant-oat\d+-[A-Za-z0-9_-]{60,})\s*$").unwrap());
+fn look_for_token(screen: &str, is_last: bool) -> Option<Result<Zeroizing<String>>> {
+    static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^sk-ant-oat\d+-[A-Za-z0-9_-]{67,}$").unwrap());
     static PROBLEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)OAuth error:.*$").unwrap());
-    if let Some(token) = TOKEN.captures(screen) {
-        return Some(Ok(Zeroizing::new(token[1].to_owned())));
-    }
-    if screen.contains("sk-ant-") {
-        return Some(Err(Error::State("Claude made a token, but KeyKnock can not read it from the screen of this version of Claude Code. Nothing was saved.".into())));
+    let mut lines = screen.lines().map(str::trim).skip_while(|line| !line.contains("sk-ant-"));
+    if let Some(line) = lines.next() {
+        // A part of a token must not be taken for one: it stands alone on its line, no word that could be the rest of it is on
+        // the next one, and the text after it is there, so that nothing of it is still to come.
+        let next = lines.next().unwrap_or_default();
+        let is_whole = TOKEN.is_match(line) && (next.is_empty() || next.contains(' ')) && (!next.is_empty() || lines.any(|line| !line.is_empty()));
+        if is_whole {
+            return Some(Ok(Zeroizing::new(line.to_owned())));
+        }
+        return is_last.then(|| Err(Error::State("Claude made a token, but KeyKnock can not read it from the screen of this version of Claude Code. Nothing was saved.".into())));
     }
     // it would wait for a key to try again
     PROBLEM.find(screen).map(|problem| Err(Error::State(format!("Claude says: {}", problem.as_str().trim().chars().take(300).collect::<String>()))))
@@ -355,14 +404,19 @@ mod tests {
     #[test]
     fn only_a_whole_token_is_taken() {
         let token = format!("sk-ant-oat01-{}", "aB3_-".repeat(19));
-        let taken = |screen: &str| look_for_token(screen).map(|r| r.map(|t| t.to_string()).map_err(|_| ()));
+        let look = |screen: &str, is_last| look_for_token(screen, is_last).map(|r| r.map(|t| t.to_string()).map_err(|_| ()));
         let around = |line: &str| format!("Your OAuth token (valid for 1 year):\n\n{line}\n\nStore this token securely.");
-        assert_eq!(Some(Ok(token.clone())), taken(&around(&token)));
-        assert_eq!(Some(Ok(token.clone())), taken(&around(&format!("  {token}   "))));
-        assert_eq!(Some(Err(())), taken(&around(&token[..50])));
-        assert_eq!(Some(Err(())), taken(&around(&format!("{} {}", &token[..80], &token[80..]))));
-        assert_eq!(None, taken("Opening browser to sign in…\nhttps://claude.example/oauth?code=true"));
-        let Some(Err(x)) = look_for_token("OAuth error: timeout of 15000ms exceeded\n\nPress Enter to retry.") else { panic!() };
+        for whole in [around(&token), around(&format!("  {token}   ")), format!("{token}\nStore this token securely.")] {
+            assert_eq!(Some(Ok(token.clone())), look(&whole, false), "{whole}");
+        }
+        // broken in two, however long the first part is, or not all there yet
+        let mut parts = vec![around(&token[..50]), around(&format!("{} {}", &token[..80], &token[80..])), token.clone(), format!("{token}\n\n")];
+        parts.extend((60..token.len()).map(|at| around(&format!("{}\n{}", &token[..at], &token[at..]))));
+        for part in parts {
+            assert_eq!((None, Some(Err(()))), (look(&part, false), look(&part, true)), "{part}");
+        }
+        assert_eq!(None, look("Opening browser to sign in…\nhttps://claude.example/oauth?code=true", true));
+        let Some(Err(x)) = look_for_token("OAuth error: timeout of 15000ms exceeded\n\nPress Enter to retry.", false) else { panic!() };
         assert_eq!("Claude says: OAuth error: timeout of 15000ms exceeded", x.to_string());
     }
 

@@ -95,6 +95,8 @@ pub struct Host {
     pub(crate) running: Mutex<HashMap<String, Running>>,
     /// One change at a time: a program can not cover the screen with windows, and nothing changes behind an open question.
     pub(crate) changing: Arc<tokio::sync::Mutex<()>>,
+    /// The same for tokens that are pasted.
+    pub(crate) pasting: Arc<tokio::sync::Mutex<()>>,
     /// How many wait for `changing`.
     pub(crate) in_line: tokio::sync::watch::Sender<usize>,
 
@@ -134,6 +136,7 @@ impl Host {
             questions: Questions::default(),
             running: Mutex::default(),
             changing: Default::default(),
+            pasting: Default::default(),
             in_line: Default::default(),
             locking: Default::default(),
             recovering: AtomicBool::new(false),
