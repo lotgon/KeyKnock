@@ -83,6 +83,12 @@ pub fn main_button(ui: &mut Ui, button: egui::Button) -> Response {
     .inner
 }
 
+/// The owner may want to tell somebody the name of a record: the texts can be selected and copied. A window with the recovery
+/// phrase never does this, and a hidden field gives nothing.
+pub fn let_copy(ui: &mut Ui) {
+    ui.style_mut().interaction.selectable_labels = true;
+}
+
 /// Words that are not KeyKnock's, with a bar beside them.
 pub fn quote(ui: &mut Ui, text: &str) {
     let text = egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 0, top: 2, bottom: 2 }).show(ui, |ui| ui.add(Label::new(text).wrap()));

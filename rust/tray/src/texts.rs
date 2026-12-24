@@ -75,6 +75,39 @@ pub fn app_origin(app: &str) -> String {
     app.rsplit_once(" (signed by ").map_or(String::new(), |(_, signer)| format!("signed by {}", signer.strip_suffix(')').unwrap_or(signer)))
 }
 
+/// The head of a question.
+pub struct Head {
+    pub name: String,
+    pub origin: String,
+    /// The name of the file speaks of a signature. Only `origin` tells of a real one.
+    pub pretends: bool,
+}
+
+/// The name and the origin so short that both fit into one line: neither can push the other out.
+pub fn head(app: &str) -> Head {
+    let (full, origin) = (app_name(app), app_origin(app));
+    let said = full.to_lowercase().find("signed by");
+    // in lower case a letter may be longer, so the place is counted in letters
+    let name: Vec<char> = match said {
+        Some(at) => full.chars().take(full.to_lowercase()[..at].chars().count()).collect(),
+        None => full.chars().collect(),
+    };
+    let is_cut = said.is_some() || name.len() > 32;
+    let mut name: String = name.into_iter().take(31 + usize::from(!is_cut)).collect();
+    if is_cut {
+        name = format!("{}\u{2026}", name.trim_end_matches([' ', '(']));
+    }
+    // of a folder the last part tells the most
+    let room = 70 - name.chars().count() * 5 / 4;
+    let letters: Vec<char> = origin.chars().collect();
+    let origin = if origin.starts_with("in ") && letters.len() > room {
+        format!("in \u{2026}{}", letters[letters.len() - (room - 4)..].iter().collect::<String>())
+    } else {
+        origin
+    };
+    Head { name, origin, pretends: said.is_some() }
+}
+
 /// What KeyKnock knows about the program that asks, and apart from that what the program says.
 pub fn who_asks(e: &AccessEvent) -> Vec<(&'static str, String)> {
     let mut rows = vec![("Program", if e.app.is_empty() { "unknown".into() } else { e.app.clone() }), ("Started by", e.chain.clone()), ("Account", e.who.clone())];
@@ -107,6 +140,16 @@ mod tests {
         assert_eq!(if cfg!(windows) { r"in C:\temp" } else { "in /tmp" }, app_origin(fake));
         let renamed = "claude (signed by Example).exe (signed by Another (UK))";
         assert_eq!(("claude (signed by Example).exe", "signed by Another (UK)"), (&*app_name(renamed), &*app_origin(renamed)));
+        for app in [fake, renamed] {
+            let head = head(app);
+            assert_eq!(("claude\u{2026}", true), (&*head.name, head.pretends));
+        }
+        let head = head(path);
+        assert_eq!(("claude.exe", if cfg!(windows) { r"in C:\tools" } else { "in /opt" }, false), (&*head.name, &*head.origin, head.pretends));
+        assert_eq!("signed by Example, Inc.", super::head("claude.exe (signed by Example, Inc.)").origin);
+        let far = Path::new(path).parent().unwrap().join("deep".repeat(40)).join("last").join("tool".repeat(20));
+        let head = super::head(&far.to_string_lossy());
+        assert!(head.name.chars().count() == 32 && head.origin.starts_with("in \u{2026}") && head.origin.ends_with("last") && head.origin.chars().count() <= 30, "{}", head.origin);
     }
 
     #[test]

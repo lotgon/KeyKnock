@@ -101,13 +101,14 @@ fn choices<T>(ui: &mut Ui, no: T, yes: (&str, T), more: Vec<(String, T)>, calm: 
 
 /// Who asks: its name, and beside it what KeyKnock knows about where it comes from.
 fn head(ui: &mut Ui, e: &AccessEvent, title: &str) {
+    let who = texts::head(&e.app);
     ui.horizontal(|ui| {
-        // a long name must not push out where it comes from
-        let name = texts::app_name(&e.app);
-        let short = if name.chars().count() > 32 { name.chars().take(31).chain(['\u{2026}']).collect() } else { name };
-        ui.label(look::bold(short)).on_hover_text(&e.app);
-        look::one_line(ui, RichText::new(texts::app_origin(&e.app)).small().weak()).on_hover_text(&e.app);
+        ui.label(look::bold(who.name)).on_hover_text(&e.app);
+        look::one_line(ui, RichText::new(who.origin).small().weak()).on_hover_text(&e.app);
     });
+    if who.pretends {
+        look::problem(ui, format!("The file of this program is called \"{}\". That is only its name, not a signature.", texts::app_name(&e.app)));
+    }
     ui.add(egui::Label::new(RichText::new(title).heading()).wrap());
 }
 
@@ -136,7 +137,7 @@ impl Details {
             let at = ui.allocate_exact_size(egui::vec2(9.0, 9.0), egui::Sense::hover()).0.translate(egui::vec2(0.0, 1.5));
             let corners = if self.0 { [at.left_top(), at.right_top(), at.center_bottom()] } else { [at.left_top(), at.right_center(), at.left_bottom()] };
             ui.painter().add(egui::Shape::convex_polygon(corners.into(), color, egui::Stroke::NONE));
-            ui.label(RichText::new("Details").weak());
+            ui.add(egui::Label::new(RichText::new("Details").weak()).selectable(false));
         });
         let line = line.response.interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         line.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, self.0, "Details"));
@@ -210,6 +211,7 @@ impl Window for Ask {
     }
 
     fn show(&mut self, ui: &mut Ui) -> bool {
+        look::let_copy(ui);
         let (calm, left) = self.clock.tick(ui, self.question.as_ref().map(|q| &q.waits));
         let Some(question) = &self.question else { return false };
         if left == Some(0) || question.reply.is_closed() {
@@ -285,6 +287,7 @@ impl Window for AskChange {
     }
 
     fn show(&mut self, ui: &mut Ui) -> bool {
+        look::let_copy(ui);
         let (calm, left) = self.clock.tick(ui, self.question.as_ref().map(|q| &q.waits));
         let Some(question) = &self.question else { return false };
         if left == Some(0) || question.reply.is_closed() {
@@ -334,6 +337,8 @@ pub struct AskToken {
     record: String,
     /// A token that is pasted.
     value: Zeroizing<String>,
+    /// The name of the record, not the token.
+    is_copied: bool,
     problem: String,
     details: Details,
     clock: Clock,
@@ -351,7 +356,7 @@ impl AskToken {
     pub fn new(mut question: TokenQuestion, seconds: u64) -> AskToken {
         // the question itself keeps a closed one
         let reply = std::mem::replace(&mut question.reply, keyknock_core::Reply::new().0);
-        AskToken { record: question.wanted.record.clone(), question, reply: Some(reply), value: Default::default(), problem: String::new(), details: Details::default(), clock: Clock::new(seconds) }
+        AskToken { record: question.wanted.record.clone(), question, reply: Some(reply), value: Default::default(), is_copied: false, problem: String::new(), details: Details::default(), clock: Clock::new(seconds) }
     }
 
     pub fn title(question: &TokenQuestion) -> String {
@@ -459,7 +464,16 @@ impl AskToken {
                     (Some(to), None) => _ = ui.label(format!("Copied to: {to}.")),
                     (None, None) => {}
                 }
-                !button(ui, "Close")
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let size = egui::vec2(110.0, 34.0);
+                    if ui.add(Button::new(if self.is_copied { "Copied" } else { "Copy the name" }).min_size(size)).clicked() {
+                        ui.ctx().copy_text(record);
+                        self.is_copied = true;
+                    }
+                    !look::main_button(ui, Button::new(look::bold("Close")).min_size(size)).clicked()
+                })
+                .inner
             }
             Stage::Failed(problem) => {
                 ui.heading("There is no new token");
@@ -506,6 +520,7 @@ impl Window for AskToken {
     }
 
     fn show(&mut self, ui: &mut Ui) -> bool {
+        look::let_copy(ui);
         if self.reply.is_some() { self.ask(ui) } else { self.work(ui) }
     }
 }

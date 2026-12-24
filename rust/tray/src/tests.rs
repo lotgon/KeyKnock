@@ -107,6 +107,9 @@ fn a_question_takes_one_answer() {
     let (mut screen, mut answer) = ask("claude.exe", &["acme/jira"], false, 60);
     assert!(screen.has("claude.exe") && screen.has("Read acme/jira?") && screen.has("It says:") && screen.has("tests"));
     assert!(!screen.has("acme/* for") && !screen.has("Started by"));
+    assert!(!screen.has("only its name"));
+    let fake = if cfg!(windows) { r"C:\temp\claude.exe (signed by Example)" } else { "/tmp/claude.exe (signed by Example)" };
+    assert!(ask(fake, &["acme/jira"], false, 60).0.has("only its name, not a signature"));
     // it has just come up: the click was meant for what lay under it
     screen.press("Always allow");
     assert_eq!((true, Err(TryRecvError::Empty)), (screen.is_open(), answer.try_recv()));
@@ -218,6 +221,19 @@ fn a_new_token_is_named_by_the_owner_and_never_shown() {
     drop(stage);
     screen.steps();
     assert!(screen.has("In KeyKnock as claude/old") && screen.has("It was not copied to GitHub. GitHub CLI says: no"));
+    let pos = screen.0.get_by_role_and_label(egui::Role::Button, "Copy the name").rect().center();
+    let mouse = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    // all in one frame: only the output of the last one is kept
+    screen.0.hover_at(pos);
+    screen.steps();
+    screen.0.input_mut().events.extend([mouse(true), mouse(false)]);
+    let copied = (0..4).any(|_| {
+        screen.0.step();
+        screen.0.output().platform_output.commands.contains(&egui::OutputCommand::CopyText("claude/old".into()))
+    });
+    screen.steps();
+    assert!(copied, "nothing was copied");
+    assert!(screen.has("Copied") && screen.is_open());
     screen.press("Close");
     assert!(!screen.is_open());
 }
