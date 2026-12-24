@@ -282,6 +282,9 @@ async fn values(order: &Order, secrets: &[String], wanted: &[Variable]) -> Resul
         ReadOutcome::NotAllowed(records) => Err(refused(format!("client '{}' may not read: {}. Nothing was started.", order.client, records.join(", ")))),
         ReadOutcome::Missing(names) => Err(Stop { code: 4, text: missing_text(&names, wanted) }),
         ReadOutcome::Refused(records) => Err(refused(format!("{}. Nothing was started.", refusals(&records)))),
+        ReadOutcome::ServerFailed { server, records, why, refused } => {
+            Err(Stop { code: if refused { 5 } else { 3 }, text: format!("nothing from the server {server} for {}: {why}. Nothing was started.", records.join(", ")) })
+        }
     }
 }
 
@@ -324,6 +327,8 @@ async fn vars(o: Options) -> Result<i32> {
             VarState::MissingRecord => "MISSING record",
             VarState::MissingField => "MISSING field",
             VarState::NotAllowed => "NOT ALLOWED for this account",
+            VarState::OnServer if check.asks => "on a server, not known before it is read, asks every time",
+            VarState::OnServer => "on a server, not known before it is read",
         };
         let set = format!("  kk set {}", short_name(&secret));
         if matches!(check.state, VarState::MissingRecord | VarState::MissingField) && !missing.contains(&set) {

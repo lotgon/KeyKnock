@@ -9,8 +9,9 @@
 use crate::data_folder::new_password;
 use crate::host::{may_pass, same};
 use crate::questions::MOST_RECORDS;
-use crate::setup::{self, Fields, client_secret};
-use crate::{AccessEvent, AccessKind, BaoClient, Caller, Change, ChangeOutcome, DataFolder, Error, Host, NewToken, Result, SecretRef, TokenOutcome, one_line};
+use crate::server::{Answered, Problem, Session};
+use crate::setup::{self, DEFAULT_CLIENT, Fields, client_secret};
+use crate::{AccessEvent, AccessKind, BaoClient, Caller, Change, ChangeOutcome, DataFolder, Error, Host, NewToken, Result, SecretRef, ServerInfo, TokenOutcome, log, one_line};
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::{Next, from_fn_with_state};
@@ -66,6 +67,8 @@ pub enum ReadOutcome {
     NotAllowed(Vec<String>),
     /// The owner or KeyKnock said no, or nobody answered: the record and what happened.
     Refused(Vec<(String, AccessKind)>),
+    /// The server that these records are on gave nothing. `refused`: it said no, so another try gives the same.
+    ServerFailed { server: String, records: Vec<String>, why: String, refused: bool },
 }
 
 /// What a variable of keyknock.env points to on this computer.
@@ -75,6 +78,8 @@ pub enum VarState {
     MissingRecord,
     MissingField,
     NotAllowed,
+    /// Not here, and its name is that of a server, which was not asked.
+    OnServer,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -170,7 +175,7 @@ async fn read(State(host): State<Arc<Host>>, ConnectInfo(from): ConnectInfo<Sock
 
 async fn check(State(host): State<Arc<Host>>, Json(wanted): Json<ReadRequest>) -> Result<Json<Vec<VarCheck>>> {
     let mut bao = host.login_of(&wanted.order.client, &wanted.order.event(AccessKind::Read, "")).await?;
-    let checked = host.check_with(&bao, &wanted.secrets).await;
+    let checked = host.check_with(&bao, &wanted.order.client, &wanted.secrets).await;
     bao.logout().await;
     checked.map(Json)
 }
@@ -235,6 +240,33 @@ async fn backup(State(host): State<Arc<Host>>) -> Result<Json<String>> {
     tokio::spawn(async move { host.backup_now(false).await }).await?.map(Json)
 }
 
+/// A login at a server of others, for one order.
+struct There {
+    info: ServerInfo,
+    session: Session,
+}
+
+impl There {
+    /// A line about a record there: the account is the one on the server.
+    fn event(&self, e: AccessEvent) -> AccessEvent {
+        let who = one_line(&self.session.who);
+        AccessEvent { who: if who.is_empty() { "?".into() } else { who }, server: self.info.id.clone(), ..e }
+    }
+
+    /// The names of the fields, as far as the server tells before a read.
+    async fn look(&self, record: &str) -> Answered<Option<Vec<String>>> {
+        if self.session.may_read(record).await? == Some(false) {
+            return Err(Problem::NotAllowed);
+        }
+        self.session.fields(record).await
+    }
+}
+
+/// The server's name and what the record is called there.
+fn on_server(record: &str) -> (&str, &str) {
+    record.split_once('/').unwrap_or((record, ""))
+}
+
 impl Host {
     async fn find_door_caller(&self, from: SocketAddr) -> Result<Caller> {
         let server = self.settings.hook_port;
@@ -258,7 +290,7 @@ impl Host {
         Ok(bao)
     }
 
-    async fn check_with(&self, bao: &BaoClient, secrets: &[String]) -> Result<Vec<VarCheck>> {
+    async fn check_with(&self, bao: &BaoClient, client: &str, secrets: &[String]) -> Result<Vec<VarCheck>> {
         let mut known = BTreeMap::new();
         let mut result = vec![];
         for secret in secrets {
@@ -269,6 +301,7 @@ impl Host {
             let (fields, about) = &known[&secret.name];
             let state = match fields {
                 Fields::NotAllowed => VarState::NotAllowed,
+                Fields::Missing if client == DEFAULT_CLIENT && self.server_of(&secret.name).await?.is_some() => VarState::OnServer,
                 Fields::Missing => VarState::MissingRecord,
                 Fields::Names(names) if names.contains(&secret.field) => VarState::Present,
                 Fields::Names(_) => VarState::MissingField,
@@ -296,19 +329,39 @@ impl Host {
             records.entry(secret.name.clone()).or_default().push(secret);
         }
         let mut bao = self.login_of(&order.client, &order.event(AccessKind::Read, "")).await?;
-        let outcome = self.read_with(&mut bao, order, &records, from, gone).await;
+        let mut there = BTreeMap::new();
+        let outcome = self.read_with(&mut bao, &mut there, order, &records, from, gone).await;
         bao.logout().await; // whatever came of it: a login that is left behind stays in OpenBao for weeks
+        // the program does not wait for a slow server
+        tokio::spawn(async move { futures_util::future::join_all(there.into_values().map(|at: There| at.session.end())).await });
         outcome
     }
 
-    async fn read_with(self: &Arc<Self>, bao: &mut BaoClient, order: &Order, records: &BTreeMap<String, Vec<SecretRef>>, from: SocketAddr, gone: CancellationToken) -> Result<ReadOutcome> {
+    /// The lines and the outcome when a server gives nothing. `e`: of one of the records.
+    fn server_failed(&self, e: &AccessEvent, records: Vec<String>, problem: &Problem) -> Result<ReadOutcome> {
+        use Problem::*;
+        let server = on_server(&records[0]).0.to_owned();
+        let refused = matches!(problem, LoginRefused | RefusedBefore | MaybeLocked | SecondFactor | NotAllowed | EndedOrNotAllowed);
+        log::warn(&format!("The server {server} gave nothing for {}: {problem}", records.join(", ")));
+        for record in &records {
+            self.record(AccessEvent { secret: record.clone(), ..e.clone().now(if refused { AccessKind::RefusedByServer } else { AccessKind::Failed }) })?;
+        }
+        Ok(ReadOutcome::ServerFailed { server, records, why: problem.to_string(), refused })
+    }
+
+    /// `there`: the logins at servers, by name. The caller ends them.
+    async fn read_with(
+        self: &Arc<Self>, bao: &mut BaoClient, there: &mut BTreeMap<String, There>, order: &Order, records: &BTreeMap<String, Vec<SecretRef>>, from: SocketAddr, gone: CancellationToken,
+    ) -> Result<ReadOutcome> {
         let plain = |s: &SecretRef| format!("{}#{}", s.name, s.field);
 
         // what can not be read anyway is said before anybody is asked
-        let (mut missing, mut not_allowed) = (vec![], vec![]);
+        let (mut missing, mut not_allowed, mut elsewhere) = (vec![], vec![], vec![]);
         for (record, wanted) in records {
             match setup::fields(bao, record).await? {
                 Fields::NotAllowed => not_allowed.push(record.clone()),
+                // only what is not here can be on a server, and the rights of a restricted account say nothing about one
+                Fields::Missing if order.client == DEFAULT_CLIENT && self.server_of(record).await?.is_some() => elsewhere.push(record.clone()),
                 Fields::Missing => missing.extend(wanted.iter().map(plain)),
                 Fields::Names(names) => missing.extend(wanted.iter().filter(|s| !names.contains(&s.field)).map(plain)),
             }
@@ -316,14 +369,39 @@ impl Host {
         if !not_allowed.is_empty() {
             return Ok(ReadOutcome::NotAllowed(not_allowed));
         }
+        let caller = self.find_door_caller(from).await?;
+        for record in &elsewhere {
+            let ((name, inner), wanted) = (on_server(record), &records[record]);
+            let e = order.event(AccessKind::Ask, record).by(&caller);
+            if !there.contains_key(name) {
+                match self.log_in_at(name).await? {
+                    Some((info, Ok(session))) => drop(there.insert(name.into(), There { info, session })),
+                    Some((info, Err(problem))) => {
+                        let all = elsewhere.iter().filter(|r| on_server(r).0 == name).cloned().collect();
+                        return self.server_failed(&AccessEvent { who: info.user.unwrap_or("?".into()), server: info.id, ..e }, all, &problem);
+                    }
+                    None => {
+                        missing.extend(wanted.iter().map(plain));
+                        continue;
+                    }
+                }
+            }
+            let at = &there[name];
+            match at.look(inner).await {
+                Ok(None) => {} // only the read will tell
+                Ok(Some(names)) => missing.extend(wanted.iter().filter(|s| !names.contains(&s.field)).map(plain)),
+                Err(Problem::Missing) => missing.extend(wanted.iter().map(plain)),
+                Err(problem) => return self.server_failed(&at.event(e), vec![record.clone()], &problem),
+            }
+        }
         if !missing.is_empty() {
             return Ok(ReadOutcome::Missing(missing));
         }
 
-        let caller = self.find_door_caller(from).await?;
         let asker = caller.pid.map_or(from.to_string(), |pid| pid.to_string());
         let decide = async |record: &String| {
             let e = order.event(AccessKind::Ask, record).by(&caller);
+            let e = if elsewhere.contains(record) { there[on_server(record).0].event(e) } else { e };
             let every_time = self.asks_every_time(record).await;
             let is_always = !every_time && self.is_always(&e);
             let kind = if is_always { AccessKind::Allowed } else { self.decide(e.clone(), &asker, every_time, gone.clone()).await? };
@@ -362,16 +440,46 @@ impl Host {
         }
 
         // a login ends after an hour, and the owner may take longer
-        if start.elapsed() > Duration::from_secs(60) {
+        let is_late = start.elapsed() > Duration::from_secs(60);
+        if is_late {
             let fresh = self.login_of(&order.client, &order.event(AccessKind::Read, "")).await?;
             std::mem::replace(bao, fresh).logout().await;
         }
+        for (name, at) in there.iter_mut() {
+            if !self.is_still(&at.info).await? {
+                return Err(Error::State(format!("the server {name} was changed meanwhile, so the answer was about other records: start it again")));
+            }
+            if is_late
+                && at.info.user.is_some()
+                && let Some((info, Ok(session))) = self.log_in_at(name).await?
+                && info.id == at.info.id
+            {
+                tokio::spawn(std::mem::replace(&mut at.session, session).end()); // when it fails, the read says why
+            }
+        }
+        // a server can fail, and then nothing was read for nothing
+        decided.sort_by_key(|(e, _, _)| e.server.is_empty());
         let mut values = BTreeMap::new();
         for (e, _, _) in decided {
-            let run = self.mark(bao, &e, [format!("secrets/data/{}", e.secret)]);
-            let read = setup::read_secret(bao, &e.secret).await;
-            drop(run);
-            let mut fields = read?.unwrap_or_default();
+            let mut fields = if e.server.is_empty() {
+                let run = self.mark(bao, &e, [format!("secrets/data/{}", e.secret)]);
+                let read = setup::read_secret(bao, &e.secret).await;
+                drop(run);
+                read?.unwrap_or_default()
+            } else {
+                let (name, inner) = on_server(&e.secret);
+                match there[name].session.read(inner).await {
+                    Ok(fields) => {
+                        self.record(e.clone().now(AccessKind::Read))?; // no hook hears of it: without this line nobody gets the value
+                        fields
+                    }
+                    Err(Problem::Missing) => {
+                        self.record(e.clone().now(AccessKind::NotFound))?;
+                        Default::default()
+                    }
+                    Err(problem) => return self.server_failed(&e, vec![e.secret.clone()], &problem),
+                }
+            };
             for secret in &records[&e.secret] {
                 match fields.remove(&secret.field) {
                     Some(value) => drop(values.insert(plain(secret), value)),

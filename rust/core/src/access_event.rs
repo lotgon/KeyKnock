@@ -26,6 +26,10 @@ pub enum AccessKind {
     Backup,
     BackupFailed,
     TakenBack,
+    /// `Refused` is KeyKnock's own no, this one is that of a server of others.
+    RefusedByServer,
+    /// A server of others gave no answer, or none that helps.
+    Failed,
 }
 
 /// One line of the history. It never holds a secret value.

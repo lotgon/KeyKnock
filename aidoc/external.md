@@ -1,6 +1,6 @@
 # An OpenBao that somebody else runs (issue 37)
 
-Design of 2026-12-24. Steps 1 and 2 of the steps below are built (`rust/core/src/server.rs`, `servers.rs`), nothing uses them yet. What it must do: checks E01-E05 in the issue.
+Design of 2026-12-24. Steps 1 to 3 of the steps below are built (`rust/core/src/server.rs`, `servers.rs`, `door.rs`); a server can not be added in a window yet. What it must do: checks E01-E05 in the issue.
 
 ## In short
 
@@ -109,8 +109,9 @@ In the history: `Refused` stays KeyKnock's own no, `RefusedByServer` is the serv
 
 1. **Done:** the client for servers, with the table above as tests against a second real OpenBao (`rust/core/tests/server.rs`).
 2. **Done:** servers in our own store (`servers.rs`), their names, `server` in events and permissions, the one try of a refused password.
-3. The door reads from both; the example of the concept as a test in both modes.
+3. **Done:** the door reads from both (`Host::read_with`), one question for both, "acme/jira on the server acme" in the question and the history; `kk vars` says "on a server" without asking it.
+   When the server gives nothing: `ReadOutcome::ServerFailed`, exit code 5 when it said no, otherwise 3.
 4. The page "Servers" in the settings: add, try, change, remove.
-5. `kk list`, `kk vars`, the documents.
+5. `kk list`, `kk vars` with what the server tells before a read, the documents.
 
 Later: a second factor at the login, several accounts for one server, namespaces, renewing a token, proxies, http in the own network, writing.

@@ -213,7 +213,7 @@ The window that follows points to the taskbar settings and to the backups. Then 
 - kv v2 mount `keyknock` for KeyKnock's own records: the ask rules (`keyknock/data/ask`). Written by
   KeyKnock after a click, or by the owner; read by the tray and by every client (`kk` says when a read will wait for the owner).
   Also there: the lasting permissions, and since 2026-12-24 (Rust) the servers of others with their logins, `keyknock/data/servers/<name>`
-  ([external.md](external.md)). Only the owner and the process of KeyKnock itself get these.
+  ([external.md](external.md)). Only the owner and the process of KeyKnock itself get the servers; the permissions can also be read with KeyKnock's own account.
 - kv v2 mount `secrets` for the owner's records. A record is `secrets/data/<company>/<service>[-<role>]`, capitals allowed in the Rust version, with
   fields (`url`, `user`, `password`, or `value` for a secret with one value). The first part of the
   name needs no setup: it exists once a record is stored under it.

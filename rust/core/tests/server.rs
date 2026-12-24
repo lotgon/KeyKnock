@@ -2,9 +2,9 @@
 
 mod common;
 
-use common::{Store, all_lines, impostor, no_bao};
+use common::{Store, all_lines, impostor, no_bao, write};
 use keyknock_core::server::{Kv, Login, Place, Problem, Server, Session};
-use keyknock_core::{AccessKind, BaoClient, Error, Host, Permission, ServerInfo, setup};
+use keyknock_core::{AccessKind, Answer, BaoClient, Change, Door, Error, Host, Order, Permission, ReadOutcome, ServerInfo, VarState, setup};
 use reqwest::Method;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -718,5 +718,121 @@ async fn permissions_go_with_the_secrets_behind_the_name() {
     assert_eq!(404, page.send(Method::GET, "keyknock/metadata/servers/acme", None).await.unwrap().0);
     host.remove_server("acme").await.unwrap();
     assert_eq!(count + 1, removed(), "nothing was there any more");
+    host.stop().await;
+}
+
+// ---- a program reads ------------------------------------------------------------------------------
+
+async fn get(store: &Store, records: &[&str]) -> Result<ReadOutcome, Error> {
+    let order = Order { client: "default".into(), why: "tests".into(), ..Default::default() };
+    Door::new(&store.data).unwrap().read(&order, &records.iter().map(|r| r.to_string()).collect::<Vec<_>>()).await
+}
+
+/// The values, or what came instead; they are made up.
+async fn got(store: &Store, records: &[&str]) -> Vec<String> {
+    match get(store, records).await.unwrap() {
+        ReadOutcome::Values(values) => values.into_iter().map(|(name, value)| format!("{name}={}", *value)).collect(),
+        ReadOutcome::Missing(names) => names.into_iter().map(|name| format!("missing {name}")).collect(),
+        ReadOutcome::ServerFailed { server, records, refused, .. } => vec![format!("{server} {}: {}", if refused { "refused" } else { "failed" }, records.join(", "))],
+        _ => panic!("another outcome"),
+    }
+}
+
+/// The same line of a project works whether the record is here or on a server (E01-E05 of issue 37).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_reads_from_both() {
+    if no_bao() {
+        return;
+    }
+    let (foreign, _) = Foreign::with_records().await;
+    let store = Store::new(0).await;
+    let (host, owner) = (store.start().await, &store.owner);
+    let page = store.page(&host).await;
+    write(&page, "acme/mail", "made-up-mail").await;
+    let last = |kind: AccessKind| all_lines(&host).into_iter().find(|e| e.kind == kind).unwrap();
+    owner.say(Answer::Once);
+
+    assert_eq!(["missing acme/jira#token"], *got(&store, &["acme/jira#token"]).await);
+    host.add_server("acme", foreign.place(), password("me", PASSWORD)).await.unwrap();
+    let id = only_server(&host).await.id;
+    owner.no_question();
+
+    // one question for both, and a line for each
+    assert_eq!(["acme/jira#port=5", "acme/jira#token=made-up-1", "acme/mail#value=made-up-mail"], *got(&store, &["acme/mail", "acme/jira#token", "acme/jira#port"]).await);
+    let question = owner.question();
+    assert_eq!(["acme/jira on the server acme", "acme/mail"], *question.records);
+    let read = all_lines(&host).into_iter().find(|e| e.kind == AccessKind::Read && e.server == id).unwrap();
+    assert_eq!(("acme/jira", "me", "tests", true), (&*read.secret, &*read.who, &*read.why, read.asked));
+
+    // always: for this record of this server
+    owner.say(Answer::Always);
+    got(&store, &["acme/jira#token"]).await;
+    owner.question();
+    assert_eq!(["acme/jira#token=made-up-1"], *got(&store, &["acme/jira#token"]).await);
+    owner.no_question();
+    assert!(last(AccessKind::Read).always);
+
+    // no line in the history, no value
+    let (history, away) = (store.data.history_file(), store.root.join("away"));
+    std::fs::rename(&history, &away).unwrap();
+    std::fs::create_dir(&history).unwrap();
+    assert!(get(&store, &["acme/jira#token"]).await.is_err());
+    std::fs::remove_dir(&history).unwrap();
+    std::fs::rename(&away, &history).unwrap();
+
+    // only the read tells this login that there is no such record or field
+    assert_eq!(["missing acme/none#value"], *got(&store, &["acme/none"]).await);
+    owner.question();
+    assert_eq!(("acme/none", AccessKind::NotFound), (&*last(AccessKind::NotFound).secret, last(AccessKind::NotFound).kind));
+    assert_eq!(["missing acme/jira#none"], *got(&store, &["acme/jira#none"]).await);
+    let checks = Door::new(&store.data).unwrap().check(&Order { client: "default".into(), ..Default::default() }, &["acme/jira#token".into(), "acme/mail".into(), "none/x".into()]).await.unwrap();
+    assert_eq!([VarState::OnServer, VarState::Present, VarState::MissingRecord], *checks.iter().map(|c| c.state).collect::<Vec<_>>());
+
+    // the server says no: nobody is asked for nothing
+    host.add_server("whole", Place { folder: String::new(), ..foreign.place() }, password("me", PASSWORD)).await.unwrap();
+    assert_eq!(["whole refused: whole/private/x"], *got(&store, &["whole/private/x", "acme/mail"]).await);
+    owner.no_question();
+    assert_eq!("whole/private/x", last(AccessKind::RefusedByServer).secret);
+    // version 1 of the store, and a deeper name
+    host.change_server("whole", Place { folder: String::new(), mount: "old".into(), kv: Kv::V1, ..foreign.place() }, None).await.unwrap();
+    assert_eq!(["whole/acme/jira#token=made-up-1"], *got(&store, &["whole/acme/jira#token"]).await);
+    owner.question();
+
+    // the owner changes the server while the question is open: the answer is about nothing any more
+    *owner.answer.lock().unwrap() = None;
+    let changed = async {
+        while owner.open.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        host.change_server("whole", Place { folder: String::new(), ..foreign.place() }, None).await.unwrap();
+        owner.open.lock().unwrap().pop().unwrap().reply.send(Answer::Once);
+    };
+    let (outcome, ()) = tokio::join!(get(&store, &["whole/acme/other"]), changed);
+    assert!(matches!(outcome, Err(Error::State(text)) if text.contains("changed meanwhile")));
+    owner.question();
+
+    // a wrong password: said once by the server, then by KeyKnock
+    host.change_server("whole", foreign.place(), Some(password("me", "wrong"))).await.unwrap();
+    for _ in 0..2 {
+        assert_eq!(["whole refused: whole/a, whole/b"], *got(&store, &["whole/a", "whole/b"]).await);
+    }
+
+    // a record that is here is used, and the server is not asked. The owner is told, and the permission was for the other one
+    *owner.change.lock().unwrap() = Some(true);
+    let set = Change::Set { secret: "acme/jira#token".into(), value: Zeroizing::new("made-up-here".into()) };
+    Door::new(&store.data).unwrap().change(&Order { client: "default".into(), ..Default::default() }, &[set]).await.unwrap();
+    assert_eq!(["new record: acme/jira#token", "used from now on instead of the one on the server acme: acme/jira"], *owner.change_question());
+    drop(foreign);
+    owner.say(Answer::Once);
+    assert_eq!(["acme/jira#token=made-up-here"], *got(&store, &["acme/jira#token"]).await);
+    assert_eq!(["acme/jira"], *owner.question().records);
+
+    // the server is down: a line, and no question
+    assert_eq!(["acme failed: acme/other"], *got(&store, &["acme/other", "acme/mail"]).await);
+    owner.no_question();
+    assert_eq!(("acme/other", "me", &id), (&*last(AccessKind::Failed).secret, &*last(AccessKind::Failed).who, &last(AccessKind::Failed).server));
+
+    let written = std::fs::read_to_string(&history).unwrap();
+    assert!(!written.contains("made-up-1") && !written.contains(PASSWORD));
     host.stop().await;
 }
