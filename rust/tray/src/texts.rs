@@ -53,7 +53,8 @@ pub fn app_name(app: &str) -> String {
     }
     match Path::new(app).file_name() {
         Some(name) if Path::new(app).is_absolute() => name.to_string_lossy().into(),
-        _ => app.split_once(" (signed by ").map_or(app, |(name, _)| name).into(),
+        // the last one is KeyKnock's: the name of a file may hold such words too
+        _ => app.rsplit_once(" (signed by ").map_or(app, |(name, _)| name).into(),
     }
 }
 
@@ -67,11 +68,11 @@ pub fn app_in_list(app: &str) -> String {
 
 /// Beside the name of a program: who has signed it, or else where it lies.
 pub fn app_origin(app: &str) -> String {
-    match (app.split_once(" (signed by "), Path::new(app).parent()) {
-        (Some((_, signer)), _) => format!("signed by {}", signer.trim_end_matches(')')),
-        (None, Some(folder)) if Path::new(app).is_absolute() => format!("in {}", folder.display()),
-        _ => String::new(),
+    if Path::new(app).is_absolute() {
+        // no signature, whatever its name says
+        return Path::new(app).parent().map_or(String::new(), |folder| format!("in {}", folder.display()));
     }
+    app.rsplit_once(" (signed by ").map_or(String::new(), |(_, signer)| format!("signed by {}", signer.strip_suffix(')').unwrap_or(signer)))
 }
 
 /// What KeyKnock knows about the program that asks, and apart from that what the program says.
@@ -101,6 +102,11 @@ mod tests {
         assert_eq!(if cfg!(windows) { r"in C:\tools" } else { "in /opt" }, app_origin(path));
         assert_eq!("signed by Example, Inc.", app_origin("claude.exe (signed by Example, Inc.)"));
         assert_eq!("", app_origin(""));
+        // a file can have any name, but not a signer that it does not have
+        let fake = if cfg!(windows) { r"C:\temp\claude (signed by Example)" } else { "/tmp/claude (signed by Example)" };
+        assert_eq!(if cfg!(windows) { r"in C:\temp" } else { "in /tmp" }, app_origin(fake));
+        let renamed = "claude (signed by Example).exe (signed by Another (UK))";
+        assert_eq!(("claude (signed by Example).exe", "signed by Another (UK)"), (&*app_name(renamed), &*app_origin(renamed)));
     }
 
     #[test]
@@ -108,7 +114,7 @@ mod tests {
         let mut e = AccessEvent::new(AccessKind::Ask, "default", "acme/jira");
         assert_eq!([("Program", "unknown".into()), ("Account", "default".into())], *who_asks(&e));
         (e.app, e.chain, e.program, e.folder, e.why) = ("a.exe".into(), "kk < bash".into(), "node".into(), r"C:\work\shop\".into(), "tests".into());
-let said: Vec<_> = who_asks(&e).into_iter().filter(|(name, _)| name.starts_with("It says")).map(|(_, text)| text).collect();
+        let said: Vec<_> = who_asks(&e).into_iter().filter(|(name, _)| name.starts_with("It says")).map(|(_, text)| text).collect();
         assert_eq!(["node", r"C:\work\shop\"], *said);
         assert_eq!("shop", folder_name(&e));
     }

@@ -102,7 +102,10 @@ fn choices<T>(ui: &mut Ui, no: T, yes: (&str, T), more: Vec<(String, T)>, calm: 
 /// Who asks: its name, and beside it what KeyKnock knows about where it comes from.
 fn head(ui: &mut Ui, e: &AccessEvent, title: &str) {
     ui.horizontal(|ui| {
-        ui.label(look::bold(texts::app_name(&e.app)));
+        // a long name must not push out where it comes from
+        let name = texts::app_name(&e.app);
+        let short = if name.chars().count() > 32 { name.chars().take(31).chain(['\u{2026}']).collect() } else { name };
+        ui.label(look::bold(short)).on_hover_text(&e.app);
         look::one_line(ui, RichText::new(texts::app_origin(&e.app)).small().weak()).on_hover_text(&e.app);
     });
     ui.add(egui::Label::new(RichText::new(title).heading()).wrap());
@@ -293,7 +296,7 @@ impl Window for AskChange {
             Grid::new("lines").num_columns(2).min_col_width(140.0).spacing([16.0, 6.0]).show(ui, |ui| {
                 for line in lines {
                     for text in [&line.action, &line.what] {
-                        let text = if line.weakens { RichText::new(text).color(look::color(ui, Tone::Bad)) } else { RichText::new(text) };
+                        let text = if line.weakens { look::bold(text).color(look::color(ui, Tone::Bad)) } else { RichText::new(text) };
                         // not cut off: the owner has to see all of it
                         ui.add(egui::Label::new(text).wrap());
                     }
@@ -302,7 +305,7 @@ impl Window for AskChange {
             });
         });
         if lines.iter().any(|l| l.weakens) {
-            look::problem(ui, "The red lines weaken the protection.");
+            look::problem(ui, "The red, bold lines weaken the protection.");
         }
         reason(ui, &question.event);
         if self.clock.is_over {

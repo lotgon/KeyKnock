@@ -167,7 +167,7 @@ fn a_change_shows_every_line() {
         let (reply, mut answer) = Reply::new();
         let lines = vec![line("New record", "acme/jira", false), line("Stop asking", "*/prod-*", true)];
         let mut screen = Screen::new(AskChange::new(ChangeQuestion { event: event("kk.exe"), lines, waits: Waits::default(), reply }, 60));
-        assert!(screen.has("Allow these 2 changes?") && screen.has("*/prod-*") && screen.has("The red lines weaken"));
+        assert!(screen.has("Allow these 2 changes?") && screen.has("*/prod-*") && screen.has("The red, bold lines weaken"));
         std::thread::sleep(A_WHILE);
         screen.steps();
         screen.press(button);
