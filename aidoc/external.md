@@ -34,7 +34,9 @@ The readable KeePass copy holds only the records, not the servers. Who has only 
 So KeyKnock's own store is always there, also for somebody who only wants to use a server. The alternative, a file of its own, would need its own backup and its own way
 back after a new Windows; it can come later if people ask for it.
 
-`AccessEvent` and `Permission` get `server` (the id, empty for our own OpenBao), and a permission covers only its own server and account. The id is random and never used
+`AccessEvent` and `Permission` get `server` (the id, empty for our own OpenBao), and a permission covers only its own server and account. The
+account is in `who`, as today: the user on that server, or the display name of the token (E05). An ask rule needs no id, since the first part of a name belongs to one
+server; it stays when the server is removed, which can only make KeyKnock ask more. The id is random and never used
 again. Removing a server takes back its permissions; so does another address, mount or account, because behind the same name there are other secrets then.
 
 "`acme/*` for 1 hour" would be the whole server: this button is not shown for its records.
@@ -56,7 +58,8 @@ A token, or a user and a password (userpass; a login for every order, ended afte
 
 1. All names are sorted by server. What can not be read is said before anybody is asked, as far as the server tells (below).
 2. One question for all records, whether they are here or on a server.
-3. After the answer: read, **write the line into the history, then give the value**. For our own OpenBao the hook writes that line; here nobody else does.
+3. After the answer: read, **write the line into the history, then give the value**. For our own OpenBao the hook writes that line; here nobody else does. When the line can not be
+   written, the value is thrown away and the program gets an error. "Allowed" is in the history from before the read, so the read in the server's own log is explained.
 4. All values or none, and never from another server than the named one.
 
 `Read` of a server is only what went through KeyKnock on this computer, and the history says so.

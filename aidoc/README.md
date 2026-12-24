@@ -30,4 +30,4 @@ These files are written for the AI that continues the work. Documentation for pe
 - **Every access is shown.** A corner window for each read, by any client.
 - **The owner decides.** For groups that ask, nothing is given without the owner's click.
 - **No values anywhere** except inside OpenBao and in the environment of the program that asked.
-- **Open source only**, and everything runs on the owner's own computer.
+- **Open source only**, and KeyKnock with its store runs on the owner's own computer. A server is possible by choice, never needed ([external.md](external.md)).

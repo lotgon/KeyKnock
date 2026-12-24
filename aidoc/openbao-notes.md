@@ -113,3 +113,8 @@ KeyKnock does not use these any more (see "The phrase, and no owner password" in
   `error` set and no value.
 - After five wrong passwords for an account OpenBao refuses the right one too, with 403, for 15 minutes (`userpass`, on by default; seen in a test with 2.7.4). `user_lockout "userpass"`
   with `disable_lockout = true` in the configuration switches it off.
+
+## What a server of somebody else answers
+
+Sealed, not set up, TLS, few rights, KV 1 and 2: the table in [external.md](external.md). **Trap:** "the login has ended" and "no right for this path" are both 403 and
+differ only in the text (`permission denied` alone, or `1 error occurred: * permission denied`).
