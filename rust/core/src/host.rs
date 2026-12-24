@@ -354,7 +354,10 @@ impl Host {
             if e.kind == AccessKind::Read {
                 match decision {
                     Some(AccessKind::Allowed) => e.asked = true,
-                    Some(_) => e.until = self.for_an_hour(&e),
+                    Some(_) => {
+                        e.until = self.for_an_hour(&e);
+                        e.always = e.until.is_none() && self.is_always(&e);
+                    }
                     None => e.always = self.is_always(&e),
                 }
             }

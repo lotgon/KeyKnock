@@ -59,8 +59,13 @@ impl Waits {
     }
 }
 
-type Given = (Answer, Option<DateTime<FixedOffset>>);
-const NOTHING: Given = (Answer::NoAnswer, None);
+#[derive(Clone, Copy)]
+enum Given {
+    Answer(Answer, Option<DateTime<FixedOffset>>),
+    /// Nobody answered this question: a permission given in another one covers it.
+    Permission,
+}
+const NOTHING: Given = Given::Answer(Answer::NoAnswer, None);
 
 /// Reads of one process that came at the same moment.
 struct Batch {
@@ -142,7 +147,13 @@ impl Host {
         }
         let mut given = self.ask_together(request.clone(), asker, every_time, gone); // first: writing the history takes a while when many reads come at once
         self.record(request.clone())?;
-        let (answer, until) = given.wait_for(Option::is_some).await.map_or(NOTHING, |given| given.unwrap_or(NOTHING));
+        let (answer, until) = match given.wait_for(Option::is_some).await.map_or(NOTHING, |given| given.unwrap_or(NOTHING)) {
+            Given::Answer(answer, until) => (answer, until),
+            Given::Permission => {
+                let until = self.for_an_hour(&request);
+                return self.record(AccessEvent { until, always: until.is_none(), ..request.now(AccessKind::AllowedByGrant) });
+            }
+        };
         let kind = match answer {
             Answer::NoAnswer => AccessKind::NoAnswer,
             Answer::Deny => AccessKind::Denied,
@@ -230,7 +241,7 @@ impl Host {
             }
         }
         if answer == Answer::NoAnswer && self.is_settled(&batch) {
-            answer = Answer::Once;
+            return Given::Permission;
         }
         // the window does not offer these, and they would hold for more than was asked
         let lasts = !matches!(answer, Answer::NoAnswer | Answer::Deny | Answer::Once);
@@ -243,10 +254,10 @@ impl Host {
             if let Err(x) = self.remember(first, records.collect(), until).await {
                 log::error("A permission could not be saved", &x);
                 self.ui.problem(&format!("The permission could not be saved, so it holds only once: {x}"));
-                return (Answer::Once, None);
+                return Given::Answer(Answer::Once, None);
             }
         }
-        (answer, until)
+        Given::Answer(answer, until)
     }
 
     fn is_settled(&self, batch: &Batch) -> bool {

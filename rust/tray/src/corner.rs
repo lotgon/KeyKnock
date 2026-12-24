@@ -11,10 +11,14 @@ use std::time::{Duration, Instant};
 const MOST: usize = 5;
 const WIDTH: f32 = 470.0;
 const NOTE_LINES: usize = 3;
-/// A new line moves the others: a click that was meant for one of them does nothing.
+/// A new line moves the others. A click counts when nothing has moved for so long before the button went down, nor since.
 const NO_CLICK: Duration = Duration::from_millis(500);
 /// Lines stay for so long after the mouse moved over them. A mouse that only lies there does not keep them.
 const AFTER_MOUSE: Duration = Duration::from_secs(5);
+
+/// How long a line about a read stays.
+const SHOWN: Duration = Duration::from_secs(10);
+const NOTE_SHOWN: Duration = Duration::from_secs(30);
 
 enum What {
     /// How often, and whether a permission lets it pass without a question.
@@ -48,31 +52,49 @@ struct Rows {
     /// The window does not show them yet.
     is_new: bool,
     moved: Option<Instant>,
+    /// See [`NO_CLICK`]: the mouse button that is down now went down on lines that stood still.
+    is_sure: bool,
+    /// The window stands left of a question.
+    beside: bool,
 }
 
 impl Rows {
     /// The same again is counted, not repeated.
     fn event(&mut self, e: AccessEvent, is_covered: bool) {
-        let same = self.all.iter().position(|r| matches!(&r.what, What::Event(o, ..) if (o.kind, &o.who, &o.app, &o.secret) == (e.kind, &e.who, &e.app, &e.secret)));
-        let before = match same.map(|i| self.all.remove(i).what) {
-            Some(What::Event(_, count, _)) => count,
-            _ => 0,
-        };
-        self.add(What::Event(e.into(), before + 1, is_covered), 10);
+        let what = |e: &AccessEvent| (e.kind, e.who.clone(), e.app.clone(), e.secret.clone(), e.always, e.asked, e.until);
+        for row in &mut self.all {
+            if let What::Event(shown, count, covered) = &mut row.what
+                && what(shown) == what(&e)
+            {
+                // it stays where it is: the owner must be able to click while a program reads on and on
+                (**shown, *count, *covered) = (e, *count + 1, is_covered);
+                row.until = row.until.max(Instant::now() + SHOWN);
+                self.is_new = true;
+                return;
+            }
+        }
+        self.add(What::Event(e.into(), 1, is_covered), SHOWN);
     }
 
-    fn add(&mut self, what: What, seconds: u64) {
+    fn add(&mut self, what: What, shown: Duration) {
         if self.all.len() == MOST {
             // a busy program must not push a note away
-            let oldest = self.all.iter().position(|r| matches!(r.what, What::Event(..))).unwrap_or(0);
+            let events = self.all.iter().enumerate().filter(|(_, r)| matches!(r.what, What::Event(..)));
+            let oldest = events.min_by_key(|(_, r)| r.until).map_or(0, |(i, _)| i);
             self.all.remove(oldest);
         }
-        self.all.push(Row { what, until: Instant::now() + Duration::from_secs(seconds) });
+        self.all.push(Row { what, until: Instant::now() + shown });
         self.have_moved();
     }
 
     fn have_moved(&mut self) {
-        (self.is_new, self.moved) = (true, Some(Instant::now()));
+        (self.is_new, self.moved, self.is_sure) = (true, Some(Instant::now()), false);
+    }
+
+    fn stand(&mut self, beside: bool) {
+        if std::mem::replace(&mut self.beside, beside) != beside {
+            self.have_moved();
+        }
     }
 
     fn end_old(&mut self, now: Instant) {
@@ -88,6 +110,9 @@ impl Rows {
     }
 
     fn show(&mut self, ui: &mut Ui) -> Option<Click> {
+        if ui.input(|i| i.pointer.any_pressed()) {
+            self.is_sure = self.moved.is_none_or(|moved| moved.elapsed() > NO_CLICK);
+        }
         ui.style_mut().visuals = egui::Visuals::dark(); // whatever the other windows are
         ui.painter().rect_filled(ui.max_rect(), 6.0, windows::CORNER);
         // first, so that the buttons lie over it
@@ -115,7 +140,7 @@ impl Rows {
             let stay = Instant::now() + AFTER_MOUSE;
             self.all.iter_mut().for_each(|r| r.until = r.until.max(stay));
         }
-        click.filter(|_| self.moved.is_none_or(|moved| moved.elapsed() > NO_CLICK))
+        click.filter(|_| self.is_sure)
     }
 }
 
@@ -164,7 +189,7 @@ impl Corner {
     }
 
     pub fn note(&self, text: &str) {
-        self.rows(|rows| rows.add(What::Note(text.into()), 30));
+        self.rows(|rows| rows.add(What::Note(text.into()), NOTE_SHOWN));
     }
 
     /// Takes everything off the screen and gives back the notes.
@@ -186,6 +211,7 @@ impl Corner {
         let now = Instant::now();
         let (height, next, is_new) = self.rows(|rows| {
             rows.end_old(now);
+            rows.stand(beside);
             (rows.height(), rows.all.iter().map(|r| r.until).min(), std::mem::take(&mut rows.is_new))
         });
         let Some(next) = next else { return };
@@ -220,12 +246,15 @@ mod tests {
     #[test]
     fn the_same_again_is_counted_and_a_note_stays() {
         let mut rows = Rows::default();
-        rows.add(What::Note("Backups are off".into()), 30);
+        rows.add(What::Note("Backups are off".into()), NOTE_SHOWN);
         for i in 0..9 {
             rows.event(read(&format!("acme/r{}", i / 2)), false);
         }
         let texts: Vec<_> = rows.all.iter().map(|r| match &r.what { What::Event(e, count, _) => format!("{} {count}", e.secret), What::Note(text) => text.clone() }).collect();
         assert_eq!(["Backups are off", "acme/r1 2", "acme/r2 2", "acme/r3 2", "acme/r4 1"], *texts);
+        // with another reason it is not the same
+        rows.event(AccessEvent { always: false, asked: true, ..read("acme/r4") }, true);
+        assert!(matches!(rows.all[4].what, What::Event(_, 1, true)));
     }
 
     fn screen(rows: Rows) -> Harness<'static, (Rows, Option<Click>)> {
@@ -252,6 +281,19 @@ mod tests {
         // the lines have just moved: the click was meant for another one
         screen.get_by_label("Take back").click();
         screen.run_steps(4);
+        assert_eq!(None, screen.state().1);
+        std::thread::sleep(NO_CLICK);
+        // the same read again moves nothing, a new line between press and release does
+        screen.state_mut().0.event(AccessEvent { always: false, asked: true, ..read("acme/mail") }, false);
+        let at = screen.get_by_label("Take back").rect().center();
+        let mouse = |pressed| Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        screen.event(Event::PointerMoved(at));
+        screen.event(mouse(true));
+        screen.run_steps(2);
+        assert!(screen.state().0.is_sure);
+        screen.state_mut().0.stand(true); // a question came up
+        screen.event(mouse(false));
+        screen.run_steps(2);
         assert_eq!(None, screen.state().1);
         std::thread::sleep(NO_CLICK);
         screen.get_by_label("Take back").click();

@@ -207,6 +207,10 @@ async fn the_first_read_asks_and_the_answer_is_remembered() {
     };
     let (both, ()) = tokio::join!(both, answered);
     assert_eq!(("200".into(), "200".into()), both);
+    // only one of them was answered
+    let mut reads: Vec<_> = host.history.last(6).unwrap().into_iter().filter(|e| e.kind == AccessKind::Read).map(|e| (e.asked, e.always)).collect();
+    reads.sort();
+    assert_eq!([(false, true), (true, false)], *reads);
     assert!(owner.open.lock().unwrap().remove(0).reply.is_closed());
     assert_eq!(vec!["acme/mail"], host.permissions().iter().map(|p| &*p.record).collect::<Vec<_>>());
     owner.asked.lock().unwrap().clear();

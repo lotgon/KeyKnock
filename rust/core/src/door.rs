@@ -300,9 +300,10 @@ impl Host {
             let every_time = self.asks_every_time(record).await;
             let is_always = !every_time && self.is_always(&e);
             let kind = if is_always { AccessKind::Allowed } else { self.decide(e.clone(), &asker, every_time, gone.clone()).await? };
+            let by_permission = is_always || kind == AccessKind::AllowedByGrant;
             let until = if kind == AccessKind::AllowedByGrant { self.for_an_hour(&e) } else { None };
-            let e = AccessEvent { always: is_always, until, asked: !is_always && kind == AccessKind::Allowed, ..e };
-            Ok::<_, Error>((e, kind, is_always || kind == AccessKind::AllowedByGrant))
+            let e = AccessEvent { always: by_permission && until.is_none(), until, asked: !by_permission, ..e };
+            Ok::<_, Error>((e, kind, by_permission))
         };
         let start = Instant::now();
         let mut decided = vec![];

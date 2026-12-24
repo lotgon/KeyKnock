@@ -206,7 +206,7 @@ impl App {
                 self.windows.repaint(&self.link.ctx, Kind::Settings);
                 // the question has its own window, and "allowed" is followed by the read itself
                 if !matches!(e.kind, AccessKind::Ask | AccessKind::AskChange | AccessKind::Allowed | AccessKind::AllowedByGrant | AccessKind::Backup) && !self.quiet.is_on() {
-                    let is_covered = self.host.as_ref().is_some_and(|host| host.is_covered(&e));
+                    let is_covered = e.kind == AccessKind::Read && self.host.as_ref().is_some_and(|host| host.is_covered(&e));
                     self.corner.event(e, is_covered);
                 }
             }
