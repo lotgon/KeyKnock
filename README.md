@@ -33,7 +33,7 @@ OpenBao keeps the secrets and checks the rights. KeyKnock makes every access vis
 
 *Drawn, not recorded; all names are made up.*
 
-The same for a store on a server, as short animations: [docs/how-it-works.html](docs/how-it-works.html). GitHub shows only the source of this page, so download
+The same, also for a store on a server, as short animations: [docs/how-it-works.html](docs/how-it-works.html). GitHub shows only the source of this page, so download
 it and open it in a browser. Its first animation is what KeyKnock does today; the other two, with OpenBao on a server, are planned.
 
 1. `kk run -- program` reads `keyknock.env` in the project folder. The file has names and places, no values, and lives in git.
