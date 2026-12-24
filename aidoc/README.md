@@ -27,7 +27,7 @@ These files are written for the AI that continues the work. Documentation for pe
 ## Things that must stay true
 
 - **No record, no secret.** A read that KeyKnock could not write to the history gives no value.
-- **Every access is shown.** A corner window for each read, by any client.
+- **Every access is shown.** A corner window for each read of our own store, by any client, and for each read of a server that goes through KeyKnock.
 - **The owner decides.** For groups that ask, nothing is given without the owner's click.
 - **No values anywhere** except inside OpenBao and in the environment of the program that asked.
 - **Open source only**, and KeyKnock with its store runs on the owner's own computer. A server is possible by choice, never needed ([external.md](external.md)).

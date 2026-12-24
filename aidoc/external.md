@@ -48,6 +48,8 @@ not know.
 
 A token, or a user and a password (userpass; a login for every order, ended after it). The owner types it into a window of KeyKnock, never into `kk` or a chat.
 
+- **One refused login is the last one.** Five wrong passwords lock the account on the server for 15 minutes, for everybody who uses it. After the first refusal KeyKnock
+  keeps "the login was refused" with the server, also over a restart, and sends no login until the owner has changed it or pressed "Try again".
 - https only, except for `127.0.0.1` (a server in Docker on this computer). While such a server is stopped, another user of this computer could take its port and get the
   login; the window says so when such an address is added. An own CA can be given as a file; "do not check the certificate" does not exist.
 - No redirects: a header with the token would go along to another address. The answer names the address, and the owner decides.
@@ -59,7 +61,8 @@ A token, or a user and a password (userpass; a login for every order, ended afte
 1. All names are sorted by server. What can not be read is said before anybody is asked, as far as the server tells (below).
 2. One question for all records, whether they are here or on a server.
 3. After the answer: read, **write the line into the history, then give the value**. For our own OpenBao the hook writes that line; here nobody else does. When the line can not be
-   written, the value is thrown away and the program gets an error. "Allowed" is in the history from before the read, so the read in the server's own log is explained.
+   written, the value is thrown away and the program gets an error. The corner window comes with the line, as for
+   every read. "Allowed" is in the history from before the read, so the read in the server's own log is explained.
 4. All values or none, and never from another server than the named one.
 
 `Read` of a server is only what went through KeyKnock on this computer, and the history says so.
@@ -76,6 +79,7 @@ Tried on 2026-12-24 with throwaway servers, OpenBao 2.7.4:
 | Unknown CA | the TLS handshake fails | the certificate is not trusted |
 | http to an https port | 400, plain text, not JSON | not an OpenBao address, try https |
 | Wrong user or password | 400, the same for both | the login was refused |
+| Account locked after wrong passwords | 403 for the login, also with the right password (see `openbao-notes.md`; the text is still to be looked at in step 1) | the account may be locked, wait 15 minutes |
 | Token ended or made up | 403 with exactly `permission denied`, also for `auth/token/lookup-self` | the login has ended |
 | No right for this path | 403 with `1 error occurred: * permission denied` | the server does not allow it |
 | Namespace that does not exist | 404 `namespace not found` | (namespaces come later) |
