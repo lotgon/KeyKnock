@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>How KeyKnock gives passwords to programs</title>
+<style>
+  :root {
+    --page: #ffffff; --box: #f5f6f8; --window: #ffffff; --text: #1f2328; --soft: #57606a; --line: #8c959f; --edge: #c9d0d8;
+    --main: rgb(9, 90, 170); --on-main: #ffffff; --yes: rgb(20, 110, 40); --no: rgb(178, 34, 34);
+    --note: #2b3036; --on-note: #ffffff; --on-note-soft: #c6ccd3;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #15181c; --box: #1f2429; --window: #2a3037; --text: #e6e9ec; --soft: #a9b1ba; --line: #77818c; --edge: #444c56;
+      --main: rgb(130, 180, 240); --on-main: #10202f; --yes: rgb(140, 200, 140); --no: rgb(245, 120, 110);
+      --note: #3a424b; --on-note: #ffffff; --on-note-soft: #ccd2d9;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--text); font: 15px/1.4 "Segoe UI", system-ui, -apple-system, Helvetica, Arial, sans-serif; }
+  main { max-width: 1144px; margin: 0 auto; padding: 10px 12px 16px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 8px; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--main); outline-offset: 2px; }
+
+  [role=tablist] { display: flex; gap: 6px; border-bottom: 1px solid var(--edge); }
+  [role=tab] { background: none; border: 0; border-bottom: 3px solid transparent; padding: 6px 12px; color: var(--soft); }
+  [role=tab][aria-selected=true] { color: var(--text); border-bottom-color: var(--main); font-weight: 600; }
+
+  #state { margin: 8px 0 6px; font-size: 14px; color: var(--soft); }
+  #state b { display: inline-block; margin-right: 6px; padding: 0 8px; border: 1px solid var(--line); border-radius: 4px; color: var(--text); font-weight: 600; }
+  #state.planned b { border-style: dashed; }
+
+  #stage { display: block; width: 100%; height: auto; margin: 0 auto; }
+  #stage text { fill: var(--text); font-size: 12.5px; }
+  #stage .h { font-size: 15px; font-weight: 600; }
+  #stage .q { font-size: 17px; font-weight: 600; }
+  #stage .q.tight { font-size: 13.5px; }
+  #stage .s { fill: var(--soft); }
+  #stage .b { font-weight: 600; }
+  #stage .small { font-size: 11.5px; }
+  #stage .yes { fill: var(--yes); }
+  #stage .no { fill: var(--no); }
+  #stage .mid { text-anchor: middle; }
+  #stage .end { text-anchor: end; }
+
+  #caption { min-height: 28px; margin: 8px 0; text-align: center; font-size: 18px; }
+  #caption.end { font-weight: 600; }
+
+  #history { margin: 0 auto; max-width: 760px; }
+  #history h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--soft); }
+  #rows { list-style: none; margin: 2px 0 0; padding: 0; border-top: 1px solid var(--edge); }
+  #rows li { display: grid; grid-template-columns: 70px 150px 170px 1fr; height: 23px; align-items: center; border-bottom: 1px solid var(--edge); font-size: 13.5px; white-space: nowrap; }
+  #rows .later span { visibility: hidden; }
+  #rows .yes { color: var(--yes); }
+  #rows .no { color: var(--no); }
+
+  #controls { display: flex; align-items: center; gap: 8px; max-width: 760px; margin: 10px auto 0; }
+  #controls button { min-width: 74px; padding: 5px 12px; background: var(--box); border: 1px solid var(--line); border-radius: 6px; }
+  #controls button:disabled { opacity: .5; cursor: default; }
+  #time { flex: 1; min-width: 60px; accent-color: var(--main); }
+  #clock { min-width: 84px; text-align: right; font-size: 13px; color: var(--soft); font-variant-numeric: tabular-nums; }
+  [hidden] { display: none !important; }
+
+  @media (max-width: 983px) {
+    #stage { max-width: 400px; }
+  }
+  @media (max-width: 600px) {
+    main { padding-bottom: 0; }
+    h1 { font-size: 17px; }
+    [role=tablist] { gap: 0; }
+    [role=tab] { flex: 1; padding: 4px; font-size: 13px; line-height: 1.25; }
+    #state { font-size: 13px; }
+    #caption { min-height: 42px; margin: 4px 0; font-size: 15px; line-height: 21px; }
+    /* the columns are as wide as their words, whatever the font is */
+    #rows { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr); column-gap: 5px; }
+    #rows li { grid-column: 1 / -1; grid-template-columns: subgrid; height: 20px; font-size: 11.5px; }
+    #rows span:last-child { overflow: hidden; text-overflow: ellipsis; }
+    #controls { margin-top: 6px; gap: 6px; }
+    #controls button { min-width: 62px; padding: 5px 8px; font-size: 14px; }
+    #clock { min-width: 66px; font-size: 12px; }
+  }
+  /* where the picture is higher than the screen, everything around it stays in sight while it scrolls */
+  @media (max-width: 983px) and (min-height: 600px) {
+    main { padding-bottom: 0; }
+    #state { position: sticky; top: 0; margin: 4px 0; padding: 4px 0; background: var(--page); }
+    #panel { position: sticky; bottom: 0; padding: 4px 0 8px; background: var(--page); border-top: 1px solid var(--edge); }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>How KeyKnock gives passwords to programs</h1>
+  <div role="tablist" aria-label="Where OpenBao, the store of the passwords, runs">
+    <button role="tab" id="tab1" aria-controls="view">On this computer</button>
+    <button role="tab" id="tab2" aria-controls="view">On my own server or NAS</button>
+    <button role="tab" id="tab3" aria-controls="view">An OpenBao that exists already</button>
+  </div>
+  <div id="view" role="tabpanel">
+    <p id="state"></p>
+    <svg id="stage" role="img"></svg>
+    <div id="panel">
+      <p id="caption"></p>
+      <section id="history" aria-label="History">
+        <h2>History, kept by KeyKnock on this computer</h2>
+        <ol id="rows"></ol>
+      </section>
+      <div id="controls">
+        <button id="play">Pause</button>
+        <button id="back" hidden>Back</button>
+        <button id="next" hidden>Next</button>
+        <button id="restart">Restart</button>
+        <input id="time" type="range" min="0" step="0.1" value="0" aria-label="Time">
+        <span id="clock"></span>
+      </div>
+    </div>
+  </div>
+  <noscript>This page needs JavaScript to draw its pictures.</noscript>
+</main>
+
+<script>
+"use strict";
+
+/* Every picture is computed from the scene and the second alone, see draw(). All lists below are sorted by time.
+
+   says    [from, sentence]                               the last one is the summary
+   moves   {what, way, from, to, until}                   until: how long it stays where it arrived
+   asks    {from, press, to, who, record, answer}         the question window
+   notes   [from, to, first line, second line]            the corner window
+   locks   {name: [[from, "shut" | "open" | "no", word]]}
+   programs, keyknock, sealed, history: what is written there from that second on */
+
+const CLAUDE = "Claude Code", CODEX = "Codex";
+
+const SCENES = [
+  {
+    length: 30,
+    state: ["Works now", "An early version, for Windows."],
+    about: "Claude Code, KeyKnock and OpenBao are all on this computer. KeyKnock runs OpenBao.",
+    records: ["acme/jira", "acme/gitlab"],
+    where: "from this computer",
+    runs: ["Run by KeyKnock", "It starts OpenBao and makes the backups."],
+    says: [
+      [0, "The passwords are in OpenBao, here on this computer."],
+      [2.2, "Claude Code asks for acme/jira."],
+      [3.7, "KeyKnock sees for itself which program asks."],
+      [5.4, "It is the first time, so KeyKnock asks you."],
+      [7.9, "You press Always allow."],
+      [9.1, "KeyKnock asks OpenBao for the password."],
+      [10.3, "First the history line, then Claude Code gets the key."],
+      [14.4, "Claude Code asks for acme/jira again."],
+      [15.8, "No question this time, but a history line and a note."],
+      [18.4, "The key goes to Claude Code."],
+      [20.3, "Another program, Codex, asks for the same record."],
+      [21.8, "Your Always was for Claude Code only, so KeyKnock asks."],
+      [24.1, "You press Deny."],
+      [25.1, "The key does not move. Codex gets an error."],
+      [27.2, "The passwords are stored on this computer. KeyKnock runs OpenBao and its backups."],
+    ],
+    moves: [
+      { what: "dot", way: "ask", from: 2.3, to: 3.5, until: 9.1 },
+      { what: "dot", way: "fetch", from: 9.1, to: 10.1, until: 12 },
+      { what: "key", way: "all", from: 12, to: 14, until: 14.4 },
+      { what: "dot", way: "ask", from: 14.4, to: 15.6, until: 15.8 },
+      { what: "dot", way: "fetch", from: 15.8, to: 16.6, until: 18.4 },
+      { what: "key", way: "all", from: 18.4, to: 20.1, until: 99 },
+      { what: "dot", way: "ask2", from: 20.4, to: 21.6, until: 25.1 },
+    ],
+    asks: [
+      { from: 5.5, press: 7.9, to: 9.1, who: CLAUDE, record: "acme/jira", answer: "Always allow" },
+      { from: 21.9, press: 24.1, to: 25.1, who: CODEX, record: "acme/jira", answer: "Deny" },
+    ],
+    notes: [
+      [11.2, 14.4, "acme/jira", "Claude Code read it, you allowed it"],
+      [17.4, 20.3, "acme/jira", "Claude Code read it, always allowed"],
+    ],
+    locks: {
+      you: [[0, "shut", "closed"], [8.2, "open", "open: always"]],
+      you2: [[0, "shut", "closed"], [24.4, "no", "no"]],
+    },
+    programs: [
+      [[0], [14, "yes", "got the key"], [14.4], [20.1, "yes", "got the key"]],
+      [[0], [25.1, "no", "no key"]],
+    ],
+    keyknock: [
+      [0], [3.7, CLAUDE, "", "a new program"], [7.9, CLAUDE, "yes", "you said: always"], [14.4],
+      [15.6, CLAUDE, "yes", "always allowed"], [20.3], [21.6, CODEX, "", "a new program"], [24.1, CODEX, "no", "you said: no"],
+    ],
+    history: [
+      [10.4, "10:02", CLAUDE, "acme/jira", "yes", "read, you allowed it"],
+      [16.7, "10:05", CLAUDE, "acme/jira", "yes", "read, always allowed"],
+      [25.3, "10:06", CODEX, "acme/jira", "no", "denied"],
+    ],
+  },
+  {
+    length: 30,
+    state: ["Planned", "This does not work yet."],
+    about: "Claude Code and KeyKnock are on this computer. OpenBao is on your own server or NAS, reached by HTTPS.",
+    records: ["home/backup", "home/photos"],
+    region: "Your server or NAS",
+    where: "from your server",
+    runs: ["Run by you", "You open it, and you make its backups."],
+    says: [
+      [0, "This password is on your own server, not on this computer."],
+      [2.4, "Claude Code asks for home/backup."],
+      [3.9, "KeyKnock logs in itself. Claude Code never sees this login."],
+      [6.8, "The server is open, so KeyKnock asks you."],
+      [9.2, "You press Allow once."],
+      [10.4, "KeyKnock asks your server for the password."],
+      [11.8, "The server sends the key to KeyKnock, over HTTPS."],
+      [13.6, "First the history gets its line."],
+      [15.4, "Then the key goes on. KeyKnock keeps no copy."],
+      [17.7, "Later the server restarts and is sealed: locked until you open it."],
+      [20.5, "Claude Code asks for home/backup again."],
+      [22, "The server gives nothing while it is sealed."],
+      [23.6, "KeyKnock says why, and looks for the password nowhere else."],
+      [26.4, "You run the server: opening it and its backups are up to you."],
+    ],
+    moves: [
+      { what: "dot", way: "ask", from: 2.5, to: 3.7, until: 10.4 },
+      { what: "login", way: "fetch", from: 4.3, to: 6.2, until: 6.8 },
+      { what: "dot", way: "fetch", from: 10.4, to: 11.6, until: 11.8 },
+      { what: "key", way: "out", from: 11.9, to: 13.4, until: 15.5 },
+      { what: "key", way: "in", from: 15.5, to: 17.1, until: 17.7 },
+      { what: "dot", way: "ask", from: 20.6, to: 21.8, until: 22 },
+      { what: "dot", way: "fetch", from: 22, to: 23.2, until: 23.6 },
+    ],
+    asks: [{ from: 6.9, press: 9.2, to: 10.4, who: CLAUDE, record: "home/backup", answer: "Allow once" }],
+    notes: [[14.4, 17.7, "home/backup", "Claude Code read it, you allowed it"]],
+    locks: { you: [[0, "shut", "closed"], [9.5, "open", "open: once"], [17.7, "shut", "closed"]] },
+    programs: [[[0], [17.1, "yes", "got the key"], [17.7], [23.6, "no", "no key"]]],
+    keyknock: [
+      [0], [3.7, CLAUDE, "", "a new program"], [9.2, CLAUDE, "yes", "you said: once"], [17.7],
+      [21.8, CLAUDE, "", "asking the server"], [23.6, CLAUDE, "no", "server is sealed"],
+    ],
+    sealed: 17.9,
+    history: [
+      [13.7, "10:02", CLAUDE, "home/backup", "yes", "read, you allowed it"],
+      [23.8, "21:40", CLAUDE, "home/backup", "no", "failed, server sealed"],
+    ],
+  },
+  {
+    length: 30,
+    state: ["Planned", "This does not work yet."],
+    about: "Claude Code and KeyKnock are on this computer. OpenBao belongs to the company Acme, whose administrator runs it and sets the rules.",
+    records: ["acme/jira", "acme/payroll"],
+    region: "Acme's server",
+    where: "from Acme's server",
+    runs: ["Run by Acme's administrator", "Opens it, backs it up and sets the rules."],
+    rules: [["acme/jira", "yes", "may read"], ["acme/payroll", "no", "may not read"]],
+    says: [
+      [0, "This OpenBao belongs to Acme. KeyKnock changes nothing there."],
+      [2.3, "Claude Code asks for acme/jira."],
+      [3.7, "This server tells what a login may read, so KeyKnock asks it first."],
+      [5.4, "The server's rules say yes. The first lock opens."],
+      [7.1, "Now KeyKnock asks you."],
+      [9.1, "You press For 1 hour. The second lock opens."],
+      [10.7, "Both locks are open, so the key may move."],
+      [12.3, "First the history line, then Claude Code gets the key."],
+      [15, "Now Claude Code asks for acme/payroll."],
+      [16.4, "The server's rules say no, so you are not even asked."],
+      [20, "Within the hour, Claude Code asks for acme/jira again."],
+      [21.6, "First lock: the server's rules. Second lock: your answer."],
+      [23.9, "Both are open, so the key passes."],
+      [27, "Two locks: the company's rules and your answer. Neither replaces the other."],
+    ],
+    moves: [
+      { what: "dot", way: "ask", from: 2.3, to: 3.5, until: 10.7 },
+      { what: "login", way: "fetch", from: 3.8, to: 5.2, until: 5.6 },
+      { what: "key", way: "out", from: 10.8, to: 12.1, until: 13.7 },
+      { what: "key", way: "in", from: 13.7, to: 14.8, until: 15 },
+      { what: "dot", way: "ask", from: 15.1, to: 16.2, until: 18.6 },
+      { what: "login", way: "fetch", from: 16.4, to: 17.6, until: 18 },
+      { what: "dot", way: "ask", from: 20, to: 21.1, until: 23.9 },
+      { what: "login", way: "fetch", from: 21.1, to: 22, until: 22.4 },
+      { what: "key", way: "out", from: 23.9, to: 25, until: 25.8 },
+      { what: "key", way: "in", from: 25.8, to: 26.8, until: 99 },
+    ],
+    asks: [{ from: 7.2, press: 9.1, to: 10.7, who: CLAUDE, record: "acme/jira", answer: "For 1 hour" }],
+    notes: [
+      [13, 15, "acme/jira", "Claude Code read it, you allowed it"],
+      [25.4, 99, "acme/jira", "Claude Code read it, allowed until 11:02"],
+    ],
+    locks: {
+      server: [[0, "shut", "closed"], [5.4, "open", "open"], [15, "shut", "closed"], [17.7, "no", "no"], [20, "shut", "closed"], [22.1, "open", "open"]],
+      you: [[0, "shut", "closed"], [9.4, "open", "open: 1 hour"], [15, "shut", "closed"], [22.9, "open", "open: 1 hour"]],
+    },
+    programs: [[[0], [14.8, "yes", "got the key"], [15], [18.6, "no", "no key"], [20], [26.8, "yes", "got the key"]]],
+    keyknock: [
+      [0], [3.5, CLAUDE, "", "asking the server"], [5.4, CLAUDE, "", "the server allows it"], [9.1, CLAUDE, "yes", "you said: 1 hour"], [15],
+      [16.2, CLAUDE, "", "asking the server"], [17.8, CLAUDE, "no", "server said no"], [20],
+      [21.1, CLAUDE, "", "asking the server"], [22.9, CLAUDE, "yes", "allowed until 11:02"],
+    ],
+    history: [
+      [12.4, "10:02", CLAUDE, "acme/jira", "yes", "read, you allowed it"],
+      [18.2, "10:07", CLAUDE, "acme/payroll", "no", "refused by server"],
+      [25.1, "10:31", CLAUDE, "acme/jira", "yes", "read, till 11:02"],
+    ],
+  },
+];
+
+/* ---------- where things stand: side by side, or one below the other on a narrow screen ---------- */
+
+function places(index, narrow) {
+  const far = index > 0, rules = index === 2;
+  if (!narrow) {
+    return {
+      narrow, size: [1120, 422],
+      here: [6, 6, far ? 694 : 1108, 410],
+      there: [760, 6, 354, rules ? 368 : 256],
+      programs: [[34, 60, 170, 80], [34, 172, 170, 80]],
+      key: [182, 112], nameAt: [12, 24], stateAt: [12, 64],
+      keyknock: [400, 46, 240, 206], keyknockText: [416, 142],
+      store: [870, 46, 228, 118], row: [893, 112], rowStep: 32,
+      runs: [776, 192, 322, 56], rulesBox: [776, 258, 322, 102],
+      ask: [far ? 376 : 790, 258, 312, 146],
+      wire: far ? [730, 66] : null,
+      legend: [34, 340],
+      locks: { you: [302, 112], you2: [302, 224], server: [815, 112] },
+      lanes: [[204, 88, 400, 88], [400, 112, 204, 112], [640, 88, 870, 88], [870, 112, 640, 112]]
+        .concat(far ? [] : [[204, 200, 400, 200], [400, 224, 204, 224]]),
+      ways: {
+        ask: [212, 88, 388, 88], ask2: [212, 200, 388, 200], fetch: [652, 88, 856, 88],
+        out: [893, 112, 520, 112], in: [520, 112, 182, 112], all: [893, 112, 182, 112],
+      },
+    };
+  }
+  const top = far ? (rules ? 480 : 444) : 296;
+  return {
+    narrow, size: [350, far ? (rules ? 718 : 594) : 592],
+    here: [2, 2, 346, far ? 396 : 588],
+    there: [2, 422, 346, rules ? 294 : 170],
+    programs: [[12, 28, 158, 66], [180, 28, 158, 66]],
+    key: [120, 78], nameAt: [10, 20], stateAt: [10, 55],
+    keyknock: [12, 152, 326, 100], keyknockText: [170, 174],
+    store: [12, top, 326, 76], row: [120, top + 24], rowStep: 28,
+    runs: [12, top + 86, 326, 54], rulesBox: [12, top + 148, 326, 82],
+    ask: [164, far ? 262 : 448, 174, 128],
+    wire: [176, 414],
+    legend: [12, far ? 340 : 540],
+    locks: { you: [120, 122], you2: [288, 122], server: [120, 450] },
+    lanes: [[146, 94, 146, 152], [120, 152, 120, 94], [146, 252, 146, top], [120, top, 120, 252]]
+      .concat(far ? [] : [[314, 94, 314, 152], [288, 152, 288, 94]]),
+    ways: {
+      ask: [146, 100, 146, 142], ask2: [314, 100, 314, 142], fetch: [146, 260, 146, top - 10],
+      out: [120, top + 24, 120, 202], in: [120, 202, 120, 78], all: [120, top + 24, 120, 78],
+    },
+  };
+}
+
+/* ---------- small pictures ---------- */
+
+const MARK = { yes: "\u2713 ", no: "\u2715 ", "": "" };
+
+const text = (x, y, words, kind = "") => `<text x="${x}" y="${y}" class="${kind}">${words}</text>`;
+
+const box = ([x, y, w, h], fill, edge, more = "") => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="7" fill="var(--${fill})" stroke="var(--${edge})" ${more}/>`;
+
+const keyIcon = (x, y, color = "main") =>
+  `<g transform="translate(${x} ${y})" fill="none" stroke="var(--${color})" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="-6" cy="0" r="4.4"/><path d="M-1.6 0H11M10 0V5M5 0V4"/></g>`;
+
+const dotIcon = (x, y) => `<circle cx="${x}" cy="${y}" r="6" fill="var(--text)"/>`;
+
+const loginIcon = (x, y) => box([x - 19, y - 9, 38, 18], "window", "text") + text(x, y + 4, "login", "small mid");
+
+const person = (x, y) => `<g fill="none" stroke="var(--text)" stroke-width="1.8" stroke-linecap="round"><circle cx="${x}" cy="${y - 6}" r="5"/><path d="M${x - 10} ${y + 12}a10 9 0 0 1 20 0"/></g>`;
+
+const app = (x, y) => `<g fill="none" stroke="var(--text)" stroke-width="1.8" stroke-linejoin="round"><rect x="${x - 10}" y="${y - 8}" width="20" height="17" rx="2"/><path d="M${x - 10} ${y - 3}h20"/></g>`;
+
+/** A lock beside the way of the key, and the bar that it puts across this way. */
+function lock(p, name, state, word) {
+  const [x, y] = p.locks[name], color = { shut: "soft", open: "yes", no: "no" }[state];
+  const owner = name === "server" ? "server's rules" : "your answer", tone = { shut: "s", open: "yes", no: "no" }[state];
+  const cx = p.narrow ? x - 22 : x, cy = p.narrow ? y - 15 : y + 27;
+  const bow = state === "open" ? `M${cx - 5} ${cy - 1}v-5a5 5 0 0 1 9.6 -2` : `M${cx - 5} ${cy - 1}v-4a5 5 0 0 1 10 0v4`;
+  const bar = state === "open" ? "" : `<path d="${p.narrow ? `M${x - 9} ${y}h18` : `M${x} ${y - 9}v18`}" stroke="var(--${color})" stroke-width="4" stroke-linecap="round"/>`;
+  const said = (state === "no" ? MARK.no : state === "open" ? MARK.yes : "") + word;
+  return `${bar}<path d="${bow}" fill="none" stroke="var(--${color})" stroke-width="2"/><rect x="${cx - 8}" y="${cy - 1}" width="16" height="11" rx="2" fill="var(--${color})"/>` +
+    (p.narrow ? text(x - 14, y + 8, owner, "small end b") + text(x - 14, y + 22, said, `small end ${tone}`)
+      : text(x, y + 53, owner, "small mid b") + text(x, y + 68, said, `small mid ${tone}`));
+}
+
+/* ---------- a picture of one second ---------- */
+
+const clamp = (x, low, high) => Math.min(high, Math.max(low, x));
+const last = (list, t) => list.filter(entry => entry[0] <= t).at(-1);
+/** 0 to 1: there from `from` to `to`, with a short way in and out. */
+const shown = (t, from, to) => clamp(Math.min((t - from) / 0.2, (to - t) / 0.2), 0, 1);
+const smooth = x => x * x * (3 - 2 * x);
+
+function draw(index, t, narrow) {
+  const s = SCENES[index], p = places(index, narrow), out = [];
+  const add = (...parts) => out.push(...parts);
+
+  // the computer and the server
+  add(box(p.here, "page", "line", 'stroke-width="1.5"'), text(p.here[0] + 12, p.here[1] + (narrow ? 17 : 22), "This computer", "b"));
+  if (s.region) {
+    const [x, y, w] = p.there;
+    add(box(p.there, "page", "line", 'stroke-width="1.5" stroke-dasharray="6 4"'));
+    add(narrow ? text(x + w - 12, y + 16, s.region, "b end") : text(x + 16, y + 22, s.region, "b"));
+    add(text(...p.wire, "HTTPS", narrow ? "small s" : "small s mid"));
+  }
+  for (const [x1, y1, x2, y2] of p.lanes) {
+    const dx = Math.sign(x2 - x1), dy = Math.sign(y2 - y1), x = x2 - 2 * dx, y = y2 - 2 * dy;
+    const tip = `M${x - 5 * dx - 4 * dy} ${y - 5 * dy - 4 * dx}L${x} ${y}L${x - 5 * dx + 4 * dy} ${y - 5 * dy + 4 * dx}`;
+    add(`<path d="M${x1} ${y1}L${x} ${y}${tip}" fill="none" stroke="var(--line)" stroke-width="1.3"/>`);
+  }
+
+  // the programs
+  s.programs.forEach((states, i) => {
+    const [x, y] = p.programs[i], [, tone, words] = last(states, t);
+    add(box(p.programs[i], "box", "line"), text(x + p.nameAt[0], y + p.nameAt[1], [CLAUDE, CODEX][i], "h"));
+    add(text(x + p.nameAt[0], y + p.nameAt[1] + 17, "through kk", "s"));
+    if (words) add(text(x + p.stateAt[0], y + p.stateAt[1], MARK[tone] + words, tone));
+  });
+
+  // KeyKnock
+  const [kx, ky] = p.keyknock, [tx, ty] = p.keyknockText, [, who, tone, words] = last(s.keyknock, t);
+  add(box(p.keyknock, "box", "text", 'stroke-width="1.5"'), text(kx + (narrow ? 10 : 16), ky + 24, "KeyKnock", "h"));
+  if (narrow) ["asks you,", "writes the", "history"].forEach((words, i) => add(text(kx + 10, ky + 42 + i * 15, words, "small s")));
+  else add(text(tx, ty, "asks you, writes the history", "s"));
+  const line = narrow ? 17 : 22;
+  add(text(tx, ty + (narrow ? 0 : line), `Who asks: ${who ?? "\u2013"}`));
+  if (words) add(text(tx, ty + (narrow ? 1 : 2) * line, MARK[tone] + words, tone || "s"));
+  if (s.region) {
+    if (narrow) ["keeps the login to", "the server and your", "permissions"].forEach((words, i) => add(text(tx, ty + 39 + i * 14, words, "small s")));
+    else add(text(tx, ty + 74, "Its own small store keeps the login", "small s"), text(tx, ty + 90, "to the server and your permissions.", "small s"));
+  }
+
+  // OpenBao, and who runs it
+  const [ox, oy, ow] = p.store, sealed = t >= (s.sealed ?? Infinity);
+  add(box(p.store, "box", "text", 'stroke-width="1.5"'), text(ox + (narrow ? 10 : 14), oy + 24, "OpenBao", "h"));
+  if (sealed) add(text(ox + ow - 12, oy + (narrow ? 66 : 24), MARK.no + "sealed", "no b end"));
+  if (narrow) add(text(ox + 10, oy + 42, "keeps the", "small s"), text(ox + 10, oy + 57, "passwords", "small s"));
+  else if (!sealed) add(text(ox + ow - 12, oy + 24, "keeps the passwords", "small s end"));
+  s.records.forEach((record, i) => {
+    const y = p.row[1] + i * p.rowStep;
+    add(keyIcon(p.row[0], y, sealed ? "line" : "main"), text(p.row[0] + 24, y + 4, record, sealed ? "s" : ""));
+  });
+  const [rx, ry, , rh] = p.runs;
+  add(box(p.runs, "box", "edge"), (index ? person : app)(rx + 24, ry + rh / 2));
+  add(text(rx + 46, ry + rh / 2 - 4, s.runs[0], "b"), text(rx + 46, ry + rh / 2 + 14, s.runs[1], "s"));
+  if (s.rules) {
+    const [x, y, , h] = p.rulesBox, step = h > 90 ? 24 : 21;
+    add(box(p.rulesBox, "box", "edge"), text(x + 14, y + step, "Acme's rules for KeyKnock's login", "b"));
+    s.rules.forEach(([record, tone, words], i) => add(text(x + 14, y + (i + 2) * step, record), text(x + 120, y + (i + 2) * step, MARK[tone] + words, tone)));
+  }
+
+  // what the signs mean
+  const [lx, ly] = p.legend;
+  if (narrow) add(dotIcon(lx + 12, ly - 4), text(lx + 30, ly, "a request", "s"), keyIcon(lx + 10, ly + 18), text(lx + 30, ly + 22, "a password", "s"));
+  else add(dotIcon(lx + 12, ly - 4), text(lx + 34, ly, "a request", "s"), keyIcon(lx + 11, ly + 22), text(lx + 34, ly + 26, "a password (its value is never shown)", "s"));
+
+  for (const name in s.locks) {
+    const [, state, word] = last(s.locks[name], t);
+    add(lock(p, name, state, word));
+  }
+
+  // the corner of the screen: a question, or a note about a read
+  for (const ask of s.asks) if (t >= ask.from && t < ask.to) add(question(p, s, ask, t));
+  for (const [from, to, first, second] of s.notes) if (t >= from && t < to) {
+    const [x, y, w, h] = p.ask, high = narrow ? 70 : 58, top = y + h - high;
+    const [start, rest] = second.split(/, (?=you|always|allowed)/);
+    add(`<g opacity="${shown(t, from, to)}">${box([x, top, w, high], "note", "note")}<g style="--text: var(--on-note); --soft: var(--on-note-soft)">`);
+    add(text(x + 12, top + 23, first, "b"));
+    if (narrow) add(text(x + 12, top + 41, start, "s"), text(x + 12, top + 57, rest, "s"));
+    else add(text(x + 12, top + 43, second, "s"));
+    add("</g></g>");
+  }
+
+  // what moves
+  for (const move of s.moves) if (t >= move.from && t < move.until) {
+    const [x1, y1, x2, y2] = p.ways[move.way], part = smooth(clamp((t - move.from) / (move.to - move.from), 0, 1));
+    add({ dot: dotIcon, key: keyIcon, login: loginIcon }[move.what](x1 + (x2 - x1) * part, y1 + (y2 - y1) * part));
+  }
+  return { size: p.size, svg: out.join("") };
+}
+
+function question(p, s, ask, t) {
+  const [x, y, w] = p.ask, pressed = t >= ask.press, out = [];
+  out.push(box(p.ask, "window", "text", 'stroke-width="1.5"'));
+  out.push(text(x + 12, y + 20, `${ask.who} asks:`, "s"), text(x + 12, y + 42, `Read ${ask.record}?`, p.narrow ? "q tight" : "q"));
+  out.push(text(x + 12, y + 60, s.where, "small s"));
+  const buttons = p.narrow
+    ? [["Always allow", 8, 68, 82], ["For 1 hour", 94, 68, 72], ["Deny", 8, 98, 72], ["Allow once", 84, 98, 82]]
+    : [["Always allow", 10, 100, 84], ["For 1 hour", 98, 100, 74], ["Deny", 180, 100, 46], ["Allow once", 230, 100, 74]];
+  const high = p.narrow ? 24 : 32;
+  for (const [name, left, top, wide] of buttons) {
+    const isMain = name === "Allow once", isIt = pressed && name === ask.answer, bx = x + left, by = y + top;
+    out.push(`<rect x="${bx}" y="${by}" width="${wide}" height="${high}" rx="5" fill="var(--${isMain ? "main" : "box"})" stroke="var(--${isIt ? "text" : isMain ? "main" : "line"})" stroke-width="${isIt ? 3 : 1}"/>`);
+    out.push(`<text x="${bx + wide / 2}" y="${by + high / 2 + 4}" class="small mid" ${isMain ? 'style="fill: var(--on-main)"' : ""}>${name}</text>`);
+  }
+  return `<g opacity="${shown(t, ask.from, ask.to)}">${out.join("")}</g>`;
+}
+
+/* ---------- the page ---------- */
+
+const $ = id => document.getElementById(id);
+const tabs = [$("tab1"), $("tab2"), $("tab3")];
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+const wide = matchMedia("(min-width: 984px)");
+let index = 0, now = 0, playing = false, before = 0;
+
+/** Where a step is shown without motion: the end of its sentence, when everything has arrived. */
+const stops = s => s.says.map((_, i) => i + 1 < s.says.length ? s.says[i + 1][0] - 0.2 : s.length);
+const step = () => SCENES[index].says.filter(([from]) => from <= now).length - 1;
+
+function render() {
+  const s = SCENES[index], { size, svg } = draw(index, now, !wide.matches), isEnd = step() === s.says.length - 1;
+  $("stage").setAttribute("viewBox", `0 0 ${size[0]} ${size[1]}`);
+  $("stage").innerHTML = svg;
+  const said = s.says[step()][1];
+  if ($("caption").textContent !== said) $("caption").textContent = said;
+  $("caption").className = isEnd ? "end" : "";
+  $("caption").setAttribute("aria-live", playing ? "off" : "polite");
+  const rows = SCENES[0].history.map((_, i) => {
+    const line = s.history[i];
+    if (!line) return "<li></li>";
+    const [from, time, who, record, tone, words] = line;
+    // a later line already takes its place, so that the columns do not move when it comes
+    return `<li class="${from > now ? "later" : ""}"><span>${time}</span><span>${who}</span><span>${record}</span><span class="${tone}">${MARK[tone]}${words}</span></li>`;
+  }).join("");
+  if ($("rows").innerHTML !== rows) $("rows").innerHTML = rows;
+
+  $("play").textContent = playing ? "Pause" : "Play";
+  $("play").hidden = calm.matches;
+  $("back").hidden = $("next").hidden = !calm.matches;
+  $("back").disabled = step() === 0;
+  $("next").disabled = isEnd;
+  $("time").max = s.length;
+  $("time").value = now;
+  $("time").setAttribute("aria-valuetext", `${Math.round(now)} of ${s.length} seconds`);
+  $("clock").textContent = calm.matches ? `Step ${step() + 1} of ${s.says.length}` : `${now.toFixed(1)} / ${s.length} s`;
+}
+
+function open(i) {
+  index = i;
+  const s = SCENES[i];
+  tabs.forEach((tab, n) => { tab.setAttribute("aria-selected", n === i); tab.tabIndex = n === i ? 0 : -1; });
+  $("view").setAttribute("aria-labelledby", tabs[i].id);
+  $("state").innerHTML = `<b>${s.state[0]}</b>${s.state[1]}`;
+  $("state").className = i ? "planned" : "";
+  $("stage").setAttribute("aria-label", s.about);
+}
+
+function go(t) {
+  now = clamp(t, 0, SCENES[index].length);
+  render();
+}
+
+function tick(at) {
+  if (!playing) return;
+  // a page in the background gets no frames: it goes on where it was
+  now = Math.min(now + Math.min((at - before) / 1000, 0.1), SCENES[index].length);
+  before = at;
+  if (now >= SCENES[index].length) playing = false;
+  render();
+  if (playing) requestAnimationFrame(tick);
+}
+
+function play(on) {
+  const was = playing;
+  playing = on && !calm.matches;
+  if (playing && now >= SCENES[index].length) now = 0;
+  render();
+  if (playing && !was) requestAnimationFrame(at => { before = at; tick(at); });
+}
+
+const turn = by => go(stops(SCENES[index])[clamp(step() + by, 0, SCENES[index].says.length - 1)]);
+function restart() {
+  go(calm.matches ? stops(SCENES[index])[0] : 0);
+  play(true);
+}
+
+tabs.forEach((tab, i) => {
+  tab.addEventListener("click", () => { open(i); restart(); });
+  tab.addEventListener("keydown", e => {
+    const to = { ArrowRight: i + 1, ArrowLeft: i + 2, Home: 0, End: 2 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    tabs[to % 3].focus();
+    tabs[to % 3].click();
+  });
+});
+$("play").addEventListener("click", () => play(!playing));
+$("restart").addEventListener("click", restart);
+$("back").addEventListener("click", () => turn(-1));
+$("next").addEventListener("click", () => turn(1));
+$("time").addEventListener("input", e => { const t = Number(e.target.value); play(false); go(t); });
+
+// Space pauses, wherever the focus is; only a button that was reached with the keyboard keeps its own Space
+document.addEventListener("click", e => { if (e.detail > 0) e.target.closest("button")?.blur(); });
+for (const kind of ["keydown", "keyup"]) document.addEventListener(kind, e => {
+  if (e.key !== " " || e.ctrlKey || e.altKey || e.metaKey || e.target.closest("#controls button")) return;
+  e.preventDefault();
+  if (kind === "keydown" && !e.repeat) calm.matches ? turn(1) : play(!playing);
+});
+
+wide.addEventListener("change", render);
+calm.addEventListener("change", () => play(false));
+
+const asked = new URLSearchParams(location.search), second = parseFloat(asked.get("t"));
+open(clamp(parseInt(asked.get("scene")) || 1, 1, 3) - 1);
+if (Number.isFinite(second)) go(second); else restart();
+</script>
+</body>
+</html>

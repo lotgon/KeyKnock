@@ -112,6 +112,6 @@ In the history: `Refused` stays KeyKnock's own no, `RefusedByServer` is the serv
 3. **Done:** the door reads from both (`Host::read_with`), one question for both, "acme/jira on the server acme" in the question and the history; `kk vars` says "on a server" without asking it.
    When the server gives nothing: `ReadOutcome::ServerFailed`, exit code 5 when it said no, 4 when the record or field is not there (without the advice to `kk set` it here, which would hide the one of the server), otherwise 3.
 4. The page "Servers" in the settings: add, try, change, remove.
-5. `kk list`, `kk vars` with what the server tells before a read, the documents.
+5. `kk list`, `kk vars` with what the server tells before a read, the documents, and the sign "Planned" in `docs/how-it-works.html` and its line in the README.
 
 Later: a second factor at the login, several accounts for one server, namespaces, renewing a token, proxies, http in the own network, writing.
