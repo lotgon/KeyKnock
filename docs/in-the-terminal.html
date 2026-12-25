@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KeyKnock in the terminal: one yes, one no</title>
+<style>
+  /* The source of in-the-terminal.gif. Every picture is computed from the second alone, so ?t=6 shows that moment.
+     After a change here take the pictures again: 900 x 600, ten for a second, 45 seconds. */
+  body { margin: 0; background: #d5dae0; }
+  #screen { position: relative; width: 900px; height: 600px; overflow: hidden; background: #d5dae0; color: #1f2328; font: 15px/1.4 "Segoe UI", system-ui, sans-serif; }
+  #caption { position: absolute; left: 24px; right: 24px; top: 14px; height: 30px; font-size: 23px; font-weight: 600; white-space: nowrap; }
+  #terminal { position: absolute; left: 24px; top: 58px; width: 852px; height: 518px; background: #16191d; border-radius: 8px; overflow: hidden; }
+  #terminal header { padding: 6px 14px; background: #2a2f36; color: #b9c0c8; font-size: 13px; }
+  #lines { padding: 12px 16px; color: #e6e9ec; font: 18px/28px Consolas, "Cascadia Mono", Menlo, monospace; white-space: pre; }
+  #lines .soft { color: #98a1ab; }
+  #lines .no { color: #f5786e; }
+  #lines .star { color: #8cc88c; font-weight: 700; }
+  #caret { display: inline-block; width: 10px; height: 21px; margin-left: 1px; vertical-align: -4px; background: #e6e9ec; }
+
+  /* everything else stands still and dark while the question is there */
+  #dark { position: absolute; inset: 0; background: #000; }
+  #ask { position: absolute; right: 36px; width: 452px; box-sizing: border-box; zoom: 1.45; background: #f8f8f8; border: 2px solid #005fb8; border-radius: 6px; overflow: hidden; }
+  #ask header { padding: 6px 20px; background: #005fb8; color: #fff; font-size: 17px; font-weight: 600; }
+  #ask main { padding: 14px 20px 16px; }
+  #ask .soft { color: #5b636c; font-size: 14px; }
+  #ask h2 { margin: 6px 0 2px; font-size: 21px; font-weight: 600; }
+  #ask blockquote { margin: 5px 0 14px; padding: 3px 12px; border-left: 3px solid #a9aeb4; font-size: 16px; }
+  #ask footer { display: flex; gap: 10px; padding-top: 14px; border-top: 1px solid #c9ced3; }
+  #ask footer span { padding: 6px 12px; border: 1px solid #a9aeb4; border-radius: 6px; background: #fff; }
+  #ask footer .gap { flex: 1; padding: 0; border: 0; background: none; }
+  #ask footer .main { background: #005fb8; border-color: #005fb8; color: #fff; font-weight: 600; }
+  #ask footer .pressed { box-shadow: 0 0 0 3px #1f2328; }
+
+  #note { position: absolute; right: 36px; bottom: 36px; width: 380px; box-sizing: border-box; padding: 12px 16px; font-size: 18px; background: #2f353d; border: 1px solid #59626d; border-radius: 6px; color: #fff; }
+  #note b { display: block; }
+  #note .yes { color: #8cc88c; }
+  #note .no { color: #f5786e; }
+
+  #end { z-index: 1; position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 12px; background: #16191d; color: #e6e9ec; font-size: 22px; }
+  #end b { font-size: 40px; font-weight: 600; }
+  #mouse { position: absolute; left: 0; top: 0; width: 33px; height: 45px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="screen">
+  <div id="caption"></div>
+  <div id="terminal"><header>Terminal: web-shop</header><div id="lines"></div></div>
+  <div id="note" hidden></div>
+  <div id="dark" hidden></div>
+  <div id="ask" hidden></div>
+  <svg id="mouse" width="22" height="30" viewBox="0 0 22 30" hidden><path d="M2 2v21l5-5 4 9 4-2-4-9h7z" fill="#fff" stroke="#000" stroke-width="1.6" stroke-linejoin="round"/></svg>
+  <div id="end" hidden><b>KeyKnock</b><span>See who reads your passwords, and say yes or no.</span></div>
+</div>
+<script>
+"use strict";
+const LENGTH = 45;
+
+const WAITS = "  kk: waiting for the owner's answer in a KeyKnock window..."; // a second and a half after the question, as in the program
+/* The texts are those of rust/kk/src/main.rs, rust/tray/src/question.rs and texts.rs, not of the older version in src/.
+   One request after the other. Times are seconds from `from`; lines: [second, class, text].
+   One thing changes at a time, and then it stays long enough to be read. The title of a part never changes. */
+const PARTS = [
+  {
+    from: 0, to: 20, typed: "Show my open Jira issues", title: "1. You expected this request: yes",
+    lines: [
+      [3.4, "", '<span class="star">*</span> kk run --why "list open Jira issues" -- node jira.mjs'],
+      [6.5, "soft", WAITS],
+      [15, "", ""],
+      [15, "soft", "  Logged in to Jira with token ***"],
+      [15, "", "  SHOP-41  Login page is slow"],
+      [15, "", "  SHOP-57  Wrong currency in the cart"],
+    ],
+    record: "acme/jira", about: "Jira of Acme: token that may only read", why: "list open Jira issues",
+    answer: "Allow once", note: ["yes", "claude.exe read, you allowed it"],
+  },
+  {
+    from: 20, to: 41.5, typed: "Delete the old test data", title: "2. You did not expect this one: no",
+    lines: [
+      [3.4, "", '<span class="star">*</span> kk run --why "delete old test data" -- node cleanup.mjs'],
+      [6.5, "soft", WAITS],
+      [15, "", ""],
+      [15, "no", "  kk: the owner denied acme/prod-db. Nothing was started."],
+    ],
+    record: "acme/prod-db", about: "Live database of the shop, with all orders", why: "delete old test data",
+    answer: "Deny", note: ["no", "claude.exe DENIED"],
+  },
+];
+/* The same in both parts: the question comes, a button is pressed, the note comes. */
+const ASKS = 5, PRESS = 11, NOTE = 12.8;
+
+const $ = id => document.getElementById(id);
+const clamp = x => Math.min(1, Math.max(0, x));
+const smooth = x => x * x * (3 - 2 * x);
+
+function draw(now) {
+  const isEnd = now >= PARTS.at(-1).to;
+  $("end").hidden = !isEnd;
+  if (isEnd) return;
+  const p = PARTS.findLast(part => now >= part.from), t = now - p.from;
+  $("caption").textContent = p.title;
+
+  const typed = p.typed.slice(0, Math.max(0, Math.round((t - 0.8) * 14)));
+  const isTyping = t < 3.4;
+  const lines = p.lines.filter(([from]) => t >= from).map(([, kind, text]) => `<div class="${kind}">${text || " "}</div>`);
+  $("lines").innerHTML = `<div>&gt; ${typed}${isTyping ? '<span id="caret"></span>' : ""}</div><div> </div>${lines.join("")}`;
+
+  // the question comes up from the lower edge
+  const open = smooth(clamp((t - ASKS) / 0.3)), isOpen = t >= ASKS && t < PRESS + 0.8, isPressed = t >= PRESS;
+  $("ask").hidden = $("dark").hidden = !isOpen;
+  $("dark").style.opacity = 0.6 * open;
+  if (isOpen) {
+    const button = (name, kind = "") => `<span class="${kind} ${isPressed && name === p.answer ? "pressed" : ""}" data-name="${name}">${name}</span>`;
+    $("ask").innerHTML = `<header>KeyKnock asks you</header><main><b>claude.exe</b> <span class="soft">&nbsp;signed by Anthropic, PBC</span><h2>Read ${p.record}?</h2><div class="soft">${p.about}</div>
+      <div class="soft" style="margin-top: 10px">It says, in web-shop:</div><blockquote>${p.why}</blockquote>
+      <footer>${button("Always allow")}${button("For 1 hour")}<span class="gap"></span>${button("Deny")}${button("Allow once", "main")}</footer></main>`;
+    $("ask").style.right = "25px";
+    $("ask").style.bottom = `${25 - 330 * (1 - open)}px`;
+  }
+  const isPointing = isOpen && t >= PRESS - 1.3;
+  $("mouse").toggleAttribute("hidden", !isPointing); // an SVG has no property for it
+  if (isPointing) {
+    const on = document.querySelector(`[data-name="${p.answer}"]`).getBoundingClientRect(), page = $("screen").getBoundingClientRect();
+    const way = smooth(clamp((t - PRESS + 1.3) / 0.9));
+    const x = 120 + (on.x - page.x + on.width / 2 - 120) * way, y = 300 + (on.y - page.y + on.height * 0.6 - 300) * way;
+    $("mouse").style.transform = `translate(${x}px, ${y}px)`;
+  }
+  const isNoted = t >= NOTE;
+  $("note").hidden = !isNoted;
+  if (isNoted) $("note").innerHTML = `<b>${p.record}</b><span class="${p.note[0]}">${p.note[1]}</span>`;
+}
+
+const asked = parseFloat(new URLSearchParams(location.search).get("t"));
+if (Number.isFinite(asked)) draw(asked);
+else {
+  // a click pauses
+  let now = 0, before = performance.now(), isPlaying = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  document.addEventListener("click", () => isPlaying = !isPlaying);
+  const tick = at => {
+    if (isPlaying) now = (now + Math.min(at - before, 100) / 1000) % LENGTH;
+    before = at;
+    draw(now);
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+</script>
+</body>
+</html>

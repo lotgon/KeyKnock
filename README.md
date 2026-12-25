@@ -2,6 +2,10 @@
 
 **See who reads your passwords, and say yes or no.**
 
+![Claude Code runs a command that needs a password, and KeyKnock asks the owner. First a Jira token: allowed, the script runs, and the token is shown as ***. Then the live database instead of test data: denied, nothing is started](docs/in-the-terminal.gif)
+
+*Drawn, not recorded: the question window is larger than the real one, and all names are made up.*
+
 KeyKnock is a small Windows tray app on top of [OpenBao](https://openbao.org), the open source secret store.
 OpenBao keeps the secrets and checks the rights. KeyKnock makes every access visible on your own computer:
 
@@ -29,7 +33,7 @@ OpenBao keeps the secrets and checks the rights. KeyKnock makes every access vis
 
 *Drawn, not recorded; all names are made up.*
 
-The same for a store on a server, as short animations: [docs/how-it-works.html](docs/how-it-works.html). GitHub shows only the source of this page, so download
+The same, also for a store on a server, as short animations: [docs/how-it-works.html](docs/how-it-works.html). GitHub shows only the source of this page, so download
 it and open it in a browser. Its first animation is what KeyKnock does today; the other two, with OpenBao on a server, are planned.
 
 1. `kk run -- program` reads `keyknock.env` in the project folder. The file has names and places, no values, and lives in git.
