@@ -938,10 +938,10 @@ async fn a_name_without_a_place_goes_to_the_one_by_default() {
     assert_eq!(Ok(keyknock_core::ChangeOutcome::Done(vec![])), door.change(&order, &about(true)).await);
     owner.no_question();
     // two names of one record in a project: its comments do not hold up the value
-    let about = |record: &str| Change::Describe { record: record.into(), text: "made up".into(), only_new: true };
+    let about = |record: &str, text: &str| Change::Describe { record: record.into(), text: text.into(), only_new: true };
     host.set_default_place("").await.unwrap();
     let [value] = set("my@acme/new");
-    door.change(&order, &[value, about("my@acme/new"), about("acme/new")]).await.unwrap();
+    door.change(&order, &[value, about("my@acme/new", "is made-up-new"), about("acme/new", "made up"), about("acme/new", "another")]).await.unwrap();
     assert_eq!(["new record: acme/new#value", "description of acme/new: made up"], *owner.change_question());
     host.set_default_place("work").await.unwrap();
 

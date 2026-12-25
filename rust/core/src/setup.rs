@@ -10,10 +10,10 @@ use chrono::DateTime;
 use regex::Regex;
 use reqwest::Method;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 use zeroize::Zeroizing;
 
 /// The account of the recovery phrase, see `recovery.rs`.
@@ -440,10 +440,17 @@ pub async fn write_fields(bao: &BaoClient, record: &str, fields: &BTreeMap<Strin
 
 /// A port that is free together with the next two (OpenBao uses the next one, KeyKnock the one after). All are below 32768:
 /// from there on Linux gives them to connections that go out, and a free one may be taken a moment later.
+/// Not one of the last ones either: who got it may not have opened it yet.
 pub fn free_port() -> u16 {
+    static LAST: Mutex<VecDeque<u16>> = Mutex::new(VecDeque::new());
+    let mut last = LAST.lock().unwrap();
     loop {
         let port = 21000 + u16::from_le_bytes(crypto::random()) % 3900 * 3;
-        if (port..port + 3).all(is_free) {
+        if !last.contains(&port) && (port..port + 3).all(is_free) {
+            last.push_back(port);
+            if last.len() > 1000 {
+                last.pop_front();
+            }
             return port;
         }
     }
