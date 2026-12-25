@@ -937,8 +937,13 @@ async fn a_name_without_a_place_goes_to_the_one_by_default() {
     assert!(door.change(&order, &about(false)).await.is_err());
     assert_eq!(Ok(keyknock_core::ChangeOutcome::Done(vec![])), door.change(&order, &about(true)).await);
     owner.no_question();
-    door.change(&order, &set("my@acme/new")).await.unwrap();
-    assert_eq!(["new record: acme/new#value"], *owner.change_question());
+    // two names of one record in a project: its comments do not hold up the value
+    let about = |record: &str| Change::Describe { record: record.into(), text: "made up".into(), only_new: true };
+    host.set_default_place("").await.unwrap();
+    let [value] = set("my@acme/new");
+    door.change(&order, &[value, about("my@acme/new"), about("acme/new")]).await.unwrap();
+    assert_eq!(["new record: acme/new#value", "description of acme/new: made up"], *owner.change_question());
+    host.set_default_place("work").await.unwrap();
 
     // without the server names mean this computer again
     host.remove_server("work").await.unwrap();

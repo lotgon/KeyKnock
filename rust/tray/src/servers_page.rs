@@ -111,12 +111,10 @@ impl SettingsWindow {
         let add = look::bottom(ui, &self.work.line, working, &["Add a server..."]);
         let (mut pressed, mut chosen) = (None, None);
         look::page(ui, "Servers", working, |ui| {
-            ui.label("OpenBao servers that somebody else runs, such as the one of your company. Programs read there too, after the same question: work@acme/jira is the record acme/jira on the server work.");
-            look::hint(ui, "KeyKnock only reads from them. The logins are in the store of this computer, and no program gets them.");
+            ui.label("Where the records are: on this computer, and on OpenBao servers that somebody else runs, such as the one of your company. Programs read there too, after the same question: work@acme/jira is the record acme/jira on the server work.");
+            look::hint(ui, "KeyKnock only reads from such servers. The logins are in the store of this computer, and no program gets them.");
             ui.add_space(4.0);
-            if self.servers.as_ref().is_some_and(Vec::is_empty) {
-                look::hint(ui, "None yet.");
-            } else if self.servers.is_some() {
+            if self.servers.as_ref().is_some_and(|servers| !servers.is_empty()) {
                 let title = |place: &str| if place.is_empty() { "this computer".to_owned() } else { place.to_owned() };
                 ui.horizontal(|ui| {
                     let label = ui.label("Names without a place, such as acme/jira, are read from");
@@ -132,6 +130,9 @@ impl SettingsWindow {
                 });
                 look::hint(ui, "A record that is not there is not looked for in another place. my@acme/jira is always on this computer.");
             }
+            ui.separator();
+            ui.label(look::bold("This computer"));
+            look::hint(ui, format!("KeyKnock's own OpenBao, {}. New records are saved here.", self.host.settings().address()));
             for server in self.servers.iter().flatten() {
                 let name = server.as_ref().map_or_else(|name| name, |info| &info.name);
                 let mut button = |ui: &mut Ui, text: &str, doing: fn(&ServerInfo) -> Press| {

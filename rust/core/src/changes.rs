@@ -279,6 +279,10 @@ impl Host {
                         Err(Error::BadInput(_)) if only_new => continue,
                         Err(x) => return Err(x),
                     };
+                    // "acme/jira" and "my@acme/jira" in one project
+                    if only_new && descriptions.iter().any(|d| d.0 == record) {
+                        continue;
+                    }
                     if descriptions.iter().any(|d| d.0 == record) {
                         return Err(Error::BadInput(format!("two descriptions for {record}")));
                     }

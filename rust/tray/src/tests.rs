@@ -12,7 +12,7 @@ use crate::setup::{SetupWindow, UnlockWindow};
 use crate::{look, windows::Window};
 use common::*;
 use eframe::egui::{self, Key};
-use egui_kittest::{Harness, kittest::Queryable};
+use egui_kittest::{Harness, kittest::{NodeT, Queryable}};
 use keyknock_core::*;
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}};
 use std::time::{Duration, Instant};
@@ -490,7 +490,10 @@ async fn a_server_is_added_checked_changed_and_removed() {
     let password = other.data.load_secret(&setup::client_secret("default")).unwrap();
     let mut screen = Screen::new(SettingsWindow::new(link(), store.data.clone(), host.clone(), Wanted::default(), Arc::default()));
     screen.press("Servers");
-    screen.wait_for("None yet.");
+    assert!(screen.has("This computer") && screen.has(&format!("KeyKnock's own OpenBao, {}", store.settings.address())));
+    // the list has come
+    screen.wait_until(|screen| !screen.0.get_by_role_and_label(egui::Role::Button, "Add a server...").accesskit_node().is_disabled());
+    assert!(!screen.has("Names without a place"), "there is nothing to choose from");
 
     screen.press("Add a server...");
     screen.press("Save and check");
@@ -538,7 +541,8 @@ async fn a_server_is_added_checked_changed_and_removed() {
     screen.press("Cancel");
     screen.press("Remove acme");
     screen.press("Remove");
-    screen.wait_for("None yet.");
+    screen.wait_until(|screen| !screen.has("Working...") && !screen.has("Remove acme"));
+    assert!(screen.has("This computer"));
     assert_eq!(Ok(vec![]), host.servers().await);
     tokio::join!(host.stop(), there.stop());
 }
