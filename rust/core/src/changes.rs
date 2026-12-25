@@ -279,7 +279,8 @@ impl Host {
                         Err(Error::BadInput(_)) if only_new => continue,
                         Err(x) => return Err(x),
                     };
-                    if descriptions.iter().any(|d| d.0 == record) {
+                    // comments of one project may be about "acme/jira" and "my@acme/jira": the first good one is taken below
+                    if descriptions.iter().any(|d| d.0 == record && !(only_new && d.2)) {
                         return Err(Error::BadInput(format!("two descriptions for {record}")));
                     }
                     descriptions.push((record, setup::check_description(&text)?, only_new));
@@ -300,6 +301,8 @@ impl Host {
         // a description is shown to everybody; a comment of a project may name an address or a user, and must not hold up the values
         let has_value = |text: &str| records.iter().flat_map(|r| r.1.values()).any(|value| value.len() > 3 && text.contains(value.as_str()));
         descriptions.retain(|(_, text, only_new)| !(*only_new && has_value(text)));
+        let mut described = HashSet::new();
+        descriptions.retain(|(record, ..)| described.insert(record.clone()));
         if let Some((record, ..)) = descriptions.iter().find(|(_, text, _)| has_value(text)) {
             return Err(Error::BadInput(format!("the description of {record} has a secret value in it")));
         }

@@ -18,6 +18,8 @@ Design of 2026-12-24. All steps below are built (`rust/core/src/server.rs`, `ser
   The windows say "acme/jira on the server work".
 - **The check is the one of the door** (`rust/core/src/door.rs`), which never needed the audit hook. The hook stays the second lock of our own OpenBao and hears
   nothing about a server, so nobody is asked twice.
+- The page "Servers" lists this computer first, also when there is no server (owner, 2026-12-25: "none yet" reads as if there were nothing).
+- Two names in one project can be the same record (`acme/jira`, `my@acme/jira`). It is asked about once, and the first of their comments without a secret value describes it.
 - **KeyKnock only reads from a server.** `kk set`, `import` and `new` always write into our own OpenBao. When a name means a server, also by default, they refuse and say the name
   with `my@`: a record that went here under a short name would not be found by it.
 
