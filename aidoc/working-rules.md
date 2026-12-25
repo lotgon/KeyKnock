@@ -35,6 +35,9 @@ After a change of a file format write the exchange files again, first C#, then R
 
 ## Demo on made-up data
 
+**How it works is tried without the owner, how it looks with them** (owner, 2026-12-25). Try functions by yourself, with a throwaway store and injected answers, also against
+a real server. Give the owner only the windows to look at, as a step of its own, and say which of the two it is.
+
 **No demo windows on the owner's screen without asking** (2026-12-23: they came up over a game). Look at the windows of the Rust version as picture files:
 `egui_kittest` with the features `wgpu` and `snapshot` in a copy of the project draws them without a screen.
 
