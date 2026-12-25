@@ -944,5 +944,13 @@ async fn a_name_without_a_place_goes_to_the_one_by_default() {
     host.remove_server("work").await.unwrap();
     assert_eq!(Ok(none), host.default_place());
     assert_eq!(["acme/mail#value=made-up-mail"], *got(&store, &["acme/mail"]).await);
+
+    // a server that takes the connection and never answers does not hold up a program that does not need it
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let place = Place { address: format!("http://{}", silent.local_addr().unwrap()), ..foreign.place() };
+    host.add_server("silent", place, token("made-up")).await.unwrap();
+    let start = std::time::Instant::now();
+    assert_eq!(["missing acme/none#value"], *got(&store, &["acme/none"]).await);
+    assert!(start.elapsed() < Duration::from_secs(8), "{:?}", start.elapsed());
     host.stop().await;
 }

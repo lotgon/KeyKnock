@@ -118,6 +118,7 @@ kk run --why "weekly report" -- python report.py   # the program gets the variab
   takes a record from another place than the one that is meant; it only says where there is one of that name.
 - A variable that has no record on this computer starts nothing: `kk run` lists what is missing with
   the `kk set` command for each. This is how a new team member learns what to enter.
+  When there is a record of that name in another place, it says so instead, with the name to write.
 - The first time a program needs these secrets, one window asks about all of them. "Always" is remembered for this program;
   see and take back permissions under Settings > Permissions.
 - Everything that runs through `kk` uses one account, `default`; the corner window and the history

@@ -300,6 +300,9 @@ impl There {
     }
 }
 
+/// A program that lacks a record is not held up by a server that has nothing to do with it.
+const PATIENCE_FOR_HINT: Duration = Duration::from_secs(3);
+
 const NO_SERVER: &str = "KeyKnock knows no server of this name: the owner adds it in the settings, on the page \"Servers\"";
 
 /// The server of a record that is on one.
@@ -383,10 +386,15 @@ impl Host {
 
     /// The names of all records in all places, always with the place, for a hint where a missing one is. No server is asked for
     /// a name: the name of a record of another place is none of its business.
-    async fn all_places(&self, bao: &BaoClient) -> Result<Vec<String>> {
+    async fn all_places(self: &Arc<Self>, bao: &BaoClient) -> Result<Vec<String>> {
         let mut all: Vec<_> = setup::list_secrets(bao).await?.iter().map(|name| format!("{}@{name}", SecretRef::HERE)).collect();
-        let servers = futures_util::future::join_all(self.known_names().await?.into_iter().map(|name| self.list_there(name))).await;
-        all.extend(servers.into_iter().flat_map(|at| at.names));
+        let ask = |name| {
+            let host = self.clone();
+            // a task of its own: a login that was made is ended, also when nobody waits for the list any more
+            tokio::time::timeout(PATIENCE_FOR_HINT, tokio::spawn(async move { host.list_there(name).await }))
+        };
+        let servers = futures_util::future::join_all(self.known_names().await?.into_iter().map(ask)).await;
+        all.extend(servers.into_iter().flatten().flatten().flat_map(|at| at.names));
         Ok(all)
     }
 
@@ -414,7 +422,7 @@ impl Host {
         }
     }
 
-    async fn check_with(&self, bao: &BaoClient, there: &mut BTreeMap<String, std::result::Result<There, String>>, client: &str, secrets: &[String]) -> Result<Vec<VarCheck>> {
+    async fn check_with(self: &Arc<Self>, bao: &BaoClient, there: &mut BTreeMap<String, std::result::Result<There, String>>, client: &str, secrets: &[String]) -> Result<Vec<VarCheck>> {
         let default_place = self.default_place()?;
         let mut known = BTreeMap::new();
         let mut result = vec![];
