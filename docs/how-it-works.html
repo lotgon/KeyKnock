@@ -94,8 +94,7 @@
   <h1>How KeyKnock gives passwords to programs</h1>
   <div role="tablist" aria-label="Where OpenBao, the store of the passwords, runs">
     <button role="tab" id="tab1" aria-controls="view">On this computer</button>
-    <button role="tab" id="tab2" aria-controls="view">On my own server or NAS</button>
-    <button role="tab" id="tab3" aria-controls="view">An OpenBao that exists already</button>
+    <button role="tab" id="tab2" aria-controls="view">On a server</button>
   </div>
   <div id="view" role="tabpanel">
     <p id="state"></p>
@@ -195,27 +194,27 @@ const SCENES = [
   },
   {
     length: 30,
-    state: ["Works now", "New: tested with a server on another computer."],
-    about: "Claude Code and KeyKnock are on this computer. OpenBao is on your own server or NAS, reached by HTTPS.",
-    records: ["backup", "photos"],
-    region: "Your server or NAS",
-    where: "from your server",
-    runs: ["Run by you", "You open it, and you make its backups."],
+    state: ["Works now", "New: tested with a server on another computer, not yet with one that somebody else runs."],
+    about: "Claude Code and KeyKnock are on this computer. OpenBao is on a server, reached by HTTPS.",
+    records: ["jira", "gitlab"],
+    region: "Server",
+    where: "from the server work",
+    runs: ["Run by you or by somebody else", "KeyKnock only reads there."],
     says: [
-      [0, "This password is on your own server, not on this computer."],
-      [2.4, "Claude Code asks for nas@backup."],
+      [0, "This password is on a server, not on this computer."],
+      [2.4, "Claude Code asks for work@jira."],
       [3.9, "KeyKnock logs in itself. Claude Code never sees this login."],
       [6.8, "The server is open, so KeyKnock asks you."],
       [9.2, "You press Allow once."],
-      [10.4, "KeyKnock asks your server for the password."],
+      [10.4, "KeyKnock asks the server for the password."],
       [11.8, "The server sends the key to KeyKnock, over HTTPS."],
       [13.6, "First the history gets its line."],
       [15.4, "Then the key goes on. KeyKnock keeps no copy."],
-      [17.7, "Later the server restarts and is sealed: locked until you open it."],
-      [20.5, "Claude Code asks for nas@backup again."],
+      [17.7, "Later the server restarts and is sealed: locked until its owner opens it."],
+      [20.5, "Claude Code asks for work@jira again."],
       [22, "The server gives nothing while it is sealed."],
       [23.6, "KeyKnock says why, and looks for the password nowhere else."],
-      [26.4, "You run the server: opening it and its backups are up to you."],
+      [26.4, "Who runs the server opens it, makes its backups and says what may be read."],
     ],
     moves: [
       { what: "dot", way: "ask", from: 2.5, to: 3.7, until: 10.4 },
@@ -226,8 +225,8 @@ const SCENES = [
       { what: "dot", way: "ask", from: 20.6, to: 21.8, until: 22 },
       { what: "dot", way: "fetch", from: 22, to: 23.2, until: 23.6 },
     ],
-    asks: [{ from: 6.9, press: 9.2, to: 10.4, who: CLAUDE, record: "nas@backup", answer: "Allow once" }],
-    notes: [[14.4, 17.7, "nas@backup", "Claude Code read it, you allowed it"]],
+    asks: [{ from: 6.9, press: 9.2, to: 10.4, who: CLAUDE, record: "work@jira", answer: "Allow once" }],
+    notes: [[14.4, 17.7, "work@jira", "Claude Code read it, you allowed it"]],
     locks: { you: [[0, "shut", "closed"], [9.5, "open", "open: once"], [17.7, "shut", "closed"]] },
     programs: [[[0], [17.1, "yes", "got the key"], [17.7], [23.6, "no", "no key"]]],
     keyknock: [
@@ -236,66 +235,8 @@ const SCENES = [
     ],
     sealed: 17.9,
     history: [
-      [13.7, "10:02", CLAUDE, "nas@backup", "yes", "read, you allowed it"],
-      [23.8, "21:40", CLAUDE, "nas@backup", "no", "failed, server sealed"],
-    ],
-  },
-  {
-    length: 30,
-    state: ["Works now", "New: not yet tested with a server that somebody else runs."],
-    about: "Claude Code and KeyKnock are on this computer. OpenBao belongs to the company Acme, whose administrator runs it and sets the rules.",
-    records: ["jira", "payroll"],
-    region: "Acme's server",
-    where: "from Acme's server",
-    runs: ["Run by Acme's administrator", "Opens it, backs it up and sets the rules."],
-    rules: [["jira", "yes", "may read"], ["payroll", "no", "may not read"]],
-    says: [
-      [0, "This OpenBao belongs to Acme. KeyKnock changes nothing there."],
-      [2.3, "Claude Code asks for work@jira."],
-      [3.7, "This server tells what a login may read, so KeyKnock asks it first."],
-      [5.4, "The server's rules say yes. The first lock opens."],
-      [7.1, "Now KeyKnock asks you."],
-      [9.1, "You press For 1 hour. The second lock opens."],
-      [10.7, "Both locks are open, so the key may move."],
-      [12.3, "First the history line, then Claude Code gets the key."],
-      [15, "Now Claude Code asks for work@payroll."],
-      [16.4, "The server's rules say no, so you are not even asked."],
-      [20, "Within the hour, Claude Code asks for work@jira again."],
-      [21.6, "First lock: the server's rules. Second lock: your answer."],
-      [23.9, "Both are open, so the key passes."],
-      [27, "Two locks: the company's rules and your answer. Neither replaces the other."],
-    ],
-    moves: [
-      { what: "dot", way: "ask", from: 2.3, to: 3.5, until: 10.7 },
-      { what: "login", way: "fetch", from: 3.8, to: 5.2, until: 5.6 },
-      { what: "key", way: "out", from: 10.8, to: 12.1, until: 13.7 },
-      { what: "key", way: "in", from: 13.7, to: 14.8, until: 15 },
-      { what: "dot", way: "ask", from: 15.1, to: 16.2, until: 18.6 },
-      { what: "login", way: "fetch", from: 16.4, to: 17.6, until: 18 },
-      { what: "dot", way: "ask", from: 20, to: 21.1, until: 23.9 },
-      { what: "login", way: "fetch", from: 21.1, to: 22, until: 22.4 },
-      { what: "key", way: "out", from: 23.9, to: 25, until: 25.8 },
-      { what: "key", way: "in", from: 25.8, to: 26.8, until: 99 },
-    ],
-    asks: [{ from: 7.2, press: 9.1, to: 10.7, who: CLAUDE, record: "work@jira", answer: "For 1 hour" }],
-    notes: [
-      [13, 15, "work@jira", "Claude Code read it, you allowed it"],
-      [25.4, 99, "work@jira", "Claude Code read it, allowed until 11:02"],
-    ],
-    locks: {
-      server: [[0, "shut", "closed"], [5.4, "open", "open"], [15, "shut", "closed"], [17.7, "no", "no"], [20, "shut", "closed"], [22.1, "open", "open"]],
-      you: [[0, "shut", "closed"], [9.4, "open", "open: 1 hour"], [15, "shut", "closed"], [22.9, "open", "open: 1 hour"]],
-    },
-    programs: [[[0], [14.8, "yes", "got the key"], [15], [18.6, "no", "no key"], [20], [26.8, "yes", "got the key"]]],
-    keyknock: [
-      [0], [3.5, CLAUDE, "", "asking the server"], [5.4, CLAUDE, "", "the server allows it"], [9.1, CLAUDE, "yes", "you said: 1 hour"], [15],
-      [16.2, CLAUDE, "", "asking the server"], [17.8, CLAUDE, "no", "server said no"], [20],
-      [21.1, CLAUDE, "", "asking the server"], [22.9, CLAUDE, "yes", "allowed until 11:02"],
-    ],
-    history: [
-      [12.4, "10:02", CLAUDE, "work@jira", "yes", "read, you allowed it"],
-      [18.2, "10:07", CLAUDE, "work@payroll", "no", "refused by server"],
-      [25.1, "10:31", CLAUDE, "work@jira", "yes", "read, till 11:02"],
+      [13.7, "10:02", CLAUDE, "work@jira", "yes", "read, you allowed it"],
+      [23.8, "21:40", CLAUDE, "work@jira", "no", "failed, server sealed"],
     ],
   },
 ];
@@ -303,21 +244,21 @@ const SCENES = [
 /* ---------- where things stand: side by side, or one below the other on a narrow screen ---------- */
 
 function places(index, narrow) {
-  const far = index > 0, rules = index === 2;
+  const far = index > 0;
   if (!narrow) {
     return {
       narrow, size: [1120, 422],
       here: [6, 6, far ? 694 : 1108, 410],
-      there: [760, 6, 354, rules ? 368 : 256],
+      there: [760, 6, 354, 256],
       programs: [[34, 60, 170, 80], [34, 172, 170, 80]],
       key: [182, 112], nameAt: [12, 24], stateAt: [12, 64],
       keyknock: [400, 46, 240, 206], keyknockText: [416, 142],
       store: [870, 46, 228, 118], row: [893, 112], rowStep: 32,
-      runs: [776, 192, 322, 56], rulesBox: [776, 258, 322, 102],
+      runs: [776, 192, 322, 56],
       ask: [far ? 376 : 790, 258, 312, 146],
       wire: far ? [730, 66] : null,
       legend: [34, 340],
-      locks: { you: [302, 112], you2: [302, 224], server: [815, 112] },
+      locks: { you: [302, 112], you2: [302, 224] },
       lanes: [[204, 88, 400, 88], [400, 112, 204, 112], [640, 88, 870, 88], [870, 112, 640, 112]]
         .concat(far ? [] : [[204, 200, 400, 200], [400, 224, 204, 224]]),
       ways: {
@@ -326,20 +267,20 @@ function places(index, narrow) {
       },
     };
   }
-  const top = far ? (rules ? 480 : 444) : 296;
+  const top = far ? 444 : 296;
   return {
-    narrow, size: [350, far ? (rules ? 718 : 594) : 592],
+    narrow, size: [350, far ? 594 : 592],
     here: [2, 2, 346, far ? 396 : 588],
-    there: [2, 422, 346, rules ? 294 : 170],
+    there: [2, 422, 346, 170],
     programs: [[12, 28, 158, 66], [180, 28, 158, 66]],
     key: [120, 78], nameAt: [10, 20], stateAt: [10, 55],
     keyknock: [12, 152, 326, 100], keyknockText: [170, 174],
     store: [12, top, 326, 76], row: [120, top + 24], rowStep: 28,
-    runs: [12, top + 86, 326, 54], rulesBox: [12, top + 148, 326, 82],
+    runs: [12, top + 86, 326, 54],
     ask: [164, far ? 262 : 448, 174, 128],
     wire: [176, 414],
     legend: [12, far ? 340 : 540],
-    locks: { you: [120, 122], you2: [288, 122], server: [120, 450] },
+    locks: { you: [120, 122], you2: [288, 122] },
     lanes: [[146, 94, 146, 152], [120, 152, 120, 94], [146, 252, 146, top], [120, top, 120, 252]]
       .concat(far ? [] : [[314, 94, 314, 152], [288, 152, 288, 94]]),
     ways: {
@@ -372,7 +313,7 @@ const app = (x, y) => `<g fill="none" stroke="var(--text)" stroke-width="1.8" st
 /** A lock beside the way of the key, and the bar that it puts across this way. */
 function lock(p, name, state, word) {
   const [x, y] = p.locks[name], color = { shut: "soft", open: "yes", no: "no" }[state];
-  const owner = name === "server" ? "server's rules" : "your answer", tone = { shut: "s", open: "yes", no: "no" }[state];
+  const owner = "your answer", tone = { shut: "s", open: "yes", no: "no" }[state];
   const cx = p.narrow ? x - 22 : x, cy = p.narrow ? y - 15 : y + 27;
   const bow = state === "open" ? `M${cx - 5} ${cy - 1}v-5a5 5 0 0 1 9.6 -2` : `M${cx - 5} ${cy - 1}v-4a5 5 0 0 1 10 0v4`;
   const bar = state === "open" ? "" : `<path d="${p.narrow ? `M${x - 9} ${y}h18` : `M${x} ${y - 9}v18`}" stroke="var(--${color})" stroke-width="4" stroke-linecap="round"/>`;
@@ -442,11 +383,6 @@ function draw(index, t, narrow) {
   const [rx, ry, , rh] = p.runs;
   add(box(p.runs, "box", "edge"), (index ? person : app)(rx + 24, ry + rh / 2));
   add(text(rx + 46, ry + rh / 2 - 4, s.runs[0], "b"), text(rx + 46, ry + rh / 2 + 14, s.runs[1], "s"));
-  if (s.rules) {
-    const [x, y, , h] = p.rulesBox, step = h > 90 ? 24 : 21;
-    add(box(p.rulesBox, "box", "edge"), text(x + 14, y + step, "Acme's rules for KeyKnock's login", "b"));
-    s.rules.forEach(([record, tone, words], i) => add(text(x + 14, y + (i + 2) * step, record), text(x + 120, y + (i + 2) * step, MARK[tone] + words, tone)));
-  }
 
   // what the signs mean
   const [lx, ly] = p.legend;
@@ -498,7 +434,7 @@ function question(p, s, ask, t) {
 /* ---------- the page ---------- */
 
 const $ = id => document.getElementById(id);
-const tabs = [$("tab1"), $("tab2"), $("tab3")];
+const tabs = [$("tab1"), $("tab2")];
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const wide = matchMedia("(min-width: 984px)");
 let index = 0, now = 0, playing = false, before = 0;
@@ -576,11 +512,11 @@ function restart() {
 tabs.forEach((tab, i) => {
   tab.addEventListener("click", () => { open(i); restart(); });
   tab.addEventListener("keydown", e => {
-    const to = { ArrowRight: i + 1, ArrowLeft: i + 2, Home: 0, End: 2 }[e.key];
+    const to = { ArrowRight: i + 1, ArrowLeft: i + 1, Home: 0, End: 1 }[e.key];
     if (to === undefined) return;
     e.preventDefault();
-    tabs[to % 3].focus();
-    tabs[to % 3].click();
+    tabs[to % tabs.length].focus();
+    tabs[to % tabs.length].click();
   });
 });
 $("play").addEventListener("click", () => play(!playing));

@@ -29,7 +29,7 @@ OpenBao keeps the secrets and checks the rights. KeyKnock makes every access vis
 
 ## How it works
 
-OpenBao, the store of the passwords, can be in three places. In all three `kk` and KeyKnock run on your PC.
+OpenBao, the store of the passwords, can be in two places. In both `kk` and KeyKnock run on your PC.
 
 ### OpenBao on this computer
 
@@ -37,27 +37,14 @@ OpenBao, the store of the passwords, can be in three places. In all three `kk` a
 
 ### OpenBao on a server
 
-Which server is meant, stands before the `@`: `kk:work@acme/jira` is the record `acme/jira` on the server you called `work`. This is new: tested with a server on another computer, not yet with one that somebody else runs.
+![The same two screens. The OpenBao on this computer keeps only the login to the server. KeyKnock logs in there, asks you, reads the value over HTTPS, writes the history and gives the value to kk. After a no the server is not asked for the value](docs/behind-the-question-server.gif)
 
-For KeyKnock every server is the same: it logs in there, asks you, reads over HTTPS and writes the history itself. The difference is who runs the server:
+This is new: tested with a server on another computer, not yet with one that somebody else runs.
 
-| | Your own server or NAS | The server of your company |
-|---|---|---|
-| Who opens it after a restart (unseal) and makes its backups | you | its administrator |
-| Who says what a login may read there | you | its administrator |
-| What you can do after a no of the server | change its rules | ask the administrator |
-
-KeyKnock itself changes nothing on a server, also not on your own.
-
-**Your own server or NAS**
-
-![The same two screens. The OpenBao on this computer keeps only the login to your server. KeyKnock logs in there, asks you, reads the value over HTTPS, writes the history and gives the value to kk. After a no the server is not asked for the value. After a restart the server is sealed and gives nothing; an arrow leads from you to the server, because you open it yourself](docs/behind-the-question-own-server.gif)
-
-**The server of your company**
-
-![The same two screens with Acme's server, which Acme's administrator runs. When the administrator's rules allow the read, you are asked, and after your yes KeyKnock reads the value. When they do not, you are not even asked, and only the administrator can change it.](docs/behind-the-question-company.gif)
-
-Your "no" works for both. On a server KeyKnock sees only what goes through `kk`: its audit hook is only in the OpenBao on this computer.
+- Which server is meant, stands before the `@`: `kk:work@acme/jira` is the record `acme/jira` on the server you called `work`.
+- It makes no difference whether you run the server or the administrator of your company does. KeyKnock only reads there. Who runs the server opens it after a restart
+  (unseal), makes its backups and says what your login may read. When the server gives nothing, KeyKnock tells you why.
+- On a server KeyKnock sees only what goes through `kk`: its audit hook is only in the OpenBao on this computer.
 
 *The animations are drawn, not recorded; the question window is simpler than the real one, and all names are made up.*
 

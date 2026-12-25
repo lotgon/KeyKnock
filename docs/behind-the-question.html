@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>KeyKnock: what you see, and what happens behind it</title>
 <style>
-  /* The source of three animations, one for each place where the store can be: behind-the-question.gif (this computer),
-     ?own-server for behind-the-question-own-server.gif, ?company for behind-the-question-company.gif.
-     Every picture is computed from the second alone, so ?t=6 or ?company&t=6 shows that moment.
+  /* The source of two animations: behind-the-question.gif, the store on this computer, and with ?server
+     behind-the-question-server.gif, the store on a server.
+     Every picture is computed from the second alone, so ?t=6 or ?server&t=6 shows that moment.
      After a change here take the pictures again: 1280 x 800, ten for a second, LENGTH seconds. */
   body { margin: 0; background: #d5dae0; }
   #screen { position: relative; width: 1280px; height: 800px; overflow: hidden; background: #d5dae0; color: #1f2328; font: 17px/1.4 "Segoe UI", system-ui, sans-serif; }
@@ -60,7 +60,6 @@
   #ask footer .pressed { box-shadow: 0 0 0 3px #1f2328; }
 
   #note { position: absolute; left: 192px; top: 696px; width: 320px; box-sizing: border-box; padding: 10px 14px; font-size: 17px; background: #2f353d; border: 1px solid #59626d; border-radius: 6px; color: #fff; }
-  #note.wide { left: 132px; width: 380px; }
   #note b { display: block; }
   #note .yes { color: #8cc88c; }
   #note .no { color: #f5786e; }
@@ -83,7 +82,7 @@
 </div>
 <script>
 "use strict";
-const asked = new URLSearchParams(location.search), kind = ["own-server", "company"].find(one => asked.has(one)) ?? "local", isRemote = kind !== "local";
+const asked = new URLSearchParams(location.search), isRemote = asked.has("server");
 
 /* The left side has the texts of rust/kk/src/main.rs and rust/tray/src/question.rs, the right side is the way of
    rust/core/src/door.rs (read_with) and host.rs (take_report: the audit hook, before and after each request to OpenBao).
@@ -130,65 +129,10 @@ const LOCAL = [
 ];
 
 /* The store on a server (aidoc/external.md): KeyKnock logs in there with a login that its own OpenBao keeps. No hook tells it
-   about reads there, so it asks and writes the history itself. For KeyKnock
-   your own server and that of a company are the same. They differ in who runs them: who opens them and who makes their rules. */
-const OWN_SERVER = [
+   about reads there, so it asks and writes the history itself. Who runs the server makes no difference to it. */
+const REMOTE = [
   {
-    from: 0, to: 43.5, title: "1. You say yes: the script gets the key from your own server",
-    typed: "Back up the web shop", why: "back up the web shop", script: "backup.mjs",
-    env: ["BACKUP_KEY", "nas", "backup"], record: "backup", answer: "Allow once",
-    ask: 16.8, press: 22, note: [31.8, "yes", "claude.exe read, you allowed it"],
-    output: [39.4, ["soft", "  Logged in to the backup with key ***"], ["", "  214 files saved"]],
-    history: [[16.4, "", "asked"], [24.4, "yes", "allowed"], [31.2, "yes", "read"]],
-    steps: [
-      [4, "kk \u2192 KeyKnock", "wants nas@backup, and says what for", ["ask"]],
-      [7.4, "KeyKnock \u2192 OpenBao", "nas@ is the name of a server: here is its login", ["own", "ownBack"]],
-      [11.2, "KeyKnock \u2192 server", "logs in: is it there, may it be read? Yes. No value yet", ["look", "there"]],
-      [15.2, "KeyKnock \u2192 you", "claude.exe asks for the first time: may it?", ["toYou"]],
-      [23.2, "you \u2192 KeyKnock", "yes, once", ["yes"]],
-      [26.2, "KeyKnock \u2192 server", "read secret/data/backup: the value comes back", ["look", "value"]],
-      [30, "KeyKnock \u2192 History", "writes the line first. Without it, no value", ["write", "written"]],
-      [33.8, "KeyKnock \u2192 kk", "the value, and KeyKnock keeps no copy", ["give"]],
-      [37, "kk \u2192 node", "starts the script with the key in its environment", ["start"]],
-    ],
-  },
-  {
-    from: 43.5, to: 73.5, title: "2. You say no: your server is not even asked for the password",
-    typed: "Delete the old photos", why: "delete old photos", script: "cleanup.mjs",
-    env: ["PHOTOS_PASSWORD", "nas", "photos"], record: "photos", answer: "Deny",
-    ask: 15.2, press: 19.4, note: [22.2, "no", "claude.exe DENIED"],
-    output: [25.8, ["no", "  kk: the owner denied nas@photos. Nothing was started."]],
-    history: [[14.8, "", "asked"], [21.8, "no", "denied"]],
-    steps: [
-      [4, "kk \u2192 KeyKnock", "wants nas@photos, and says what for", ["ask"]],
-      [6.8, "KeyKnock \u2192 OpenBao", "nas@ is the name of a server: here is its login", ["own", "ownBack"]],
-      [10.2, "KeyKnock \u2192 server", "logs in: is it there, may it be read? Yes. No value yet", ["look", "there"]],
-      [13.6, "KeyKnock \u2192 you", "claude.exe asks for the first time: may it?", ["toYou"]],
-      [20.6, "you \u2192 KeyKnock", "no: the server is not asked for the value", ["no"]],
-      [24, "KeyKnock \u2192 kk", "the refusal: kk ends with code 5, node never starts", ["refuse"]],
-    ],
-  },
-  {
-    from: 73.5, to: 105.5, title: "3. Your server has restarted and is sealed: you open it yourself",
-    typed: "Back up the web shop again", why: "back up the web shop", script: "backup.mjs",
-    env: ["BACKUP_KEY", "nas", "backup"], record: "backup", opened: 26.2,
-    note: [15.8, "no", "claude.exe FAILED, nothing from the server"],
-    output: [19, ["no", "  kk: nothing from the server nas for nas@backup: the server is sealed, its owner has to open it. Nothing was started."]],
-    history: [[15.2, "no", "failed"]],
-    steps: [
-      [4, "kk \u2192 KeyKnock", "wants nas@backup, and says what for", ["ask"]],
-      [6.8, "KeyKnock \u2192 OpenBao", "nas@ is the name of a server: here is its login", ["own", "ownBack"]],
-      [10.2, "KeyKnock \u2192 server", "tries to log in: no, the server is sealed", ["look", "thereNo"]],
-      [14, "KeyKnock \u2192 History", "writes what came of it. You are not even asked", ["write", "written"]],
-      [17.4, "KeyKnock \u2192 kk", "the reason: kk ends with code 3, node never starts", ["refuse"]],
-      [21.6, "kk \u2192 you", "the reason stands in the terminal", ["tell"]],
-      [25.1, "you \u2192 server", "you open it with your unseal key. KeyKnock can not", ["run"]],
-    ],
-  },
-];
-const COMPANY = [
-  {
-    from: 0, to: 43.5, title: "1. Acme's rules say yes, then you say yes: the script gets the token",
+    from: 0, to: 43.5, title: "1. You say yes: the script gets the token from the server",
     typed: "Show my open Jira issues", why: "list open Jira issues", script: "jira.mjs",
     env: ["JIRA_TOKEN", "work", "acme/jira"], record: "acme/jira", answer: "Allow once",
     ask: 16.8, press: 22, note: [31.8, "yes", "claude.exe read, you allowed it"],
@@ -197,7 +141,7 @@ const COMPANY = [
     steps: [
       [4, "kk \u2192 KeyKnock", "wants work@acme/jira, and says what for", ["ask"]],
       [7.4, "KeyKnock \u2192 OpenBao", "work@ is the name of a server: here is its login", ["own", "ownBack"]],
-      [11.2, "KeyKnock \u2192 server", "logs in: may it be read? Acme's rules say yes", ["look", "there"]],
+      [11.2, "KeyKnock \u2192 server", "logs in: is it there, may it be read? Yes. No value yet", ["look", "there"]],
       [15.2, "KeyKnock \u2192 you", "claude.exe asks for the first time: may it?", ["toYou"]],
       [23.2, "you \u2192 KeyKnock", "yes, once", ["yes"]],
       [26.2, "KeyKnock \u2192 server", "read team/data/acme/jira: the value comes back", ["look", "value"]],
@@ -207,29 +151,23 @@ const COMPANY = [
     ],
   },
   {
-    from: 43.5, to: 75.5, title: "2. Acme's rules say no: you are not even asked, and you can not change it",
-    typed: "Compare the salaries", why: "compare the salaries", script: "salaries.mjs",
-    env: ["PAYROLL_PASSWORD", "work", "acme/payroll"], record: "acme/payroll",
-    note: [15.8, "no", "claude.exe REFUSED by the server"],
-    output: [19, ["no", "  kk: nothing from the server work for work@acme/payroll: the server does not allow this account to read it. Nothing was started."]],
-    history: [[15.2, "no", "refused"]],
+    from: 43.5, to: 73.5, title: "2. You say no: the server is not even asked for the password",
+    typed: "Delete the old test data", why: "delete old test data", script: "cleanup.mjs",
+    env: ["DB_PASSWORD", "work", "acme/prod-db"], record: "acme/prod-db", answer: "Deny",
+    ask: 15.2, press: 19.4, note: [22.2, "no", "claude.exe DENIED"],
+    output: [25.8, ["no", "  kk: the owner denied work@acme/prod-db. Nothing was started."]],
+    history: [[14.8, "", "asked"], [21.8, "no", "denied"]],
     steps: [
-      [4, "kk \u2192 KeyKnock", "wants work@acme/payroll, and says what for", ["ask"]],
+      [4, "kk \u2192 KeyKnock", "wants work@acme/prod-db, and says what for", ["ask"]],
       [6.8, "KeyKnock \u2192 OpenBao", "work@ is the name of a server: here is its login", ["own", "ownBack"]],
-      [10.2, "KeyKnock \u2192 server", "logs in: may it be read? Acme's rules say no", ["look", "thereNo"]],
-      [14, "KeyKnock \u2192 History", "writes what came of it. You are not even asked", ["write", "written"]],
-      [17.4, "KeyKnock \u2192 kk", "the reason: kk ends with code 5, node never starts", ["refuse"]],
-      [21.6, "kk \u2192 you", "the reason stands in the terminal", ["tell"]],
-      [25.1, "you \u2192 admin", "only the admin of Acme can change these rules", ["askAdmin"]],
+      [10.2, "KeyKnock \u2192 server", "logs in: is it there, may it be read? Yes. No value yet", ["look", "there"]],
+      [13.6, "KeyKnock \u2192 you", "claude.exe asks for the first time: may it?", ["toYou"]],
+      [20.6, "you \u2192 KeyKnock", "no: the server is not asked for the value", ["no"]],
+      [24, "KeyKnock \u2192 kk", "the refusal: kk ends with code 5, node never starts", ["refuse"]],
     ],
   },
 ];
-const STORES = {
-  "local": { parts: LOCAL, where: "all on this computer" },
-  "own-server": { parts: OWN_SERVER, name: "nas", region: "Your server or NAS", address: "nas.example.com", where: "on this computer and on your own server" },
-  "company": { parts: COMPANY, name: "work", region: "Acme's server", address: "bao.example.com", where: "on this computer and on Acme's server" },
-};
-const store = STORES[kind], PARTS = store.parts, LENGTH = PARTS.at(-1).to;
+const PARTS = isRemote ? REMOTE : LOCAL, LENGTH = PARTS.at(-1).to;
 
 /* The ways between the boxes: its corners, what moves, and where the number stays (the ends of a way when left out). */
 const WAYS = {
@@ -240,11 +178,7 @@ const WAYS = {
 };
 if (isRemote) Object.assign(WAYS, {
   own: [[420, 134, 420, 165, 616, 165, 616, 182], "dot", [500, 165]], ownBack: [[648, 182, 648, 150, 440, 150, 440, 134], "key", [580, 150]],
-  thereNo: [[548, 80, 448, 80], "no"], write: [[350, 134, 350, 182], "dot"], written: [[350, 182, 350, 134], "yes"],
-});
-if (isRemote) Object.assign(WAYS, {
-  tell: [[92, 32, 92, -48, 252, -48], "no"], askAdmin: [[448, -48, 506, -48], "dot"],
-  run: kind === "company" ? [[560, -26, 560, -8], "dot"] : [[448, -48, 622, -48, 622, -8], "key", [535, -48]], // who runs the server
+  write: [[350, 134, 350, 182], "dot"], written: [[350, 182, 350, 134], "yes"],
 });
 const PASS = 1.1; // how long a way takes
 
@@ -281,33 +215,23 @@ function along(corners, part) {
 
 const keyknock = (isOn, words) => box(252, 32, 196, 102, isOn) + text(266, 60, "KeyKnock", "name") + text(266, 82, "127.0.0.1:8202", "soft") + (words ? text(266, 120, words) : "");
 
-const person = (x, w, name, isOn) => box(x, -70, w, 44, isOn) + text(x + (isRemote ? 42 : 50), -41, name, "name") +
-  `<g transform="translate(${x - (isRemote ? 6 : 0)})" fill="none" stroke="#1f2328" stroke-width="2" stroke-linecap="round"><circle cx="28" cy="-55" r="6"/><path d="M17 -35a11 9 0 0 1 22 0"/></g>`;
-const you = isOn => person(252, 196, "You", isOn);
-
-/** What the store on the right says about itself. */
-function inServer(p, t) {
-  if (p.opened) return [t < p.opened ? text(562, 120, "sealed", "no") : text(562, 120, "open again", "yes")];
-  if (kind === "company") return [text(562, 104, "acme/jira: yes", "soft"), text(562, 123, "acme/payroll: no", "soft")]; // the rules
-  return [text(562, 120, "the passwords", "soft")];
-}
+const you = isOn => box(252, -70, 196, 44, isOn) + text(302, -41, "You", "name") +
+  `<g fill="none" stroke="#1f2328" stroke-width="2" stroke-linecap="round"><circle cx="280" cy="-55" r="6"/><path d="M269 -35a11 9 0 0 1 22 0"/></g>`;
 
 function picture(p, t) {
   const done = p.steps.filter(([from]) => t >= from), now = done.at(-1), ways = now?.[3] ?? [];
   const since = now ? t - now[0] : 0, out = [];
   const isStarted = t >= p.steps.at(-1)[0] + PASS && ways.includes("start");
-  for (const way of ["toYou", "yes", "look", "value", ...(isRemote ? ["own", "ownBack", "run"] : ["hook"]), ...(p.steps.some(step => step[3][0] === "tell") ? ["tell"] : []), ...(kind === "company" ? ["askAdmin"] : []), "ask", "give", "start"]) out.push(arrow(WAYS[way][0], false, way === "hook"));
+  for (const way of ["toYou", "yes", "look", "value", ...(isRemote ? ["own", "ownBack"] : ["hook"]), "ask", "give", "start"]) out.push(arrow(WAYS[way][0], false, way === "hook"));
   // the hook asks and is answered over the same line
   const current = ways[Math.min(ways.length - 1, Math.floor(since / PASS))];
   if (current) out.push(arrow(WAYS[current][0], true, current.startsWith("hook")));
-  if (isRemote) out.push(`<rect x="540" y="-8" width="164" height="150" rx="9" fill="none" stroke="#b06a00" stroke-width="1.5"/>`, text(548, 18, store.region, "place"), text(498, 108, "HTTPS", "hook"));
+  if (isRemote) out.push(`<rect x="540" y="-8" width="164" height="150" rx="9" fill="none" stroke="#b06a00" stroke-width="1.5"/>`, text(548, 18, "Server", "place"), text(498, 108, "HTTPS", "hook"));
   else out.push(text(498, 138, "audit hook", current?.startsWith("hook") ? "hook on" : "hook"));
-  if (kind === "own-server") out.push(text(452, -20, "you run it: rules, unseal", "soft"));
-  if (kind === "company") out.push(person(506, 168, "Acme's admin", false), text(572, -12, "rules, unseal", "soft"));
 
   out.push(box(16, 32, 152, 102, false), text(30, 60, "kk", "name"), text(30, 82, "run by claude.exe", "soft"));
   out.push(you(false), keyknock(false, ""));
-  out.push(box(548, 32, 148, 102, false), text(562, 60, "OpenBao", "name"), text(562, 82, store.address ?? "127.0.0.1:8200", "soft"), ...inServer(p, t));
+  out.push(box(548, 32, 148, 102, false), text(562, 60, "OpenBao", "name"), text(562, 82, isRemote ? "bao.example.com" : "127.0.0.1:8200", "soft"), text(562, 120, "the passwords", "soft"));
   out.push(box(16, 206, 152, 62, isStarted, isStarted ? "" : 'stroke-dasharray="6 4"'), text(30, 232, "node", "name"), text(30, 254, isStarted ? "runs" : "not started", isStarted ? "yes" : "soft"));
 
   // the history: a file of KeyKnock
@@ -316,7 +240,7 @@ function picture(p, t) {
     out.push(box(560, 182, 144, 90, false), text(572, 208, "OpenBao", "name"), text(572, 230, "127.0.0.1:8200", "soft"), text(572, 258, "keeps the login", "soft"));
     if (!current?.startsWith("writ")) out.push(arrow(WAYS.write[0], false));
     out.push(box(252, 182, 296, 90, false), text(266, 206, "History", "name"), text(338, 206, "a file of KeyKnock", "soft"));
-    lines.forEach(([, kind, words], i) => out.push(text(266, 227 + i * 19, `${store.name}@${p.record}`), text(478, 227 + i * 19, words, kind)));
+    lines.forEach(([, kind, words], i) => out.push(text(266, 227 + i * 19, `work@${p.record}`), text(478, 227 + i * 19, words, kind)));
   } else {
     out.push(arrow([350, 134, 350, 168], false), box(252, 168, 418, 100, false), text(266, 192, "History", "name"), text(338, 192, "a file, written before anything is given out", "soft"));
     lines.forEach(([, kind, words], i) => {
@@ -363,8 +287,7 @@ function draw(now) {
   if (t >= p.output[0]) { lines.push("<div>&nbsp;</div>"); p.output.slice(1).forEach(([kind, words]) => add(kind, words)); }
   $("lines").innerHTML = lines.join("");
   $("note").hidden = t < p.note[0];
-  $("note").classList.toggle("wide", p.note[2].length > 34);
-  $("note").innerHTML = `<b>${p.record}${isRemote ? ` on the server ${store.name}` : ""}</b><span class="${p.note[1]}">${p.note[2]}</span>`;
+  $("note").innerHTML = `<b>${p.record}${isRemote ? " on the server work" : ""}</b><span class="${p.note[1]}">${p.note[2]}</span>`;
 
   // what happens
   $("picture").innerHTML = picture(p, t);
@@ -379,7 +302,7 @@ function draw(now) {
   if (isOpen) {
     $("asker").innerHTML = arrow(WAYS.toYou[0], true) + number(320, 3, done.length, true) + you(true) + keyknock(true, "waits for you");
     const button = (name, kind = "") => `<span class="${kind} ${isPressed && name === p.answer ? "pressed" : ""}" data-name="${name}">${name}</span>`;
-    $("ask").innerHTML = `<header>KeyKnock asks you</header><main><b>claude.exe</b> <span class="soft">&nbsp;signed by Anthropic, PBC</span><h3>Read ${p.record}${isRemote ? ` on the server ${store.name}` : ""}?</h3>${p.about ? `<div class="soft">${p.about}</div>` : ""}
+    $("ask").innerHTML = `<header>KeyKnock asks you</header><main><b>claude.exe</b> <span class="soft">&nbsp;signed by Anthropic, PBC</span><h3>Read ${p.record}${isRemote ? " on the server work" : ""}?</h3>${p.about ? `<div class="soft">${p.about}</div>` : ""}
       <div class="soft" style="margin-top: 10px">It says, in web-shop:</div><blockquote>${p.why}</blockquote>
       <footer>${button("Always allow")}${button("For 1 hour")}<span class="gap"></span>${button("Deny")}${button("Allow once", "main")}</footer></main>`;
     $("ask").style.top = `${330 + 450 * (1 - open)}px`;
@@ -394,8 +317,8 @@ function draw(now) {
   }
 }
 
-$("where").textContent = `What happens behind it, ${store.where}`;
-for (const id of ["picture", "asker"]) $(id).setAttribute("viewBox", `0 ${isRemote ? -96 : -78} 712 378`);
+$("where").textContent = `What happens behind it, ${isRemote ? "on this computer and on a server" : "all on this computer"}`;
+for (const id of ["picture", "asker"]) $(id).setAttribute("viewBox", "0 -78 712 378");
 const second = parseFloat(asked.get("t"));
 if (Number.isFinite(second)) draw(second);
 else {
