@@ -57,7 +57,7 @@
 "use strict";
 const LENGTH = 45;
 
-const WAITS = "  kk: waiting for the owner's answer in a KeyKnock window..."; // it comes while the window is open, and is seen when that closes, so that nothing moves beside the question
+const WAITS = "  kk: waiting for the owner's answer in a KeyKnock window..."; // a second and a half after the question, as in the program
 /* The texts are those of rust/kk/src/main.rs, rust/tray/src/question.rs and texts.rs, not of the older version in src/.
    One request after the other. Times are seconds from `from`; lines: [second, class, text].
    One thing changes at a time, and then it stays long enough to be read. The title of a part never changes. */
@@ -66,7 +66,7 @@ const PARTS = [
     from: 0, to: 20, typed: "Show my open Jira issues", title: "1. You expected this request: yes",
     lines: [
       [3.4, "", '<span class="star">*</span> kk run --why "list open Jira issues" -- node jira.mjs'],
-      [11.8, "soft", WAITS],
+      [6.5, "soft", WAITS],
       [15, "", ""],
       [15, "soft", "  Logged in to Jira with token ***"],
       [15, "", "  SHOP-41  Login page is slow"],
@@ -79,7 +79,7 @@ const PARTS = [
     from: 20, to: 41.5, typed: "Delete the old test data", title: "2. You did not expect this one: no",
     lines: [
       [3.4, "", '<span class="star">*</span> kk run --why "delete old test data" -- node cleanup.mjs'],
-      [11.8, "soft", WAITS],
+      [6.5, "soft", WAITS],
       [15, "", ""],
       [15, "no", "  kk: the owner denied acme/prod-db. Nothing was started."],
     ],
