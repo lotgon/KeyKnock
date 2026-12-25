@@ -41,7 +41,7 @@ OpenBao, the store of the passwords, can be in two places. In both `kk` and KeyK
 
 This is new: tested with a server on another computer, not yet with one that somebody else runs.
 
-- Which server is meant, stands before the `@`: `kk:work@acme/jira` is the record `acme/jira` on the server you called `work`.
+- Which server is meant, stands before the `@`: `kk:work@acme/jira` is the record `acme/jira` on the server you called `work`. `my@` is this computer.
 - It makes no difference whether you run the server or the administrator of your company does. KeyKnock only reads there. Who runs the server opens it after a restart
   (unseal), makes its backups and says what your login may read. When the server gives nothing, KeyKnock tells you why.
 - On a server KeyKnock sees only what goes through `kk`: its audit hook is only in the OpenBao on this computer.
@@ -53,8 +53,8 @@ The same as shorter animations: [docs/how-it-works.html](docs/how-it-works.html)
 ### Step by step
 
 1. `kk run -- program` reads `keyknock.env` in the project folder. The file has names and places, no values, and lives in git.
-2. `kk` asks KeyKnock for these secrets. It does not log in to OpenBao, the store on your own PC, itself. With a place before an `@`
-   the record comes from a server that you have added in the settings under "Servers", and so does one without a place when you chose a server as the place by default there. KeyKnock only reads there, after the same question.
+2. `kk` asks KeyKnock for these secrets. It does not log in to OpenBao, the store on your own PC, itself. With the name of a server before an `@`
+   the record comes from that server, which you have added in the settings under "Servers", and so does one without a place when you chose a server as the place by default there. KeyKnock only reads there, after the same question.
 3. KeyKnock looks into OpenBao whether they are there, without reading a value, finds out which program asks, and asks you when this program has no permission for them.
 4. Only then KeyKnock reads the values. OpenBao reports this read before it answers; KeyKnock writes the history, shows a corner window, and gives the values to `kk`.
 5. The program starts with the values in its environment.
