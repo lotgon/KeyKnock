@@ -9,6 +9,7 @@ mod look;
 mod phrase_pages;
 mod question;
 mod quiet;
+mod servers_page;
 mod settings;
 mod setup;
 mod system;

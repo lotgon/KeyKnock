@@ -4,11 +4,20 @@
 
 use crate::gate::{SERVERS_DATA, SERVERS_META};
 use crate::server::{Answered, Kv, Login, Place, Problem, Server, Session};
-use crate::{AccessEvent, AccessKind, Error, Host, Result, SecretRef, data_folder::new_password, log, setup};
+use crate::{AccessEvent, AccessKind, Error, Host, Result, SecretRef, data_folder::new_password, log, one_line, setup};
 use reqwest::Method;
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
 use zeroize::Zeroizing;
+
+/// The login works.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerCheck {
+    /// The user or the display name of the token; empty when the server does not tell.
+    pub who: String,
+    /// `false`: the server does not say that there is this mount and that this login may read something in it.
+    pub sees_mount: bool,
+}
 
 /// A server without its login.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -190,6 +199,25 @@ impl Host {
         self.told("allowed to send the refused login once more:", name).await
     }
 
+    /// Tries the login, and finds out the version of the store there.
+    pub async fn try_server(&self, name: &str) -> Result<Answered<ServerCheck>> {
+        let Some((info, answer)) = self.log_in_at(name).await? else { return Err(Error::BadInput(format!("there is no server {name}"))) };
+        let session = match answer {
+            Ok(session) => session,
+            Err(problem) => return Ok(Err(problem)),
+        };
+        let (who, kv) = (one_line(&session.who), session.kv("x").await); // any name will do: it is about the mount
+        session.end().await;
+        let kv = match kv {
+            Ok(kv) => kv,
+            Err(problem) => return Ok(Err(problem)),
+        };
+        if let Some(kv) = kv.filter(|kv| *kv != info.place.kv) {
+            self.change_server(name, Place { kv, ..info.place }, None).await?;
+        }
+        Ok(Ok(ServerCheck { who, sees_mount: kv.is_some() }))
+    }
+
     /// `None`: there is no such server. A password that was refused is not sent again: a few wrong ones lock the account for
     /// everybody who uses it.
     pub async fn log_in_at(&self, name: &str) -> Result<Option<(ServerInfo, Answered<Session>)>> {
@@ -252,12 +280,13 @@ impl Host {
 
     /// The name of the server that a record is on when it is not here. Not asked: whether it is really there.
     pub(crate) async fn server_of(&self, record: &str) -> Result<Option<String>> {
-        // a store of an older KeyKnock has no servers and no right to look for them
-        if !self.may_remember.load(Ordering::SeqCst) {
-            return Ok(None);
-        }
         let Some((first, _)) = record.split_once('/') else { return Ok(None) };
-        Ok(self.server_names().await?.into_iter().find(|name| name == first))
+        Ok(self.known_names().await?.into_iter().find(|name| name == first))
+    }
+
+    pub(crate) async fn known_names(&self) -> Result<Vec<String>> {
+        // a store of an older KeyKnock has no servers and no right to look for them
+        if self.may_remember.load(Ordering::SeqCst) { self.server_names().await } else { Ok(vec![]) }
     }
 
     /// Whether the same records are still behind the name.

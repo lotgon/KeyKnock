@@ -157,6 +157,8 @@ pub struct TokenQuestion {
     pub copier: String,
     /// All records there are: a new value in one of them replaces the old one.
     pub records: Vec<String>,
+    /// The servers there are: a new record under the name of one is used instead of the record there.
+    pub servers: Vec<String>,
     /// There is a secret of this name on GitHub already.
     pub replaces_copy: bool,
     pub waits: Waits,
@@ -227,6 +229,8 @@ impl Host {
         let records = setup::list_secrets(&bao).await;
         bao.logout().await;
 
+        let servers = self.known_names().await?;
+
         self.record(e.clone())?;
         let (reply, replied) = Reply::new();
         let (stage, seen) = watch::channel(Stage::Asking);
@@ -237,6 +241,7 @@ impl Host {
             maker,
             copier,
             records: records?,
+            servers,
             replaces_copy: github.as_ref().is_some_and(|(_, _, replaces)| *replaces),
             waits: Waits(vec![gone.clone()]),
             reply,

@@ -64,7 +64,7 @@ Accounts: kk uses the account "default", which may read every record. A restrict
   kk setup [--bao <path to OpenBao's program>] [--port 8200]    First setup. KeyKnock itself must not be running.
   kk status
 
-Exit codes: 2 wrong use, 3 KeyKnock or OpenBao can not do it now, 4 a variable or record has no value here, 5 refused or no answer.
+Exit codes: 2 wrong use, 3 KeyKnock, OpenBao or a server can not do it now, 4 a variable or record has no value here or on its server, 5 refused or no answer.
 "kk run" gives back the exit code of the program.
 There is no command that prints a secret.
 
@@ -74,6 +74,7 @@ For AI agents, in any project:
   - The owner answers in a KeyKnock window at the lower right of the screen, and it waits as long as it takes. Say in the chat
     that it waits. Run the command in the background or with a long time limit. Do not press anything in that window yourself.
   - Always give --why, in a few words: the owner decides by it.
+  - When a server has no such record, tell the owner. Do not make one with "kk set": it would be used instead of the one there.
   - Exit code 5 is a no: stop and tell the owner. Do not try again and do not look for another way.
   - Name a record by service and account, such as claude/personal/oauthToken, and look with "kk list" whether it is there
     already. Use a token that is there: make a new one only when the owner asked for a new one.
