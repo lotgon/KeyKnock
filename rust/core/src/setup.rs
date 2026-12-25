@@ -181,7 +181,7 @@ fn list(value: &Value) -> impl Iterator<Item = &str> {
 
 static CLIENT_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[a-z0-9][a-z0-9-]{0,40}$").unwrap());
 static READ_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\*|[A-Za-z0-9][A-Za-z0-9_.-]*(/[A-Za-z0-9][A-Za-z0-9_.-]*)*(/\*|\*)?)$").unwrap());
-static ASK_PATTERN: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[A-Za-z0-9_.*-]+(/[A-Za-z0-9_.*-]+)*$").unwrap());
+static ASK_PATTERN: LazyLock<Regex> = LazyLock::new(|| Regex::new("^([A-Za-z0-9_.*-]+@)?[A-Za-z0-9_.*-]+(/[A-Za-z0-9_.*-]+)*$").unwrap());
 static POLICY_READ: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m)^path "secrets/data/([^"]+)""#).unwrap());
 
 pub(crate) fn client_policy(name: &str) -> String {
@@ -305,7 +305,7 @@ pub(crate) fn check_ask_pattern(pattern: &str) -> Result<()> {
     if ASK_PATTERN.is_match(pattern) {
         return Ok(());
     }
-    Err(Error::BadInput(format!("bad pattern '{pattern}': use a record name, * stands for any text: acme/jira-admin, acme/prod-*, */prod-*")))
+    Err(Error::BadInput(format!("bad pattern '{pattern}': use a record name, * stands for any text: acme/jira-admin, acme/prod-*, */prod-*, work@* for all of the server work")))
 }
 
 /// Replaces the ask rules.

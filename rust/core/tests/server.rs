@@ -658,7 +658,7 @@ async fn permissions_go_with_the_secrets_behind_the_name() {
     let place = Place { address: "https://bao.example.com".into(), mount: "team".into(), ..Place::default() };
     host.add_server("acme", place.clone(), password("me", PASSWORD)).await.unwrap();
     let id = async || only_server(&host).await.id;
-    let here = |server: &str| Permission { who: "me".into(), app: "/x/tool".into(), server: server.into(), record: "acme/jira".into(), since: Default::default(), until: None };
+    let here = |server: &str| Permission { who: "me".into(), app: "/x/tool".into(), server: server.into(), record: if server.is_empty() { "acme/jira" } else { "acme@acme/jira" }.into(), since: Default::default(), until: None };
     let allow = async |server: &str| {
         setup::write_permissions(&page, &[here(""), here(server)]).await.unwrap();
         host.reload_rules().await.unwrap();
@@ -761,13 +761,13 @@ async fn get(store: &Store, records: &[&str]) -> Result<ReadOutcome, Error> {
 async fn got(store: &Store, records: &[&str]) -> Vec<String> {
     match get(store, records).await.unwrap() {
         ReadOutcome::Values(values) => values.into_iter().map(|(name, value)| format!("{name}={}", *value)).collect(),
-        ReadOutcome::Missing(names) => names.into_iter().map(|name| format!("missing {name}")).collect(),
+        ReadOutcome::Missing { names, .. } => names.into_iter().map(|name| format!("missing {name}")).collect(),
         ReadOutcome::ServerFailed { server, records, kind, .. } => vec![format!("{server} {kind:?}: {}", records.join(", "))],
         _ => panic!("another outcome"),
     }
 }
 
-/// The same line of a project works whether the record is here or on a server (E01-E05 of issue 37).
+/// One program, records here and on servers (E01-E05 of issue 37).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_program_reads_from_both() {
     if no_bao() {
@@ -781,23 +781,23 @@ async fn a_program_reads_from_both() {
     let last = |kind: AccessKind| all_lines(&host).into_iter().find(|e| e.kind == kind).unwrap();
     owner.say(Answer::Once);
 
-    assert_eq!(["missing acme/jira#token"], *got(&store, &["acme/jira#token"]).await);
+    assert_eq!(["acme Failed: acme@jira"], *got(&store, &["acme@jira#token", "acme/mail"]).await);
     host.add_server("acme", foreign.place(), password("me", PASSWORD)).await.unwrap();
     let id = only_server(&host).await.id;
     owner.no_question();
 
     // one question for both, and a line for each
-    assert_eq!(["acme/jira#port=5", "acme/jira#token=made-up-1", "acme/mail#value=made-up-mail"], *got(&store, &["acme/mail", "acme/jira#token", "acme/jira#port"]).await);
+    assert_eq!(["acme/mail#value=made-up-mail", "acme@jira#port=5", "acme@jira#token=made-up-1"], *got(&store, &["acme/mail", "acme@jira#token", "acme@jira#port"]).await);
     let question = owner.question();
-    assert_eq!(["acme/jira on the server acme", "acme/mail"], *question.records);
+    assert_eq!(["acme/mail", "jira on the server acme"], *question.records);
     let read = all_lines(&host).into_iter().find(|e| e.kind == AccessKind::Read && e.server == id).unwrap();
-    assert_eq!(("acme/jira", "me", "tests", true), (&*read.secret, &*read.who, &*read.why, read.asked));
+    assert_eq!(("acme@jira", "me", "tests", true), (&*read.secret, &*read.who, &*read.why, read.asked));
 
     // always: for this record of this server
     owner.say(Answer::Always);
-    got(&store, &["acme/jira#token"]).await;
+    got(&store, &["acme@jira#token"]).await;
     owner.question();
-    assert_eq!(["acme/jira#token=made-up-1"], *got(&store, &["acme/jira#token"]).await);
+    assert_eq!(["acme@jira#token=made-up-1"], *got(&store, &["acme@jira#token"]).await);
     owner.no_question();
     assert!(last(AccessKind::Read).always);
 
@@ -805,16 +805,16 @@ async fn a_program_reads_from_both() {
     let (history, away) = (store.data.history_file(), store.root.join("away"));
     std::fs::rename(&history, &away).unwrap();
     std::fs::create_dir(&history).unwrap();
-    assert!(get(&store, &["acme/jira#token"]).await.is_err());
+    assert!(get(&store, &["acme@jira#token"]).await.is_err());
     std::fs::remove_dir(&history).unwrap();
     std::fs::rename(&away, &history).unwrap();
 
     // only the read tells this login that there is no such record or field
-    assert_eq!(["acme NotFound: acme/none#value"], *got(&store, &["acme/none"]).await);
+    assert_eq!(["acme NotFound: acme@none#value"], *got(&store, &["acme@none"]).await);
     owner.question();
-    assert_eq!(("acme/none", AccessKind::NotFound), (&*last(AccessKind::NotFound).secret, last(AccessKind::NotFound).kind));
-    assert_eq!(["acme NotFound: acme/jira#none"], *got(&store, &["acme/jira#none"]).await);
-    let checks = Door::new(&store.data).unwrap().check(&Order { client: "default".into(), ..Default::default() }, &["acme/jira#token".into(), "acme/mail".into(), "none/x".into()]).await.unwrap();
+    assert_eq!(("acme@none", AccessKind::NotFound), (&*last(AccessKind::NotFound).secret, last(AccessKind::NotFound).kind));
+    assert_eq!(["acme NotFound: acme@jira#none"], *got(&store, &["acme@jira#none"]).await);
+    let checks = Door::new(&store.data).unwrap().check(&Order { client: "default".into(), ..Default::default() }, &["acme@jira#token".into(), "acme/mail".into(), "none/x".into()]).await.unwrap();
     assert_eq!([VarState::OnServer, VarState::Present, VarState::MissingRecord], *checks.iter().map(|c| c.state).collect::<Vec<_>>());
 
     // a login that may look: what is there is known without a question
@@ -822,23 +822,23 @@ async fn a_program_reads_from_both() {
     there.post("sys/policies/acl/knows", json!({ "policy": policy })).await.unwrap();
     host.add_server("office", foreign.place(), token(&new_token(&there, json!({ "policies": ["knows"] })).await)).await.unwrap();
     let (door, order) = (Door::new(&store.data).unwrap(), Order { client: "default".into(), ..Default::default() });
-    let checks = door.check(&order, &["office/jira#token", "office/jira#none", "office/none", "office/closed"].map(String::from)).await.unwrap();
+    let checks = door.check(&order, &["office@jira#token", "office@jira#none", "office@none", "office@closed"].map(String::from)).await.unwrap();
     assert_eq!([VarState::Present, VarState::MissingField, VarState::MissingRecord, VarState::NotAllowed], *checks.iter().map(|c| c.state).collect::<Vec<_>>());
     assert!(checks.iter().all(|c| c.server == "office" && c.problem.is_empty()));
     let [acme, office] = &door.list_servers(&order).await.unwrap()[..] else { panic!("two servers") };
     assert_eq!(("acme", 0, "it does not tell this login which records it has"), (&*acme.server, acme.names.len(), &*acme.problem));
-    assert_eq!(("office", &["office/jira".to_owned()][..], ""), (&*office.server, &office.names[..], &*office.problem));
+    assert_eq!(("office", &["office@jira".to_owned()][..], ""), (&*office.server, &office.names[..], &*office.problem));
     owner.no_question();
     host.remove_server("office").await.unwrap();
 
     // the server says no: nobody is asked for nothing
     host.add_server("whole", Place { folder: String::new(), ..foreign.place() }, password("me", PASSWORD)).await.unwrap();
-    assert_eq!(["whole RefusedByServer: whole/private/x"], *got(&store, &["whole/private/x", "acme/mail"]).await);
+    assert_eq!(["whole RefusedByServer: whole@private/x"], *got(&store, &["whole@private/x", "acme/mail"]).await);
     owner.no_question();
-    assert_eq!("whole/private/x", last(AccessKind::RefusedByServer).secret);
+    assert_eq!("whole@private/x", last(AccessKind::RefusedByServer).secret);
     // version 1 of the store, which nobody has told KeyKnock, and a deeper name
     host.change_server("whole", Place { folder: String::new(), mount: "old".into(), ..foreign.place() }, None).await.unwrap();
-    assert_eq!(["whole/acme/jira#token=made-up-1"], *got(&store, &["whole/acme/jira#token"]).await);
+    assert_eq!(["whole@acme/jira#token=made-up-1"], *got(&store, &["whole@acme/jira#token"]).await);
     owner.question();
 
     // the owner changes the server while the question is open: the answer is about nothing any more
@@ -850,34 +850,107 @@ async fn a_program_reads_from_both() {
         host.change_server("whole", Place { folder: String::new(), ..foreign.place() }, None).await.unwrap();
         owner.open.lock().unwrap().pop().unwrap().reply.send(Answer::Once);
     };
-    let (outcome, ()) = tokio::join!(get(&store, &["whole/acme/other"]), changed);
+    let (outcome, ()) = tokio::join!(get(&store, &["whole@acme/other"]), changed);
     assert!(matches!(outcome, Err(Error::State(text)) if text.contains("changed meanwhile")));
     owner.question();
 
     // a wrong password: said once by the server, then by KeyKnock
     host.change_server("whole", foreign.place(), Some(password("me", "wrong"))).await.unwrap();
     for _ in 0..2 {
-        assert_eq!(["whole RefusedByServer: whole/a, whole/b"], *got(&store, &["whole/a", "whole/b"]).await);
+        assert_eq!(["whole RefusedByServer: whole@a, whole@b"], *got(&store, &["whole@a", "whole@b"]).await);
     }
 
-    // a record that is here is used, and the server is not asked. The owner is told, and the permission was for the other one
-    *owner.change.lock().unwrap() = Some(true);
-    let set = Change::Set { secret: "acme/jira#token".into(), value: Zeroizing::new("made-up-here".into()) };
-    Door::new(&store.data).unwrap().change(&Order { client: "default".into(), ..Default::default() }, &[set]).await.unwrap();
-    assert_eq!(["new record: acme/jira#token", "used from now on instead of the one on the server acme: acme/jira"], *owner.change_question());
-    drop(foreign);
+    // one of the same name on this computer is another one: the permission is not for it
+    write(&page, "jira", "made-up-here").await;
     owner.say(Answer::Once);
-    assert_eq!(["acme/jira#token=made-up-here"], *got(&store, &["acme/jira#token"]).await);
-    assert_eq!(["acme/jira"], *owner.question().records);
+    assert_eq!(["jira#value=made-up-here"], *got(&store, &["jira"]).await);
+    assert_eq!(["jira"], *owner.question().records);
+    drop(foreign);
 
     // the server is down: a line, and no question
-    assert_eq!(["acme Failed: acme/other"], *got(&store, &["acme/other", "acme/mail"]).await);
+    assert_eq!(["acme Failed: acme@other"], *got(&store, &["acme@other", "acme/mail"]).await);
     owner.no_question();
-    let checks = Door::new(&store.data).unwrap().check(&Order { client: "default".into(), ..Default::default() }, &["acme/other".into(), "acme/mail".into()]).await.unwrap();
+    let checks = Door::new(&store.data).unwrap().check(&Order { client: "default".into(), ..Default::default() }, &["acme@other".into(), "acme/mail".into()]).await.unwrap();
     assert!(checks[0].state == VarState::OnServer && checks[0].problem.contains("not reachable") && checks[1].state == VarState::Present, "{checks:?}");
-    assert_eq!(("acme/other", "me", &id), (&*last(AccessKind::Failed).secret, &*last(AccessKind::Failed).who, &last(AccessKind::Failed).server));
+    assert_eq!(("acme@other", "me", &id), (&*last(AccessKind::Failed).secret, &*last(AccessKind::Failed).who, &last(AccessKind::Failed).server));
 
     let written = std::fs::read_to_string(&history).unwrap();
     assert!(!written.contains("made-up-1") && !written.contains(PASSWORD));
+    host.stop().await;
+}
+
+/// A name without a place means another record for every owner, and nothing is ever taken from a place that was not meant.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_without_a_place_goes_to_the_one_by_default() {
+    if no_bao() {
+        return;
+    }
+    let (foreign, there) = Foreign::with_records().await;
+    let policy = r#"path "team/subkeys/acme/*" { capabilities = ["read"] } path "team/data/acme/*" { capabilities = ["read"] } path "team/metadata/" { capabilities = ["list"] } path "team/metadata/acme/" { capabilities = ["list"] }"#;
+    there.post("sys/policies/acl/knows", json!({ "policy": policy })).await.unwrap();
+    let store = Store::new(0).await;
+    let (host, owner) = (store.start().await, &store.owner);
+    let page = store.page(&host).await;
+    write(&page, "acme/mail", "made-up-mail").await;
+    let place = Place { folder: String::new(), ..foreign.place() };
+    for name in ["my", "My", "a@b", "a/b", ""] {
+        assert!(matches!(host.add_server(name, place.clone(), token("made-up")).await, Err(Error::BadInput(_))), "{name}");
+    }
+    host.add_server("work", place, token(&new_token(&there, json!({ "policies": ["knows"] })).await)).await.unwrap();
+    let (door, order) = (Door::new(&store.data).unwrap(), Order { client: "default".into(), ..Default::default() });
+    let states = async |names: &[&str]| {
+        let checks = door.check(&order, &names.iter().map(|n| n.to_string()).collect::<Vec<_>>()).await.unwrap();
+        checks.into_iter().map(|c| (c.state, c.server, c.elsewhere.join(" "))).collect::<Vec<_>>()
+    };
+    let (none, work) = (String::new(), "work".to_owned());
+    owner.say(Answer::Once);
+
+    // this computer, until the owner chooses: the one on the server is only named
+    assert_eq!([(VarState::Present, none.clone(), none.clone()), (VarState::MissingRecord, none.clone(), "work@acme/jira".into())], *states(&["acme/mail", "acme/jira#token"]).await);
+    let missing = ReadOutcome::Missing { names: vec!["acme/jira#token".into()], elsewhere: vec!["work@acme/jira".into()] };
+    assert!(get(&store, &["acme/jira#token", "acme/mail"]).await.unwrap() == missing);
+    owner.no_question();
+
+    assert!(host.set_default_place("office").await.is_err());
+    host.set_default_place("work").await.unwrap();
+    assert_eq!([(VarState::MissingRecord, work.clone(), "my@acme/mail".into()), (VarState::Present, work, none.clone())], *states(&["acme/mail", "acme/jira#token"]).await);
+    assert_eq!(["work NotFound: work@acme/mail#value"], *got(&store, &["acme/mail"]).await);
+    owner.no_question();
+    // two names of one record are one question, and each gets its value
+    let all = ["acme/jira#token", "work@acme/jira#token", "my@acme/mail"];
+    assert_eq!(["acme/jira#token=made-up-1", "my@acme/mail#value=made-up-mail", "work@acme/jira#token=made-up-1"], *got(&store, &all).await);
+    assert_eq!(["acme/jira on the server work", "acme/mail"], *owner.question().records);
+
+    // an ask rule holds there too
+    setup::write_ask_rules(&page, &["acme/jira".into()]).await.unwrap();
+    host.reload_rules().await.unwrap();
+    got(&store, &["acme/jira#token"]).await;
+    assert!(owner.question().every_time);
+
+    // only this computer is written to, and only when that is said
+    *owner.change.lock().unwrap() = Some(true);
+    let set = |secret: &str| [Change::Set { secret: secret.into(), value: Zeroizing::new("made-up-new".into()) }];
+    for name in ["acme/new", "work@acme/new"] {
+        assert!(matches!(door.change(&order, &set(name)).await, Err(Error::BadInput(text)) if text.contains("my@acme/new")), "{name}");
+    }
+    let about = |only_new| [Change::Describe { record: "acme/jira".into(), text: "made up".into(), only_new }];
+    assert!(door.change(&order, &about(false)).await.is_err());
+    assert_eq!(Ok(keyknock_core::ChangeOutcome::Done(vec![])), door.change(&order, &about(true)).await);
+    owner.no_question();
+    door.change(&order, &set("my@acme/new")).await.unwrap();
+    assert_eq!(["new record: acme/new#value"], *owner.change_question());
+
+    // without the server names mean this computer again
+    host.remove_server("work").await.unwrap();
+    assert_eq!(Ok(none), host.default_place());
+    assert_eq!(["acme/mail#value=made-up-mail"], *got(&store, &["acme/mail"]).await);
+
+    // a server that takes the connection and never answers does not hold up a program that does not need it
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let place = Place { address: format!("http://{}", silent.local_addr().unwrap()), ..foreign.place() };
+    host.add_server("silent", place, token("made-up")).await.unwrap();
+    let start = std::time::Instant::now();
+    assert_eq!(["missing acme/none#value"], *got(&store, &["acme/none"]).await);
+    assert!(start.elapsed() < Duration::from_secs(8), "{:?}", start.elapsed());
     host.stop().await;
 }

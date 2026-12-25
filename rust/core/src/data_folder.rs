@@ -19,6 +19,9 @@ pub struct Settings {
     pub answer_seconds: u64,
     /// No windows while a program fills the whole screen; questions then get no answer.
     pub quiet_in_full_screen: bool,
+    /// Where a record is whose name does not say it: the name of a server, or empty for this computer.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub default_place: String,
     /// Programs KeyKnock runs for a new token. `None`: it looks for them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claude_path: Option<PathBuf>,
@@ -28,7 +31,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { port: 8200, hook_port: 8202, bao_path: PathBuf::new(), answer_seconds: 0, quiet_in_full_screen: true, claude_path: None, gh_path: None }
+        Settings { port: 8200, hook_port: 8202, bao_path: PathBuf::new(), answer_seconds: 0, quiet_in_full_screen: true, default_place: String::new(), claude_path: None, gh_path: None }
     }
 }
 

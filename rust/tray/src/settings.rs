@@ -75,6 +75,8 @@ pub struct SettingsWindow {
     chosen: Vec<Permission>,
     /// `None`: not read yet, or it failed.
     pub(crate) servers: Option<Vec<Result<ServerInfo, String>>>,
+    /// See [`Settings::default_place`].
+    pub(crate) default_place: String,
     pub(crate) work: Work<SettingsWindow>,
 }
 
@@ -91,6 +93,7 @@ impl SettingsWindow {
             folder: backup.as_ref().map(|b| b.folder.display().to_string()).unwrap_or_default(),
             chosen: vec![],
             servers: None,
+            default_place: String::new(),
             work: Work::default(),
             host,
         };

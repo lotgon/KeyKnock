@@ -102,7 +102,7 @@ async fn the_door_gives_what_the_owner_allows() {
     // what is not there is said before anybody is asked, and nothing is read
     let before = all_lines(&host).len();
     let got = door.read(&order(""), &names(&[admin, "acme/none", "acme/gitlab#user"])).await;
-    same(ReadOutcome::Missing(names(&["acme/gitlab#user", "acme/none#value"])), got);
+    same(ReadOutcome::Missing { names: names(&["acme/gitlab#user", "acme/none#value"]), elsewhere: vec![] }, got);
     assert_eq!(before, all_lines(&host).len());
     assert_eq!(logins_before, logins().await);
     owner.no_question();
@@ -164,7 +164,7 @@ async fn the_door_gives_what_the_owner_allows() {
     owner.no_question();
 
     // names that are none, accounts that are none, and the door without its key
-    for bad in ["acme/*", "../keyknock/data/ask", "acme", ""] {
+    for bad in ["acme/*", "../keyknock/data/ask", "acme/", "a@b@c", ""] {
         assert!(matches!(door.read(&order(""), &names(&[bad])).await, Err(Error::BadRecordName(_) | Error::BadInput(_))), "{bad}");
     }
     let hidden = format!("owner{}/../client-default", "\u{2800}".repeat(300)); // Windows finds client-default.bin with it

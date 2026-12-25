@@ -29,6 +29,10 @@ In a project folder (keyknock.env lists the variables the project may use):
   kk vars [--as <client>] [--file keyknock.env]
          Every variable: the record it comes from, set up here, on a server or missing, asks every time or not, its comment. No values.
 
+Names: kk:acme/jira is the field "value" of a record, kk:acme/jira#token another field. Shorter names work too: kk:jira.
+  Before an "@" stands the place: kk:work@acme/jira is on the server "work" of the settings, kk:my@acme/jira on this computer.
+  Without it the record is in the place by default, which the owner chooses in the settings: this computer or a server.
+
 Records (every change waits for the owner's click in a KeyKnock window; --why "<text>" is shown there):
   kk set <company/service[#field]> [--from-env NAME] [--about "<text>"]
          Stores a value: typed hidden, read from a pipe, or taken from the environment variable NAME
@@ -74,7 +78,10 @@ For AI agents, in any project:
   - The owner answers in a KeyKnock window at the lower right of the screen, and it waits as long as it takes. Say in the chat
     that it waits. Run the command in the background or with a long time limit. Do not press anything in that window yourself.
   - Always give --why, in a few words: the owner decides by it.
-  - When a server has no such record, tell the owner. Do not make one with "kk set": it would be used instead of the one there.
+  - When a server has no such record, tell the owner. "kk set" can not make it there: KeyKnock only reads from servers.
+  - A name can say where the record is, before an "@": kk:work@acme/jira is on the server work, kk:my@acme/jira on this computer.
+    Without it the record is in the place that this owner has chosen, usually this computer. Write names without a place in a
+    keyknock.env that others use too. When kk says that a record is in another place, ask the owner which one is meant.
   - Exit code 5 is a no: stop and tell the owner. Do not try again and do not look for another way.
   - Name a record by service and account, such as claude/personal/oauthToken, and look with "kk list" whether it is there
     already. Use a token that is there: make a new one only when the owner asked for a new one.
@@ -234,9 +241,10 @@ fn project_file(given: Option<&str>) -> Result<(PathBuf, Vec<Variable>)> {
     Ok((file.into(), variables))
 }
 
-/// "acme/jira-viewer#password", as the door names it.
-fn full_name(secret: &SecretRef) -> String {
-    format!("{}#{}", secret.name, secret.field)
+/// What stands before a name for a record of this computer: nothing, or "my@" when names without a place are for a server.
+fn here() -> Result<String> {
+    let is_usual = DataFolder::usual()?.load_settings()?.default_place.is_empty();
+    Ok(if is_usual { String::new() } else { format!("{}@", SecretRef::HERE) })
 }
 
 /// As people write it: "acme/gitlab" for the field "value".
@@ -266,12 +274,12 @@ async fn run(mut args: Vec<OsString>) -> Result<i32> {
     let wanted: Vec<Variable> = variables.into_iter().filter(|(line, secret)| secret.is_none() || only.as_ref().is_none_or(|only| only.contains(&&*line.key))).collect();
 
     let program = Path::new(&command[0]).file_name().unwrap_or(&command[0]).to_string_lossy().into_owned();
-    let secrets: Vec<_> = wanted.iter().filter_map(|(_, secret)| secret.as_ref().map(full_name)).collect();
+    let secrets: Vec<_> = wanted.iter().filter_map(|(_, secret)| secret.as_ref().map(SecretRef::full)).collect();
     // all or nothing: KeyKnock looks first whether everything is there, and then asks one question for all of it
     let values = if secrets.is_empty() { Default::default() } else { values(&order(&o, &program), &secrets, &wanted).await? };
     let environment = wanted.into_iter().map(|(line, secret)| match secret {
         None => (line.key, Zeroizing::new(line.value)),
-        Some(secret) => (line.key, values[&full_name(&secret)].clone()),
+        Some(secret) => (line.key, values[&secret.full()].clone()),
     });
     let mask = (!o.has("--no-mask")).then(|| OutputMask::new(values.values().map(|v| v.as_str())));
     child::run(&command, environment.collect(), mask).await
@@ -281,7 +289,7 @@ async fn values(order: &Order, secrets: &[String], wanted: &[Variable]) -> Resul
     match waiting(door()?.read(order, secrets)).await? {
         ReadOutcome::Values(values) => Ok(values),
         ReadOutcome::NotAllowed(records) => Err(refused(format!("client '{}' may not read: {}. Nothing was started.", order.client, records.join(", ")))),
-        ReadOutcome::Missing(names) => Err(Stop { code: 4, text: missing_text(&names, wanted) }),
+        ReadOutcome::Missing { names, elsewhere } => Err(Stop { code: 4, text: missing_text(&names, &elsewhere, wanted) }),
         ReadOutcome::Refused(records) => Err(refused(format!("{}. Nothing was started.", refusals(&records)))),
         ReadOutcome::ServerFailed { server, records, why, kind } => {
             let code = match kind {
@@ -303,11 +311,24 @@ fn refusals(records: &[(String, AccessKind)]) -> String {
     records.iter().map(one).collect::<Vec<_>>().join(", ")
 }
 
-fn missing_text(names: &[String], wanted: &[Variable]) -> String {
-    let missing: Vec<_> = wanted.iter().filter_map(|(line, secret)| secret.as_ref().filter(|s| names.contains(&full_name(s))).map(|s| (&line.key, s))).collect();
+/// `elsewhere`: records of the same name in other places. Nothing is taken from there by itself: the owner did not say so.
+fn missing_text(names: &[String], elsewhere: &[String], wanted: &[Variable]) -> String {
+    let missing: Vec<_> = wanted.iter().filter_map(|(line, secret)| secret.as_ref().filter(|s| names.contains(&s.full())).map(|s| (&line.key, s))).collect();
     let width = missing.iter().map(|(key, _)| key.len()).max().unwrap_or_default();
-    let lines: String = missing.iter().map(|(key, secret)| format!("  {key:width$}  add it with:  kk set {}\n", short_name(secret))).collect();
+    let line = |(key, secret): &(&String, &SecretRef)| {
+        let others: Vec<_> = elsewhere.iter().filter(|other| other.parse::<SecretRef>().is_ok_and(|other| other.name == secret.name)).map(|other| in_other_place(other, secret)).collect();
+        match others.is_empty() {
+            true => format!("  {key:width$}  add it with:  kk set {}\n", short_name(secret)),
+            false => format!("  {key:width$}  is not {}, but there is {}\n", short_name(secret), others.join(" and ")),
+        }
+    };
+    let lines: String = missing.iter().map(line).collect();
     format!("these variables have no value on this computer, nothing was started:\n{lines}Ask the project's team which account to use, if you do not know.")
+}
+
+/// "kk:work@acme/jira#token", to be written in place of `secret`.
+fn in_other_place(record: &str, secret: &SecretRef) -> String {
+    record.parse().map_or(record.into(), |other| SecretRef { field: secret.field.clone(), ..other }.to_string())
 }
 
 // ---- vars ----------------------------------------------------------------------------------------
@@ -316,11 +337,11 @@ async fn vars(o: Options) -> Result<i32> {
     o.only(0, "usage: kk vars [--as <client>] [--file keyknock.env]")?;
     let (file, variables) = project_file(o.get("--file"))?;
     let order = order(&o, "kk vars");
-    let secrets: Vec<_> = variables.iter().filter_map(|(_, secret)| secret.as_ref().map(full_name)).collect();
+    let secrets: Vec<_> = variables.iter().filter_map(|(_, secret)| secret.as_ref().map(SecretRef::full)).collect();
     let mut checks = door()?.check(&order, &secrets).await?.into_iter();
 
     let mut rows = vec![];
-    let (mut missing, mut missing_there) = (vec![], vec![]);
+    let (mut missing, mut missing_there, mut others) = (vec![], vec![], vec![]);
     for (line, secret) in variables {
         let Some(secret) = secret else {
             rows.push([line.key, "plain value in the file".into(), String::new(), line.comment]);
@@ -340,11 +361,17 @@ async fn vars(o: Options) -> Result<i32> {
             VarState::OnServer if check.problem.is_empty() => format!("on the server {server}, not known before it is read"),
             VarState::OnServer => format!("NOT KNOWN, server {server}: {}", check.problem),
         };
-        let asks = check.asks && check.problem.is_empty() && matches!(check.state, VarState::Present | VarState::OnServer);
+        let asks = check.asks && matches!(check.state, VarState::Present | VarState::OnServer);
         let state = if asks { state + ", asks every time" } else { state };
         if matches!(check.state, VarState::MissingRecord | VarState::MissingField) {
-            // one made here would hide the one that is expected there
-            let (list, text) = if server.is_empty() { (&mut missing, format!("  kk set {}", short_name(&secret))) } else { (&mut missing_there, format!("  {}", short_name(&secret))) };
+            let (list, text) = if !check.elsewhere.is_empty() {
+                let there: Vec<_> = check.elsewhere.iter().map(|other| in_other_place(other, &secret)).collect();
+                (&mut others, format!("  {}, there is {}", short_name(&secret), there.join(" and ")))
+            } else if server.is_empty() { 
+                (&mut missing, format!("  kk set {}", short_name(&secret)))
+            } else {
+                (&mut missing_there, format!("  {}", short_name(&secret)))
+            };
             if !list.contains(&text) {
                 list.push(text);
             }
@@ -362,8 +389,11 @@ async fn vars(o: Options) -> Result<i32> {
     if !missing_there.is_empty() {
         say(format!("\nWho runs the server has to add there:\n{}", missing_there.join("\n")));
     }
+    if !others.is_empty() {
+        say(format!("\nIn another place, write that name if you mean it:\n{}", others.join("\n")));
+    }
     say("\nStart programs with: kk run -- <program>");
-    Ok(if missing.is_empty() && missing_there.is_empty() { 0 } else { 4 })
+    Ok(if missing.is_empty() && missing_there.is_empty() && others.is_empty() { 0 } else { 4 })
 }
 
 // ---- records, rules and clients --------------------------------------------------------------------
@@ -377,7 +407,7 @@ async fn set(o: Options) -> Result<i32> {
     }
     o.only(1, "usage: kk set <company/service[#field]> [--from-env NAME] [--about \"<text>\"] | kk set --from-env NAME,NAME [--file keyknock.env]")?;
     let secret: SecretRef = o.positional[0].parse()?;
-    let name = full_name(&secret);
+    let name = secret.full();
     let value = if let Some(variable) = o.get("--from-env") {
         Zeroizing::new(std::env::var(variable).map_err(|_| usage(format!("no environment variable {variable}, nothing stored")))?)
     } else if typed::is_possible()? {
@@ -393,7 +423,7 @@ async fn set(o: Options) -> Result<i32> {
     }
     let mut changes = vec![Change::Set { secret: name.clone(), value }];
     if let Some(about) = o.get("--about") {
-        changes.push(Change::Describe { record: secret.name, text: about.into(), only_new: false });
+        changes.push(Change::Describe { record: secret.written(), text: about.into(), only_new: false });
     }
     change(&o, "kk set", &changes).await?;
     say(format!("stored {name}"));
@@ -412,7 +442,7 @@ async fn set_from_project(o: &Options, names: &[&str]) -> Result<i32> {
         let secret = variable.and_then(|(_, secret)| secret.as_ref());
         let secret = secret.ok_or_else(|| usage(format!("{} has no record for {name}, nothing stored", file.display())))?;
         let value = std::env::var(name).ok().filter(|v| !v.is_empty()).ok_or_else(|| usage(format!("no environment variable {name}, nothing stored")))?;
-        changes.push(Change::Set { secret: full_name(secret), value: Zeroizing::new(value) });
+        changes.push(Change::Set { secret: secret.full(), value: Zeroizing::new(value) });
     }
     changes.extend(descriptions(&described));
     change(o, "kk set", &changes).await?;
@@ -426,16 +456,16 @@ async fn set_from_project(o: &Options, names: &[&str]) -> Result<i32> {
 
 /// The comments of variables as descriptions for their records, where there is none yet.
 fn descriptions(variables: &[Variable]) -> Vec<Change> {
-    let mut comments: Vec<(&str, Vec<&str>)> = vec![];
+    let mut comments: Vec<(String, Vec<&str>)> = vec![];
     for (line, secret) in variables {
         let Some(secret) = secret else { continue };
-        match comments.iter_mut().find(|(record, _)| *record == secret.name) {
+        match comments.iter_mut().find(|(record, _)| *record == secret.written()) {
             Some((_, all)) => all.push(&line.comment),
-            None => comments.push((&secret.name, vec![&line.comment])),
+            None => comments.push((secret.written(), vec![&line.comment])),
         }
     }
     let described = comments.into_iter().map(|(record, all)| (record, description_from(&all))).filter(|(_, text)| !text.is_empty());
-    described.map(|(record, text)| Change::Describe { record: record.into(), text, only_new: true }).collect()
+    described.map(|(record, text)| Change::Describe { record, text, only_new: true }).collect()
 }
 
 async fn describe(o: Options) -> Result<i32> {
@@ -450,7 +480,7 @@ async fn describe(o: Options) -> Result<i32> {
             say(if done.is_empty() { "nothing to do: the records that are here have descriptions".into() } else { format!("described {}", done.join(", ")) });
         }
         [record, text] if o.get("--file").is_none() => {
-            let record = record.parse::<SecretRef>()?.name;
+            let record = record.parse::<SecretRef>()?.written();
             let done = change(&o, "kk describe", &[Change::Describe { record: record.clone(), text: text.to_string(), only_new: false }]).await?;
             say(match (done.is_empty(), text.trim().is_empty()) {
                 (true, _) => format!("nothing to do: {record} is as you want it"),
@@ -500,21 +530,21 @@ async fn list(o: Options) -> Result<i32> {
     let door = door()?;
     let order = order(&o, "kk list");
     let records = door.list(&order).await?;
-    let here: HashSet<_> = records.iter().map(|r| r.name.clone()).collect();
+    let (here, default_place) = (here()?, DataFolder::usual()?.load_settings()?.default_place);
     let rules = door.rules().await?;
     if records.is_empty() {
         say("No records yet: add one with  kk set <company/service#field>");
     }
     for r in records {
-        say(format!("  {}   {}{}", r.name, r.fields.join(", "), if r.asks { "   (asks the owner)" } else { "" }));
+        say(format!("  {here}{}   {}{}", r.name, r.fields.join(", "), if r.asks { "   (asks the owner)" } else { "" }));
         if !r.about.is_empty() {
             say(format!("      {}", r.about));
         }
     }
     for at in door.list_servers(&order).await? {
-        say(format!("\nOn the server {}:", at.server));
+        say(format!("\nOn the server {}{}:", at.server, if at.server == default_place { ", where names without a place are read" } else { "" }));
         for name in &at.names {
-            say(format!("  {name}{}", if here.contains(name) { "   (the one on this computer is used instead)" } else { "" }));
+            say(format!("  {name}"));
         }
         match (&*at.problem, at.is_more) {
             ("", true) => say("  and more: the list is too long, or this login may not see all folders"),

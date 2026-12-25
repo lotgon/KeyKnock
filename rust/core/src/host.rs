@@ -4,7 +4,7 @@ use crate::gate::{PERMISSIONS_PATH, RULES_MOUNT, SERVERS_DATA, SERVERS_META, TRA
 use crate::questions::{Questions, ReadQuestion, Saved};
 use crate::recovery::RECOVERY_PHRASE;
 use crate::{AccessEvent, AccessKind, BackupState, BaoClient, BaoServer, Caller, DataFolder, Error, History, Reported, Result, Settings, StoreKey};
-use crate::{Verdict, door, log, new_token::{Pasted, TokenQuestion}, record::matches_any_case, server::Login, setup};
+use crate::{Verdict, door, log, new_token::{Pasted, TokenQuestion}, record::has_rule, server::Login, setup};
 use axum::{Extension, Router, routing::post};
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::StatusCode;
@@ -461,7 +461,7 @@ impl Host {
 
     /// The same by what is known now.
     pub(crate) fn has_rule_for(&self, record: &str) -> bool {
-        self.rules.lock().unwrap().as_ref().is_none_or(|rules| rules.iter().any(|p| matches_any_case(p, record)))
+        self.rules.lock().unwrap().as_ref().is_none_or(|rules| rules.iter().any(|p| has_rule(p, record)))
     }
 
     fn refuse(&self, e: AccessEvent) -> Result<AccessKind> {

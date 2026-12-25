@@ -58,7 +58,7 @@ fn parses_what_env_files_usually_hold() {
 
 #[test]
 fn keeps_the_comment_right_above_a_variable() {
-    let text = "\u{feff}# file header\n\n# Jira of Acme,\r\n# read-only account\nJIRA_TOKEN=kk:acme/jira-viewer#password  # for reports\nPLAIN=7\nBAD=kk:Acme\n";
+    let text = "\u{feff}# file header\n\n# Jira of Acme,\r\n# read-only account\nJIRA_TOKEN=kk:acme/jira-viewer#password  # for reports\nPLAIN=7\nBAD=kk:Acme/\n";
     let lines = parse_env(text);
     assert_eq!("Jira of Acme, read-only account for reports", lines[0].comment);
     assert_eq!(Some("acme/jira-viewer#password".parse()), lines[0].secret());
@@ -85,13 +85,15 @@ fn guesses_secrets_by_name() {
 
 #[test]
 fn a_record_name_round_trips() {
-    for text in ["kk:acme/gitlab", "kk:acme/jira-viewer#password", "kk:a/b/c.d_e", "kk:claude/ultraPersonal/oauthToken"] {
+    for text in ["kk:acme/gitlab", "kk:acme/jira-viewer#password", "kk:a/b/c.d_e", "kk:jira", "kk:work@acme/jira#token", "kk:my@jira", "kk:claude/ultraPersonal/oauthToken"] {
         assert_eq!(text, text.parse::<SecretRef>().unwrap().to_string());
     }
     let r: SecretRef = "acme/jira-viewer#password".parse().unwrap();
-    assert_eq!(("acme/jira-viewer", "password", "acme"), (&*r.name, &*r.field, r.first()));
+    assert_eq!((None, "acme/jira-viewer", "password"), (r.place.as_deref(), &*r.name, &*r.field));
     assert_eq!("secrets/data/acme/jira-viewer", r.data_path());
-    for bad in ["kk:nocompany", "acme/", "/jira", "acme//jira", "acme/*", "acme/jira#", "acme/jira#a#b", "acme/jira\n", "acme/-x", "acme/../x", ""] {
+    let r: SecretRef = "work@acme/jira".parse().unwrap();
+    assert_eq!((Some("work"), "acme/jira", "work@acme/jira", "work@acme/jira#value"), (r.place.as_deref(), &*r.name, &*r.written(), &*r.full()));
+    for bad in ["@acme/jira", "work@", "a@b@c", "a/b@c", "work@/jira", "acme/x#a@b", "acme/", "/jira", "acme//jira", "acme/*", "acme/jira#", "acme/jira#a#b", "acme/jira\n", "acme/-x", "acme/../x", ""] {
         assert_eq!(Err(Error::BadRecordName(bad.into())), bad.parse::<SecretRef>(), "{bad}");
     }
 }

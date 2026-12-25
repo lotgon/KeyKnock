@@ -33,7 +33,7 @@ impl ServerForm {
     }
 
     fn place(&self) -> Place {
-        let kv = self.before.as_ref().map(|b| b.place.kv).unwrap_or_default(); // set right by the check
+        let kv = self.before.as_ref().map(|b| b.place.kv).unwrap_or_default(); // asked for at every login, this is only for a server that does not tell
         Place { address: self.address.clone(), ca: self.ca.clone(), mount: self.mount.clone(), folder: self.folder.clone(), kv }
     }
 
@@ -53,7 +53,7 @@ impl ServerForm {
     fn example(&self) -> Option<String> {
         let [name, mount, folder] = [&self.name, &self.mount, &self.folder].map(|t| t.trim().trim_matches('/'));
         let folder = if folder.is_empty() { String::new() } else { format!("{folder}/") };
-        (!name.is_empty() && !mount.is_empty()).then(|| format!("{name}/jira is the record {folder}jira in {mount} on the server."))
+        (!name.is_empty() && !mount.is_empty()).then(|| format!("{name}@acme/jira is the record {folder}acme/jira in {mount} on the server."))
     }
 }
 
@@ -90,6 +90,7 @@ async fn check(host: Arc<Host>, name: String, before: &str) -> Result<((String, 
 impl SettingsWindow {
     pub(crate) fn load_servers(&mut self, ui: &Ui) {
         self.servers = None;
+        self.default_place = self.host.default_place().unwrap_or_default();
         let host = self.host.clone();
         self.work.start(&self.link, ui, "", async move { host.servers().await }, |w, servers| w.servers = Some(servers));
     }
@@ -108,13 +109,28 @@ impl SettingsWindow {
     pub(crate) fn servers(&mut self, ui: &mut Ui) {
         let working = self.work.is_running();
         let add = look::bottom(ui, &self.work.line, working, &["Add a server..."]);
-        let mut pressed = None;
+        let (mut pressed, mut chosen) = (None, None);
         look::page(ui, "Servers", working, |ui| {
-            ui.label("OpenBao servers that somebody else runs, such as the one of your company. A record that is not on this computer is read there, after the same question.");
+            ui.label("OpenBao servers that somebody else runs, such as the one of your company. Programs read there too, after the same question: work@acme/jira is the record acme/jira on the server work.");
             look::hint(ui, "KeyKnock only reads from them. The logins are in the store of this computer, and no program gets them.");
             ui.add_space(4.0);
             if self.servers.as_ref().is_some_and(Vec::is_empty) {
                 look::hint(ui, "None yet.");
+            } else if self.servers.is_some() {
+                let title = |place: &str| if place.is_empty() { "this computer".to_owned() } else { place.to_owned() };
+                ui.horizontal(|ui| {
+                    let label = ui.label("Names without a place, such as acme/jira, are read from");
+                    let names = self.servers.iter().flatten().map(|server| server.as_ref().map_or_else(|name| &**name, |info| &info.name));
+                    let list = egui::ComboBox::from_id_salt("default place").selected_text(title(&self.default_place)).show_ui(ui, |ui| {
+                        for place in [""].into_iter().chain(names) {
+                            if ui.selectable_label(place == self.default_place, title(place)).clicked() {
+                                chosen = Some(place.to_owned());
+                            }
+                        }
+                    });
+                    list.response.labelled_by(label.id);
+                });
+                look::hint(ui, "A record that is not there is not looked for in another place. my@acme/jira is always on this computer.");
             }
             for server in self.servers.iter().flatten() {
                 let name = server.as_ref().map_or_else(|name| name, |info| &info.name);
@@ -147,6 +163,11 @@ impl SettingsWindow {
                 }
             }
         });
+        if let Some(place) = chosen.filter(|place| *place != self.default_place) {
+            let host = self.host.clone();
+            let work = async move { host.set_default_place(&place).await.map(|()| place) };
+            return self.work.start(&self.link, ui, "Working...", work, |w, place| w.default_place = place);
+        }
         let next = match pressed {
             Some(Press::Check(name, is_refused)) => return self.check_server(ui, name, is_refused),
             Some(Press::Change(info)) => Doing::Server(Box::new(ServerForm::of(&info))),
@@ -167,7 +188,7 @@ impl SettingsWindow {
         look::page(ui, &title, working, |ui| {
             if is_new {
                 row(ui, "Name", &mut form.name, false);
-                look::hint(ui, "Whom its secrets come from: the first part of their names, such as acme for acme/jira. It can not be changed later.");
+                look::hint(ui, "As you like, such as work or home. It stands before the names of its records, work@acme/jira, and can not be changed later.");
             }
             row(ui, "Address", &mut form.address, false);
             if form.address.trim().to_lowercase().starts_with("http://127.0.0.1") {
@@ -232,6 +253,9 @@ impl SettingsWindow {
         let Doing::RemoveServer(name) = &self.doing else { return };
         look::page(ui, &format!("Remove {name}?"), working, |ui| {
             ui.label("KeyKnock forgets the server, its login and the permissions for its records. Programs that need them stop working.");
+            if *name == self.default_place {
+                ui.label("Names without a place are then read from this computer.");
+            }
             look::hint(ui, "On the server itself nothing changes.");
         });
         match pressed {
@@ -244,6 +268,7 @@ impl SettingsWindow {
                 self.work.start(&self.link, ui, "Working...", work, |w, servers| {
                     w.go(Page::Servers);
                     w.servers = Some(servers);
+                    w.default_place = w.host.default_place().unwrap_or_default();
                 });
             }
             Some(_) => self.go(Page::Servers),

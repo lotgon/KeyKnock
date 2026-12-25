@@ -1,10 +1,10 @@
-//! The servers the owner has added (`aidoc/external.md`): where they are and the login, in our own OpenBao. A server has the name of
-//! whom its secrets come from, the first part of a record's name. No program can read this, also not with KeyKnock's own
+//! The servers the owner has added (`aidoc/external.md`): where they are and the login, in our own OpenBao. A server has a name that
+//! only this owner knows it by, the part before the "@" in "work@acme/jira". No program can read this, also not with KeyKnock's own
 //! account: the audit hook lets through only the requests of this very process.
 
 use crate::gate::{SERVERS_DATA, SERVERS_META};
 use crate::server::{Answered, Kv, Login, Place, Problem, Server, Session};
-use crate::{AccessEvent, AccessKind, Error, Host, Result, SecretRef, data_folder::new_password, log, one_line, setup};
+use crate::{AccessEvent, AccessKind, Error, Host, Result, SecretRef, Settings, data_folder::new_password, log, one_line, record::on_server, setup};
 use reqwest::Method;
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
@@ -22,7 +22,7 @@ pub struct ServerCheck {
 /// A server without its login.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServerInfo {
-    /// "acme" for the records acme/...
+    /// "work" for the records work@...
     pub name: String,
     /// What permissions and history lines know it by. Random, and a new one when other secrets may be behind the name.
     pub id: String,
@@ -96,10 +96,10 @@ impl Login {
 }
 
 fn check_name(name: &str) -> Result<()> {
-    // exactly what can be the first part of a record's name
-    let record = format!("{name}/x");
-    if name.contains('/') || !record.parse::<SecretRef>().is_ok_and(|r| r.name == record) {
-        return Err(Error::BadInput(format!("bad name '{name}': it is the first part of the names of the server's records, such as acme for acme/jira")));
+    // exactly what can stand before the "@"
+    let is_good = format!("{name}@x").parse::<SecretRef>().is_ok_and(|r| r.place.as_deref() == Some(name));
+    if !is_good || name.eq_ignore_ascii_case(SecretRef::HERE) {
+        return Err(Error::BadInput(format!("bad name '{name}': use letters, digits, '-', '_' and '.', such as work; '{}' is this computer", SecretRef::HERE)));
     }
     Ok(())
 }
@@ -186,6 +186,9 @@ impl Host {
         removed?;
         self.refused_logins.lock().unwrap().remove(name);
         self.told("removed", name).await?;
+        if self.default_place()? == name {
+            self.set_default_place("").await?;
+        }
         self.take_back_of_gone_servers(content["id"].as_str()).await
     }
 
@@ -278,10 +281,30 @@ impl Host {
         self.record(event(&format!("{what} {name}"))).map(drop)
     }
 
-    /// The name of the server that a record is on when it is not here. Not asked: whether it is really there.
-    pub(crate) async fn server_of(&self, record: &str) -> Result<Option<String>> {
-        let Some((first, _)) = record.split_once('/') else { return Ok(None) };
-        Ok(self.known_names().await?.into_iter().find(|name| name == first))
+    /// Where a record is whose name does not say it: the name of a server, or empty for this computer.
+    pub fn default_place(&self) -> Result<String> {
+        Ok(self.data.load_settings()?.default_place)
+    }
+
+    /// Only for the owner in KeyKnock's own window: nobody is asked.
+    pub async fn set_default_place(&self, place: &str) -> Result<()> {
+        if !place.is_empty() && !self.known_names().await?.iter().any(|name| name == place) {
+            return Err(Error::BadInput(format!("there is no server {place}")));
+        }
+        self.data.save_settings(&Settings { default_place: place.into(), ..self.data.load_settings()? })?;
+        self.told("names without a place are now for", if place.is_empty() { "this computer" } else { place }).await
+    }
+
+    /// For what is written: only this computer takes it.
+    pub(crate) fn only_here(&self, secret: SecretRef) -> Result<SecretRef> {
+        match on_server(&secret.record(&self.default_place()?)) {
+            None => Ok(SecretRef { place: Some(SecretRef::HERE.into()), ..secret }),
+            Some((server, name)) => Err(Error::BadInput(format!(
+                "{} is on the server {server}, and KeyKnock only reads there: {}@{name} is the name for this computer",
+                secret.written(),
+                SecretRef::HERE
+            ))),
+        }
     }
 
     pub(crate) async fn known_names(&self) -> Result<Vec<String>> {

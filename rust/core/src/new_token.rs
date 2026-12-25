@@ -157,8 +157,6 @@ pub struct TokenQuestion {
     pub copier: String,
     /// All records there are: a new value in one of them replaces the old one.
     pub records: Vec<String>,
-    /// The servers there are: a new record under the name of one is used instead of the record there.
-    pub servers: Vec<String>,
     /// There is a secret of this name on GitHub already.
     pub replaces_copy: bool,
     pub waits: Waits,
@@ -183,8 +181,11 @@ impl Host {
     /// Asks the owner, has the token made and saves it.
     pub(crate) async fn make_token(self: &Arc<Self>, order: &Order, wanted: NewToken, caller: &Caller, gone: CancellationToken) -> Result<TokenOutcome> {
         let arrived = Instant::now();
-        let secret: SecretRef = wanted.record.parse()?;
-        let wanted = NewToken { about: setup::check_description(&wanted.about)?, ..wanted };
+        let secret = self.only_here(wanted.record.parse()?)?;
+        let is_here_by_default = self.default_place()?.is_empty();
+        // the window is only about this computer
+        let record = without_scheme(&SecretRef { place: None, ..secret.clone() });
+        let wanted = NewToken { about: setup::check_description(&wanted.about)?, record, ..wanted };
         if let Some(github) = &wanted.github {
             github.check()?;
         }
@@ -229,8 +230,6 @@ impl Host {
         let records = setup::list_secrets(&bao).await;
         bao.logout().await;
 
-        let servers = self.known_names().await?;
-
         self.record(e.clone())?;
         let (reply, replied) = Reply::new();
         let (stage, seen) = watch::channel(Stage::Asking);
@@ -241,7 +240,6 @@ impl Host {
             maker,
             copier,
             records: records?,
-            servers,
             replaces_copy: github.as_ref().is_some_and(|(_, _, replaces)| *replaces),
             waits: Waits(vec![gone.clone()]),
             reply,
@@ -258,7 +256,12 @@ impl Host {
             Some(None) => return Ok(TokenOutcome::Refused(self.record(e.now(AccessKind::Denied))?)),
             None => return Ok(TokenOutcome::Refused(self.record(e.now(AccessKind::NoAnswer))?)),
         };
-        let secret: SecretRef = record.parse()?;
+        // a name without a place is one of this computer here, whatever the place by default
+        let mut secret: SecretRef = record.parse()?;
+        secret.place.get_or_insert(SecretRef::HERE.into());
+        let secret = self.only_here(secret)?;
+        // as it has to be in keyknock.env
+        let written = without_scheme(&SecretRef { place: secret.place.clone().filter(|_| !is_here_by_default), ..secret.clone() });
         let e = AccessEvent { secret: secret.name.clone(), ..e };
         self.record(e.clone().now(AccessKind::Allowed))?;
 
@@ -274,7 +277,7 @@ impl Host {
             stage.send_replace(Stage::Saving);
             self.save_token(&e, &secret, &token).await.map_err(|x| Error::State(format!("The new token could not be saved, so it is lost. End it on the page of the service. {x}")))?;
             // the token is safe, so this may not look like a failure of the whole
-            let not_described = self.describe_token(&e, &secret.name, &wanted.about).await.unwrap_or_else(|x| {
+            let not_described = self.describe_token(&e, &secret, &wanted.about).await.unwrap_or_else(|x| {
                 log::error("The new token has no description", &x);
                 Some(x.to_string())
             });
@@ -285,7 +288,7 @@ impl Host {
                 }
                 None => None,
             };
-            Ok(TokenOutcome::Made { record: secret.to_string()[SecretRef::SCHEME.len()..].into(), not_copied: not_copied.map(|x| x.to_string()), not_described })
+            Ok(TokenOutcome::Made { record: written.clone(), not_copied: not_copied.map(|x| x.to_string()), not_described })
         };
         let outcome: Result<TokenOutcome> = work.await;
         match &outcome {
@@ -306,13 +309,13 @@ impl Host {
     }
 
     /// Only where there is none: the window does not show the old text. Gives back why it was not written.
-    async fn describe_token(&self, e: &AccessEvent, record: &str, text: &str) -> Result<Option<String>> {
+    async fn describe_token(&self, e: &AccessEvent, secret: &SecretRef, text: &str) -> Result<Option<String>> {
         if text.is_empty() {
             return Ok(None);
         }
-        let about = Change::Describe { record: record.into(), text: text.into(), only_new: true };
+        let about = Change::Describe { record: secret.written(), text: text.into(), only_new: true };
         self.carry(e, self.plan(vec![about]).await?).await?;
-        let (_, now) = self.tray(|bao| async move { setup::look(&bao, record).await }).await?;
+        let (_, now) = self.tray(|bao| async move { setup::look(&bao, &secret.name).await }).await?;
         Ok((now != text).then(|| "the record had a description already, and it stays".into()))
     }
 
@@ -358,6 +361,10 @@ impl Host {
         }
         Ok(())
     }
+}
+
+fn without_scheme(secret: &SecretRef) -> String {
+    secret.to_string()[SecretRef::SCHEME.len()..].into()
 }
 
 /// `given`: from the settings. KeyKnock is started by the system, so PATH may not have what the owner's terminal has.

@@ -55,6 +55,13 @@ impl Screen {
         self.steps();
     }
 
+    /// Opens a list to choose from.
+    #[track_caller]
+    fn open_list(&mut self) {
+        self.0.get_by_role(egui::Role::ComboBox).click();
+        self.steps();
+    }
+
     fn key(&mut self, key: Key) {
         self.0.key_press(key);
         self.steps();
@@ -221,7 +228,7 @@ fn ask_token(kind: TokenKind) -> Token {
     let (event, records) = (event("claude.exe"), vec!["claude/old".into()]);
     // the one of the second test has no signature
     let copier = if kind == TokenKind::Claude { "gh.exe (signed by Example)" } else if cfg!(windows) { r"C:\temp\gh.exe" } else { "/tmp/gh.exe" };
-    let question = TokenQuestion { event, wanted, maker: "claude.exe (signed by Example)".into(), copier: copier.into(), records, servers: vec!["acme".into()], replaces_copy: true, waits: Waits::default(), reply, stage: seen, stop: stop.clone(), is_begun: Default::default() };
+    let question = TokenQuestion { event, wanted, maker: "claude.exe (signed by Example)".into(), copier: copier.into(), records, replaces_copy: true, waits: Waits::default(), reply, stage: seen, stop: stop.clone(), is_begun: Default::default() };
     let mut screen = Screen::new(AskToken::new(question, 0));
     std::thread::sleep(A_WHILE);
     screen.steps();
@@ -240,8 +247,9 @@ fn a_new_token_is_named_by_the_owner_and_never_shown() {
     screen.fill("Save it as", "no name");
     screen.press("Create");
     assert!(screen.has("A name is like") && matches!(answer.try_recv(), Err(TryRecvError::Empty)));
-    screen.fill("Save it as", "acme/new");
-    assert!(screen.has("used instead of the one on the server acme"));
+    screen.fill("Save it as", "work@acme/new");
+    screen.press("Create");
+    assert!(screen.has("It is saved on this computer") && matches!(answer.try_recv(), Err(TryRecvError::Empty)));
     screen.fill("Save it as", "claude/old");
     assert!(screen.has("There is such a record already") && screen.has("Description, if it has none: Reviews of pull requests"));
     screen.press("Create");
@@ -497,14 +505,21 @@ async fn a_server_is_added_checked_changed_and_removed() {
     screen.wait_for("does not say that it may read anything at this mount");
     // the password that is saved stays
     screen.press("Change acme");
-    assert!(!screen.has("the first part of their names") && screen.has("Empty: the one that is saved stays"));
+    assert!(!screen.has("As you like, such as work or home") && screen.has("Empty: the one that is saved stays"));
     screen.fill("Mount", "secrets");
-    assert!(screen.has("acme/jira is the record jira in secrets on the server."));
+    assert!(screen.has("acme@acme/jira is the record acme/jira in secrets on the server."));
     screen.press("Save and check");
     screen.wait_for("Saved. The login to acme works as default.");
     assert!(screen.has(&format!("{}, secrets, user default", other.settings.address())));
     screen.press("Check acme");
     screen.wait_for("The login to acme works as default.");
+
+    // where names without a place are read
+    assert!(screen.has("this computer"));
+    screen.open_list();
+    screen.press("acme");
+    screen.wait_until(|screen| !screen.has("Working..."));
+    assert_eq!(Ok("acme".to_owned()), host.default_place());
 
     // a wrong password is sent once, and once more only when the owner says so
     screen.press("Change acme");

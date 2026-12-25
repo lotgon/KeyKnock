@@ -154,7 +154,7 @@ async fn without_a_yes_there_is_no_token() {
     assert_eq!(Stage::Asking, *store.owner.tokens.lock().unwrap().remove(0).stage.borrow());
 
     // what makes no sense is refused without a question
-    for (record, github) in [("claude", None), ("claude/x", Some("--body"))] {
+    for (record, github) in [("claude/", None), ("claude/x", Some("--body"))] {
         let bad = NewToken { record: record.into(), ..wanted(TokenKind::Claude, github) };
         assert!(matches!(door.new_token(&order(), &bad).await, Err(Error::BadInput(_))), "{bad:?}");
     }

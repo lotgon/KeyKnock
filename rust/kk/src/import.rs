@@ -1,6 +1,6 @@
 //! Moves the secrets of a project's .env file into records.
 
-use crate::{PROJECT_FILE, Result, Variable, change, descriptions, door, options::Options, order, say, usage, waiting};
+use crate::{PROJECT_FILE, Result, Variable, change, descriptions, door, here, options::Options, order, say, usage, waiting};
 use keyknock_core::*;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -15,7 +15,9 @@ pub async fn command(o: Options) -> Result<i32> {
     const USAGE: &str = "usage: kk import <.env file> --to <company> [--out keyknock.env]";
     o.only(1, USAGE)?;
     let to = o.get("--to").map(|to| to.trim_matches('/')).filter(|to| !to.is_empty()).ok_or(usage(USAGE))?;
-    format!("{to}/x").parse::<SecretRef>()?;
+    let given = format!("{to}/x").parse::<SecretRef>()?;
+    // the new file must mean this computer, where the values go
+    let to = &if given.place.is_some() { to.to_owned() } else { here()? + to };
     let source = std::path::absolute(&o.positional[0])?;
     let target = std::path::absolute(o.get("--out").map_or_else(|| source.with_file_name(PROJECT_FILE), Into::into))?;
     if target.exists() {
@@ -78,6 +80,7 @@ impl Stored {
         let order = Order { why: "looking for values that are already stored".into(), ..order(o, "kk import") };
         let mut stored = Stored::default();
         let mut compare = vec![];
+        let here = here()?;
         for record in door.list(&order).await? {
             // no question at every read only for a comparison
             if record.asks || record.fields.is_empty() {
@@ -88,7 +91,10 @@ impl Stored {
             stored.names.insert(record.name);
         }
         // a field with an odd name can not be asked for
-        let fields = compare.iter().flat_map(|r| r.fields.iter().map(move |f| format!("{}#{f}", r.name)));
+        let fields = compare.iter().flat_map(|r| r.fields.iter().map({
+            let here = &here;
+            move |f| format!("{here}{}#{f}", r.name)
+        }));
         let fields: Vec<_> = fields.filter(|f| f.parse::<SecretRef>().is_ok()).collect();
         if fields.is_empty() {
             return Ok(stored);
@@ -131,7 +137,7 @@ impl Plan {
                 return None;
             }
             if let Some(same) = values.get(&e.value) {
-                report.push(format!("  {key}: already stored as {}#{}, shared", same.name, same.field));
+                report.push(format!("  {key}: already stored as {}, shared", same.full()));
                 records.insert(key.clone(), same.clone());
                 return Some(same.to_string());
             }
@@ -143,10 +149,10 @@ impl Plan {
                 }
             };
             if !names.insert(secret.name.clone()) {
-                problems.push(format!("  {key}: {} already holds another value", secret.name));
+                problems.push(format!("  {key}: {} already holds another value", secret.written()));
                 return None;
             }
-            report.push(format!("  {key}: stored as {}", secret.name));
+            report.push(format!("  {key}: stored as {}", secret.written()));
             changes.push(Change::Set { secret: secret.to_string(), value: Zeroizing::new(e.value.clone()) });
             let line = secret.to_string();
             records.insert(key.clone(), secret.clone());
