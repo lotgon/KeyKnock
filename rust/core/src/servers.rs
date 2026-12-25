@@ -199,9 +199,9 @@ impl Host {
         self.told("allowed to send the refused login once more:", name).await
     }
 
-    /// Tries the login, and finds out the version of the store there.
+    /// Tries the login, and whether the mount is there.
     pub async fn try_server(&self, name: &str) -> Result<Answered<ServerCheck>> {
-        let Some((info, answer)) = self.log_in_at(name).await? else { return Err(Error::BadInput(format!("there is no server {name}"))) };
+        let Some((_, answer)) = self.log_in_at(name).await? else { return Err(Error::BadInput(format!("there is no server {name}"))) };
         let session = match answer {
             Ok(session) => session,
             Err(problem) => return Ok(Err(problem)),
@@ -212,9 +212,6 @@ impl Host {
             Ok(kv) => kv,
             Err(problem) => return Ok(Err(problem)),
         };
-        if let Some(kv) = kv.filter(|kv| *kv != info.place.kv) {
-            self.change_server(name, Place { kv, ..info.place }, None).await?;
-        }
         Ok(Ok(ServerCheck { who, sees_mount: kv.is_some() }))
     }
 
@@ -237,7 +234,10 @@ impl Host {
         if entry.info.login_refused {
             return Ok(Some((entry.info, Err(Problem::RefusedBefore))));
         }
-        let session = Server::new(entry.info.place.clone())?.login(&entry.login).await;
+        let mut session = Server::new(entry.info.place.clone())?.login(&entry.login).await;
+        if let Ok(session) = &mut session {
+            session.find_version().await; // every time: its owner can change it, and the server can have been off when it was added
+        }
         if entry.info.user.is_some() && matches!(session, Err(Problem::LoginRefused | Problem::MaybeLocked)) {
             let _writing = self.writing.lock().await;
             // here first: whoever waits for the turn must see it, whatever happens to OpenBao

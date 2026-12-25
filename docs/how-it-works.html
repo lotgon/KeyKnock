@@ -31,7 +31,6 @@
 
   #state { margin: 8px 0 6px; font-size: 14px; color: var(--soft); }
   #state b { display: inline-block; margin-right: 6px; padding: 0 8px; border: 1px solid var(--line); border-radius: 4px; color: var(--text); font-weight: 600; }
-  #state.planned b { border-style: dashed; }
 
   #stage { display: block; width: 100%; height: auto; margin: 0 auto; }
   #stage text { fill: var(--text); font-size: 12.5px; }
@@ -196,7 +195,7 @@ const SCENES = [
   },
   {
     length: 30,
-    state: ["Planned", "This does not work yet."],
+    state: ["Works now", "New, and tested only with servers on one computer."],
     about: "Claude Code and KeyKnock are on this computer. OpenBao is on your own server or NAS, reached by HTTPS.",
     records: ["home/backup", "home/photos"],
     region: "Your server or NAS",
@@ -243,7 +242,7 @@ const SCENES = [
   },
   {
     length: 30,
-    state: ["Planned", "This does not work yet."],
+    state: ["Works now", "New, and tested only with servers on one computer."],
     about: "Claude Code and KeyKnock are on this computer. OpenBao belongs to the company Acme, whose administrator runs it and sets the rules.",
     records: ["acme/jira", "acme/payroll"],
     region: "Acme's server",
@@ -542,7 +541,6 @@ function open(i) {
   tabs.forEach((tab, n) => { tab.setAttribute("aria-selected", n === i); tab.tabIndex = n === i ? 0 : -1; });
   $("view").setAttribute("aria-labelledby", tabs[i].id);
   $("state").innerHTML = `<b>${s.state[0]}</b>${s.state[1]}`;
-  $("state").className = i ? "planned" : "";
   $("stage").setAttribute("aria-label", s.about);
 }
 

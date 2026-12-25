@@ -9,7 +9,7 @@ use reqwest::header::{HeaderValue, LOCATION};
 use reqwest::{Certificate, Method, Url, redirect::Policy};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 /// Where the records of a server are. Checked by [`Server::new`].
@@ -75,6 +75,18 @@ pub enum Problem {
     #[error("the server answered with status {0}")]
     Other(u16),
 }
+
+/// The names of the records on a server, as far as it tells.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Listed {
+    pub names: Vec<String>,
+    /// There are more: in folders this login may not list, or too many to ask for.
+    pub is_more: bool,
+}
+
+/// Enough for a list to read. A company can have many thousands, and each folder is a request.
+const MOST_NAMES: usize = 1000;
+const LONGEST_LISTING: Duration = Duration::from_secs(10);
 
 /// An answer about one record is much smaller. More would only fill the memory of KeyKnock.
 const LARGEST_ANSWER: usize = 4 << 20;
@@ -232,6 +244,49 @@ impl Session {
         }
     }
 
+    /// The names of all records in the folder of this server.
+    pub async fn list(&self) -> Answered<Listed> {
+        let place = &self.server.place;
+        let kind = if place.kv == Kv::V2 { "/metadata" } else { "" };
+        let root = format!("{}{kind}/{}", place.mount, if place.folder.is_empty() { String::new() } else { format!("{}/", place.folder) });
+        let end = Instant::now() + LONGEST_LISTING;
+        let mut all = Listed::default();
+        let mut folders = vec![String::new()];
+        while let Some(folder) = folders.pop() {
+            let body = match self.ask(Method::from_bytes(b"LIST").expect("a method"), &format!("{root}{folder}")).await {
+                Ok(body) => body,
+                Err(Problem::Missing) => continue, // empty
+                Err(Problem::NotAllowed | Problem::EndedOrNotAllowed) if !folder.is_empty() => {
+                    all.is_more = true;
+                    continue;
+                }
+                Err(x) => return Err(x),
+            };
+            for key in body["data"]["keys"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                match key.strip_suffix('/') {
+                    Some(name) if is_path(name) => folders.push(format!("{folder}{key}")),
+                    None if is_path(key) => all.names.push(format!("{folder}{key}")),
+                    _ => {} // no name of a record
+                }
+            }
+            if all.names.len() > MOST_NAMES || (!folders.is_empty() && Instant::now() > end) {
+                all.is_more = true;
+                break;
+            }
+        }
+        all.names.sort();
+        all.names.truncate(MOST_NAMES);
+        Ok(all)
+    }
+
+    /// Goes by what the server says about its mount from here on, not by [`Place::kv`]. When it does not tell, nothing changes.
+    pub(crate) async fn find_version(&mut self) {
+        // any name will do: it is about the mount
+        if let Ok(Some(kv)) = self.kv("x").await {
+            self.server.place.kv = kv;
+        }
+    }
+
     /// The version of the store at the mount, whatever [`Place::kv`] says. `None`: the server does not tell this login.
     pub async fn kv(&self, record: &str) -> Answered<Option<Kv>> {
         let place = &self.server.place;
@@ -252,8 +307,12 @@ impl Session {
     }
 
     async fn get(&self, path: &str) -> Answered<Value> {
+        self.ask(Method::GET, path).await
+    }
+
+    async fn ask(&self, method: Method, path: &str) -> Answered<Value> {
         let path: Vec<_> = path.split('/').map(|part| utf8_percent_encode(part, PLAIN).to_string()).collect();
-        let (status, body) = self.send(Method::GET, &path.join("/"), None).await?;
+        let (status, body) = self.send(method, &path.join("/"), None).await?;
         match status {
             200 => Ok(body),
             403 => Err(self.refusal().await),

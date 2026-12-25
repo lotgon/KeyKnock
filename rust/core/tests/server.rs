@@ -135,6 +135,8 @@ async fn reads_with_a_password_and_with_a_token() {
     assert_eq!(("made-up-1", "5"), (fields["token"].as_str(), fields["port"].as_str()));
     assert_eq!(Err(Problem::Missing), value(&me, "nothing").await);
     owner.must(Method::DELETE, "team/data/acme/jira", None).await.unwrap();
+    // OpenBao compares the time of the deletion with its clock, and in Windows this stands still for up to 16 ms
+    tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(Err(Problem::Missing), value(&me, "jira").await, "deleted");
 
     // a name must not lead out of its folder, here to a path that every login may read
@@ -203,6 +205,33 @@ async fn says_what_it_knows_before_a_read() {
     assert_eq!(Ok(Some(Kv::V2)), bare.kv("jira").await);
     assert_eq!(Ok("made-up-1".into()), value(&bare, "jira").await);
     assert_eq!(Err(Problem::EndedOrNotAllowed), value(&bare_there, "jira").await);
+}
+
+#[tokio::test]
+async fn lists_what_the_server_tells() {
+    if no_bao() {
+        return;
+    }
+    let (foreign, owner) = Foreign::with_records().await;
+    let server = foreign.server();
+    let list = async |server: &Server, login: &Login| server.login(login).await.unwrap().list().await;
+    assert_eq!(Err(Problem::NotAllowed), list(&server, &password("me", PASSWORD)).await, "that needs a right of its own");
+
+    for path in ["team/data/acme/deep/er/mail", "team/data/acme/closed/x", "team/data/other/y"] {
+        owner.post(path, json!({ "data": { "token": "made-up-2" } })).await.unwrap();
+    }
+    owner.post("old/acme/deep/mail", json!({ "token": "made-up-2" })).await.unwrap();
+    let policy = r#"path "+/metadata/acme/*" { capabilities = ["list"] } path "old/acme/*" { capabilities = ["list"] } path "team/metadata/acme/closed/*" { capabilities = ["deny"] }"#;
+    owner.post("sys/policies/acl/lists", json!({ "policy": policy })).await.unwrap();
+    let lists = token(&new_token(&owner, json!({ "policies": ["lists"] })).await);
+    let listed = list(&server, &lists).await.unwrap();
+    assert_eq!((&["deep/er/mail", "jira"][..], true), (&listed.names.iter().map(|n| &**n).collect::<Vec<_>>()[..], listed.is_more));
+
+    let old = Server::new(Place { mount: "old".into(), kv: Kv::V1, ..foreign.place() }).unwrap();
+    let listed = list(&old, &lists).await.unwrap();
+    assert_eq!((&["deep/mail", "jira"][..], false), (&listed.names.iter().map(|n| &**n).collect::<Vec<_>>()[..], listed.is_more));
+    let empty = Server::new(Place { folder: "acme/nothing".into(), ..foreign.place() }).unwrap();
+    assert_eq!(Ok((0, false)), list(&empty, &lists).await.map(|l| (l.names.len(), l.is_more)));
 }
 
 #[tokio::test]
@@ -744,7 +773,7 @@ async fn a_program_reads_from_both() {
     if no_bao() {
         return;
     }
-    let (foreign, _) = Foreign::with_records().await;
+    let (foreign, there) = Foreign::with_records().await;
     let store = Store::new(0).await;
     let (host, owner) = (store.start().await, &store.owner);
     let page = store.page(&host).await;
@@ -788,13 +817,27 @@ async fn a_program_reads_from_both() {
     let checks = Door::new(&store.data).unwrap().check(&Order { client: "default".into(), ..Default::default() }, &["acme/jira#token".into(), "acme/mail".into(), "none/x".into()]).await.unwrap();
     assert_eq!([VarState::OnServer, VarState::Present, VarState::MissingRecord], *checks.iter().map(|c| c.state).collect::<Vec<_>>());
 
+    // a login that may look: what is there is known without a question
+    let policy = r#"path "team/subkeys/acme/*" { capabilities = ["read"] } path "team/data/acme/*" { capabilities = ["read"] } path "team/data/acme/closed" { capabilities = ["deny"] } path "team/metadata/acme/" { capabilities = ["list"] }"#;
+    there.post("sys/policies/acl/knows", json!({ "policy": policy })).await.unwrap();
+    host.add_server("office", foreign.place(), token(&new_token(&there, json!({ "policies": ["knows"] })).await)).await.unwrap();
+    let (door, order) = (Door::new(&store.data).unwrap(), Order { client: "default".into(), ..Default::default() });
+    let checks = door.check(&order, &["office/jira#token", "office/jira#none", "office/none", "office/closed"].map(String::from)).await.unwrap();
+    assert_eq!([VarState::Present, VarState::MissingField, VarState::MissingRecord, VarState::NotAllowed], *checks.iter().map(|c| c.state).collect::<Vec<_>>());
+    assert!(checks.iter().all(|c| c.server == "office" && c.problem.is_empty()));
+    let [acme, office] = &door.list_servers(&order).await.unwrap()[..] else { panic!("two servers") };
+    assert_eq!(("acme", 0, "it does not tell this login which records it has"), (&*acme.server, acme.names.len(), &*acme.problem));
+    assert_eq!(("office", &["office/jira".to_owned()][..], ""), (&*office.server, &office.names[..], &*office.problem));
+    owner.no_question();
+    host.remove_server("office").await.unwrap();
+
     // the server says no: nobody is asked for nothing
     host.add_server("whole", Place { folder: String::new(), ..foreign.place() }, password("me", PASSWORD)).await.unwrap();
     assert_eq!(["whole RefusedByServer: whole/private/x"], *got(&store, &["whole/private/x", "acme/mail"]).await);
     owner.no_question();
     assert_eq!("whole/private/x", last(AccessKind::RefusedByServer).secret);
-    // version 1 of the store, and a deeper name
-    host.change_server("whole", Place { folder: String::new(), mount: "old".into(), kv: Kv::V1, ..foreign.place() }, None).await.unwrap();
+    // version 1 of the store, which nobody has told KeyKnock, and a deeper name
+    host.change_server("whole", Place { folder: String::new(), mount: "old".into(), ..foreign.place() }, None).await.unwrap();
     assert_eq!(["whole/acme/jira#token=made-up-1"], *got(&store, &["whole/acme/jira#token"]).await);
     owner.question();
 
@@ -830,6 +873,8 @@ async fn a_program_reads_from_both() {
     // the server is down: a line, and no question
     assert_eq!(["acme Failed: acme/other"], *got(&store, &["acme/other", "acme/mail"]).await);
     owner.no_question();
+    let checks = Door::new(&store.data).unwrap().check(&Order { client: "default".into(), ..Default::default() }, &["acme/other".into(), "acme/mail".into()]).await.unwrap();
+    assert!(checks[0].state == VarState::OnServer && checks[0].problem.contains("not reachable") && checks[1].state == VarState::Present, "{checks:?}");
     assert_eq!(("acme/other", "me", &id), (&*last(AccessKind::Failed).secret, &*last(AccessKind::Failed).who, &last(AccessKind::Failed).server));
 
     let written = std::fs::read_to_string(&history).unwrap();

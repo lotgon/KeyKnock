@@ -34,10 +34,11 @@ OpenBao keeps the secrets and checks the rights. KeyKnock makes every access vis
 *Drawn, not recorded; all names are made up.*
 
 The same, also for a store on a server, as short animations: [docs/how-it-works.html](docs/how-it-works.html). GitHub shows only the source of this page, so download
-it and open it in a browser. Its first animation is what KeyKnock does today; the other two, with OpenBao on a server, are planned.
+it and open it in a browser. The two with OpenBao on a server work too, but are new and tested only with servers on one computer.
 
 1. `kk run -- program` reads `keyknock.env` in the project folder. The file has names and places, no values, and lives in git.
-2. `kk` asks KeyKnock for these secrets. It does not log in to OpenBao, the store on your own PC, itself.
+2. `kk` asks KeyKnock for these secrets. It does not log in to OpenBao, the store on your own PC, itself. A record that is not on your PC can also come from an OpenBao that
+   somebody else runs, such as your company's: add it in the settings under "Servers". KeyKnock only reads there, after the same question.
 3. KeyKnock looks into OpenBao whether they are there, without reading a value, finds out which program asks, and asks you when this program has no permission for them.
 4. Only then KeyKnock reads the values. OpenBao reports this read before it answers; KeyKnock writes the history, shows a corner window, and gives the values to `kk`.
 5. The program starts with the values in its environment.
@@ -49,7 +50,8 @@ not accepted. KeyKnock is the only audit device of its OpenBao, so:
 
 - a read that KeyKnock could not write to its history gives no secret;
 - for a secret that asks, KeyKnock holds the report while the question window is open, and answers
-  "no" unless you press Allow. This works for every client of that OpenBao, not only for `kk`;
+  "no" unless you press Allow. This works for every client of that OpenBao, not only for `kk`. On a server of somebody else
+  there is no such report: there KeyKnock itself asks you and writes the history, and sees only what goes through `kk`;
 - while KeyKnock is closed, OpenBao is not running at all.
 
 KeyKnock starts `bao.exe` itself, listens on `127.0.0.1` only, and keeps everything in

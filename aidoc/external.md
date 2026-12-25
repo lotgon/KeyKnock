@@ -1,6 +1,6 @@
 # An OpenBao that somebody else runs (issue 37)
 
-Design of 2026-12-24. Steps 1 to 4 of the steps below are built (`rust/core/src/server.rs`, `servers.rs`, `door.rs`, `rust/tray/src/servers_page.rs`). What it must do: checks E01-E05 in the issue.
+Design of 2026-12-24. All five steps below are built (`rust/core/src/server.rs`, `servers.rs`, `door.rs`, `rust/tray/src/servers_page.rs`). What it must do: checks E01-E05 in the issue.
 
 ## In short
 
@@ -98,7 +98,8 @@ Tried on 2026-12-24 with throwaway servers, OpenBao 2.7.4:
 | Record not there, or deleted | 404 | no such record |
 
 - The two 403 differ only in their text, which can change. So a 403 of a read is followed by `lookup-self`, and when that is not clear either, KeyKnock says both.
-- **KV version:** `sys/internal/ui/mounts/<mount>/<record>` tells it to every login that may read there, also without the default policy.
+- **KV version:** `sys/internal/ui/mounts/<mount>/<record>` tells it to every login that may read there, also without the default policy. KeyKnock asks
+  for it after every login (`Session::find_version`), so the `kv` that is kept with the server counts only when the server does not tell.
 - **May it be read?** `sys/capabilities-self` answers with the default policy, without reading anything. Without that policy it is 403: then it is known only by reading.
 - **Does it exist, which fields?** `subkeys` needs a right of its own, which many logins will not have, and KV version 1 has no `subkeys`. Then "missing" is known only
   after the owner's answer, `kk vars` says "not known before it is read", and a name can be typed although it is not in any list.
@@ -111,7 +112,9 @@ In the history: `Refused` stays KeyKnock's own no, `RefusedByServer` is the serv
 2. **Done:** servers in our own store (`servers.rs`), their names, `server` in events and permissions, the one try of a refused password.
 3. **Done:** the door reads from both (`Host::read_with`), one question for both, "acme/jira on the server acme" in the question and the history; `kk vars` says "on a server" without asking it.
    When the server gives nothing: `ReadOutcome::ServerFailed`, exit code 5 when it said no, 4 when the record or field is not there (without the advice to `kk set` it here, which would hide the one of the server), otherwise 3.
-4. **Done:** the page "Servers" in the settings: add, check, change, remove. "Save and check" saves first and then logs in, so a server that is down can be added too; the check finds out the KV version by itself (`Host::try_server`). It asks no server before the owner presses something. The window for a new token says when its record would be used instead of the one on a server.
-5. `kk list`, `kk vars` with what the server tells before a read, the documents, and the sign "Planned" in `docs/how-it-works.html` and its line in the README.
+4. **Done:** the page "Servers" in the settings: add, check, change, remove. "Save and check" saves first and then logs in, so a server that is down can be added too. It asks no server before the owner presses something. The window for a new token says when its record would be used instead of the one on a server.
+5. **Done:** `kk vars` says what the server tells before a read (there, missing, not allowed, not known, or why the server does not answer), and `kk list` shows the names on
+   each server (`Session::list`: at most 1000 names, 10 seconds). Neither reads a value or asks the owner; both log in there, and a refused password is not sent again. What is missing
+   there gives exit code 4 without the advice to `kk set` it here.
 
 Later: a second factor at the login, several accounts for one server, namespaces, renewing a token, proxies, http in the own network, writing.

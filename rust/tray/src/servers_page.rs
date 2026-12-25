@@ -170,7 +170,7 @@ impl SettingsWindow {
                 look::hint(ui, "Whom its secrets come from: the first part of their names, such as acme for acme/jira. It can not be changed later.");
             }
             row(ui, "Address", &mut form.address, false);
-            if form.address.trim().starts_with("http://127.0.0.1") {
+            if form.address.trim().to_lowercase().starts_with("http://127.0.0.1") {
                 look::notable(ui, "Without https only for a server on this computer. While it does not run, another user of this computer could take its place and get the login.");
             }
             row(ui, "Mount", &mut form.mount, false);
