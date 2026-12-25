@@ -37,7 +37,7 @@ OpenBao, the store of the passwords, can be in three places. In all three `kk` a
 
 ### OpenBao on a server
 
-Which server is meant, stands before the `@`: `kk:work@acme/jira` is the record `acme/jira` on the server you called `work`. This is new, and tested only with servers on one computer.
+Which server is meant, stands before the `@`: `kk:work@acme/jira` is the record `acme/jira` on the server you called `work`. This is new: tested with a server on another computer, not yet with one that somebody else runs.
 
 For KeyKnock every server is the same: it logs in there, asks you, reads over HTTPS and writes the history itself. The difference is who runs the server:
 
