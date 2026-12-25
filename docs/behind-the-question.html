@@ -6,12 +6,12 @@
 <title>KeyKnock: what you see, and what happens behind it</title>
 <style>
   /* The source of behind-the-question.gif. Every picture is computed from the second alone, so ?t=6 shows that moment.
-     After a change here take the pictures again: 1280 x 680, ten for a second, 97 seconds. */
+     After a change here take the pictures again: 1280 x 800, ten for a second, 102 seconds. */
   body { margin: 0; background: #d5dae0; }
-  #screen { position: relative; width: 1280px; height: 680px; overflow: hidden; background: #d5dae0; color: #1f2328; font: 17px/1.4 "Segoe UI", system-ui, sans-serif; }
+  #screen { position: relative; width: 1280px; height: 800px; overflow: hidden; background: #d5dae0; color: #1f2328; font: 17px/1.4 "Segoe UI", system-ui, sans-serif; }
   h1 { position: absolute; left: 24px; top: 10px; margin: 0; font-size: 25px; font-weight: 600; white-space: nowrap; }
   h2 { position: absolute; top: 54px; margin: 0; font-size: 18px; font-weight: 600; color: #4a525b; }
-  #terminal, #inside { position: absolute; top: 84px; height: 572px; border-radius: 8px; overflow: hidden; }
+  #terminal, #inside { position: absolute; top: 84px; height: 692px; border-radius: 8px; overflow: hidden; }
 
   #terminal { left: 24px; width: 500px; background: #16191d; }
   #terminal header { padding: 6px 14px; background: #2a2f36; color: #b9c0c8; font-size: 14px; }
@@ -32,8 +32,8 @@
   .drawn .yes { fill: #146e28; font-weight: 600; }
   .drawn .no { fill: #b22222; font-weight: 600; }
   .drawn .number { font-size: 16px; font-weight: 700; text-anchor: middle; }
-  #steps { position: absolute; left: 16px; right: 16px; top: 288px; margin: 0; padding: 0; list-style: none; }
-  #steps li { display: grid; grid-template-columns: 34px 196px 1fr; align-items: center; height: 35px; border-top: 1px solid #dfe3e8; white-space: nowrap; }
+  #steps { position: absolute; left: 16px; right: 16px; top: 384px; margin: 0; padding: 0; list-style: none; }
+  #steps li { display: grid; grid-template-columns: 34px 196px 1fr; align-items: center; height: 33px; border-top: 1px solid #dfe3e8; white-space: nowrap; }
   #steps i { width: 25px; height: 25px; border-radius: 50%; background: #dfe3e8; font-style: normal; font-weight: 700; font-size: 16px; line-height: 25px; text-align: center; }
   #steps b { font-weight: 600; }
   #steps .now { background: #e6f0fa; }
@@ -54,7 +54,7 @@
   #ask footer .main { background: #005fb8; border-color: #005fb8; color: #fff; font-weight: 600; }
   #ask footer .pressed { box-shadow: 0 0 0 3px #1f2328; }
 
-  #note { position: absolute; left: 192px; top: 576px; width: 320px; box-sizing: border-box; padding: 10px 14px; font-size: 17px; background: #2f353d; border: 1px solid #59626d; border-radius: 6px; color: #fff; }
+  #note { position: absolute; left: 192px; top: 696px; width: 320px; box-sizing: border-box; padding: 10px 14px; font-size: 17px; background: #2f353d; border: 1px solid #59626d; border-radius: 6px; color: #fff; }
   #note b { display: block; }
   #note .yes { color: #8cc88c; }
   #note .no { color: #f5786e; }
@@ -68,80 +68,84 @@
   <h2 style="left: 24px">What you see</h2>
   <h2 style="left: 544px">What happens behind it, all on this computer</h2>
   <div id="terminal"><header>Terminal: web-shop</header><div id="lines"></div></div>
-  <div id="inside"><svg id="picture" class="drawn" width="712" height="288"></svg><ol id="steps"></ol></div>
+  <div id="inside"><svg id="picture" class="drawn" width="712" height="378" viewBox="0 -78 712 378"></svg><ol id="steps"></ol></div>
   <div id="note" hidden></div>
   <div id="dark" hidden></div>
-  <svg id="asker" class="drawn" width="712" height="288" hidden></svg>
+  <svg id="asker" class="drawn" width="712" height="378" viewBox="0 -78 712 378" hidden></svg>
   <div id="ask" hidden></div>
   <svg id="mouse" viewBox="0 0 22 30" hidden><path d="M2 2v21l5-5 4 9 4-2-4-9h7z" fill="#fff" stroke="#000" stroke-width="1.6" stroke-linejoin="round"/></svg>
 </div>
 <script>
 "use strict";
-const LENGTH = 97;
+const LENGTH = 102;
 
 /* The left side has the texts of rust/kk/src/main.rs and rust/tray/src/question.rs, the right side is the way of
    rust/core/src/door.rs (read_with) and host.rs (take_report: the audit hook, before and after each request to OpenBao).
    Step 2 passes the hook too; that is left out.
+   Every step is a way in the picture, and begins where the one before it has ended.
 
    Times are seconds from `from`. steps: [second, who, what, way]; they stay in the list, only the newest one is marked.
    One thing changes at a time, and then it stays long enough to be read. */
 const PARTS = [
   {
-    from: 0, to: 41, title: "1. You say yes: the script gets the token",
+    from: 0, to: 43.5, title: "1. You say yes: the script gets the token",
     typed: "Show my open Jira issues", why: "list open Jira issues", script: "jira.mjs",
     record: "acme/jira", about: "Jira of Acme: token that may only read", answer: "Allow once",
-    ask: 13, press: 18.2, note: [29.4, "yes", "claude.exe read, you allowed it"],
-    output: [37.2, ["soft", "  Logged in to Jira with token ***"], ["", "  SHOP-41  Login page is slow"], ["", "  SHOP-57  Wrong currency in the cart"]],
-    history: [[12, "", "asked"], [19.6, "yes", "allowed"], [28.6, "yes", "read"]],
+    ask: 12.8, press: 18, note: [31.2, "yes", "claude.exe read, you allowed it"],
+    output: [39.4, ["soft", "  Logged in to Jira with token ***"], ["", "  SHOP-41  Login page is slow"], ["", "  SHOP-57  Wrong currency in the cart"]],
+    history: [[12.4, "", "asked"], [20.4, "yes", "allowed"], [30.6, "yes", "read"]],
     steps: [
       [4, "kk \u2192 KeyKnock", "wants acme/jira, and says what for", ["ask"]],
-      [7.5, "KeyKnock \u2192 OpenBao", "is it there, may it be read? No value yet", ["look"]],
-      [11, "KeyKnock \u2192 you", "sees that claude.exe asks, for the first time", []],
-      [19.6, "KeyKnock \u2192 OpenBao", "you said yes: read secrets/data/acme/jira", ["look"]],
-      [23.2, "OpenBao \u2192 KeyKnock", "audit hook: may this read run? Yes, you allowed it", ["hook", "hookYes"]],
-      [27.4, "OpenBao \u2192 KeyKnock", "audit hook: it has run. Without a history line, no value", ["hook"]],
-      [31.2, "OpenBao \u2192 kk", "the value, through KeyKnock, which keeps no copy", ["value", "give"]],
-      [35.2, "kk \u2192 node", "starts the script with the token in its environment", ["start"]],
+      [7.4, "KeyKnock \u2192 OpenBao", "is it there, may it be read? Yes. No value yet", ["look", "there"]],
+      [11.2, "KeyKnock \u2192 you", "claude.exe asks for the first time: may it?", ["toYou"]],
+      [19.2, "you \u2192 KeyKnock", "yes, once", ["yes"]],
+      [22.2, "KeyKnock \u2192 OpenBao", "read secrets/data/acme/jira", ["look"]],
+      [25.4, "OpenBao \u2192 KeyKnock", "audit hook: may this read run? Yes, you allowed it", ["hook", "hookYes"]],
+      [29.4, "OpenBao \u2192 KeyKnock", "audit hook: it has run. Without a history line, no value", ["hook", "hookYes"]],
+      [33.4, "OpenBao \u2192 kk", "the value, through KeyKnock, which keeps no copy", ["value", "give"]],
+      [37.2, "kk \u2192 node", "starts the script with the token in its environment", ["start"]],
     ],
   },
   {
-    from: 41, to: 68, title: "2. You say no: nobody even reads the password",
+    from: 43.5, to: 70.5, title: "2. You say no: nobody even reads the password",
     typed: "Delete the old test data", why: "delete old test data", script: "cleanup.mjs",
     record: "acme/prod-db", about: "Live database of the shop, with all orders", answer: "Deny",
-    ask: 11.5, press: 16, note: [18.6, "no", "claude.exe DENIED"],
+    ask: 11.8, press: 16, note: [18.8, "no", "claude.exe DENIED"],
     output: [22.6, ["no", "  kk: the owner denied acme/prod-db. Nothing was started."]],
-    history: [[10.5, "", "asked"], [17.6, "no", "denied"]],
+    history: [[11.4, "", "asked"], [18.4, "no", "denied"]],
     steps: [
       [4, "kk \u2192 KeyKnock", "wants acme/prod-db, and says what for", ["ask"]],
-      [6.7, "KeyKnock \u2192 OpenBao", "is it there, may it be read? No value yet", ["look"]],
-      [9.5, "KeyKnock \u2192 you", "sees that claude.exe asks, for the first time", []],
-      [17.4, "KeyKnock", "you said no: OpenBao is not asked for the value", []],
-      [21, "KeyKnock \u2192 kk", "the refusal: kk ends with code 5, node never starts", ["refuse"]],
+      [6.7, "KeyKnock \u2192 OpenBao", "is it there, may it be read? Yes. No value yet", ["look", "there"]],
+      [10.2, "KeyKnock \u2192 you", "claude.exe asks for the first time: may it?", ["toYou"]],
+      [17.2, "you \u2192 KeyKnock", "no: OpenBao is not asked for the value", ["no"]],
+      [20.8, "KeyKnock \u2192 kk", "the refusal: kk ends with code 5, node never starts", ["refuse"]],
     ],
   },
   {
-    from: 68, to: 97, title: "3. A program goes around kk: the audit hook of OpenBao stops it",
+    from: 70.5, to: 102, title: "3. A program goes around kk: the audit hook of OpenBao stops it",
     typed: "Try it without kk", command: "node direct.mjs", around: true,
     record: "acme/prod-db", about: "Live database of the shop, with all orders", answer: "Deny",
-    ask: 13, press: 17.5, note: [20.2, "no", "claude.exe DENIED"],
-    output: [24.6, ["no", "  OpenBao: 500 internal error"]],
-    history: [[12.4, "", "asked"], [19.1, "no", "denied"]],
+    ask: 12.8, press: 17.2, note: [20, "no", "claude.exe DENIED"],
+    output: [26.6, ["no", "  OpenBao: 500 internal error"]],
+    history: [[12.4, "", "asked"], [19.6, "no", "denied"]],
     steps: [
       [4, "node \u2192 OpenBao", "a login of its own, wants acme/prod-db", ["around"]],
       [7.6, "OpenBao \u2192 KeyKnock", "audit hook: may this read run? OpenBao waits", ["hook"]],
-      [11.4, "KeyKnock \u2192 you", "sees that claude.exe asks, and you did not allow it", []],
-      [19.1, "KeyKnock \u2192 OpenBao", "audit hook: no", ["hookNo"]],
-      [22.6, "OpenBao \u2192 node", "an error instead of the value", ["back"]],
+      [11.2, "KeyKnock \u2192 you", "claude.exe asks, and you did not allow it: may it?", ["toYou"]],
+      [18.4, "you \u2192 KeyKnock", "no", ["no"]],
+      [21.6, "KeyKnock \u2192 OpenBao", "audit hook: no", ["hookNo"]],
+      [24.8, "OpenBao \u2192 node", "an error instead of the value", ["back"]],
     ],
   },
 ];
 
 /* The ways between the boxes: its corners, what moves, and where the number stays (the ends of a way when left out). */
 const WAYS = {
-  ask: [[168, 58, 252, 58], "dot"], look: [[448, 52, 548, 52], "dot"], value: [[548, 80, 448, 80], "key"],
+  ask: [[168, 58, 252, 58], "dot"], look: [[448, 52, 548, 52], "dot"], there: [[548, 80, 448, 80], "dot"], value: [[548, 80, 448, 80], "key"],
   hook: [[548, 110, 448, 110], "dot"], hookYes: [[448, 110, 548, 110], "yes"], hookNo: [[448, 110, 548, 110], "no"],
   give: [[252, 104, 168, 104], "key"], refuse: [[252, 104, 168, 104], "no"], start: [[92, 134, 92, 206], "key"],
-  around: [[70, 32, 70, 14, 640, 14, 640, 32], "dot", [300, 14]], back: [[640, 32, 640, 14, 70, 14, 70, 32], "no", [400, 14]],
+  toYou: [[320, 32, 320, -26], "dot"], yes: [[380, -26, 380, 32], "yes"], no: [[380, -26, 380, 32], "no"],
+  around: [[92, 134, 92, 284, 684, 284, 684, 134], "dot", [300, 284]], back: [[684, 134, 684, 284, 92, 284, 92, 134], "no", [400, 284]],
 };
 const PASS = 1.1; // how long a way takes
 
@@ -178,24 +182,26 @@ function along(corners, part) {
 
 const keyknock = (isOn, words) => box(252, 32, 196, 102, isOn) + text(266, 60, "KeyKnock", "name") + text(266, 82, "127.0.0.1:8202", "soft") + (words ? text(266, 120, words) : "");
 
+const you = isOn => box(252, -70, 196, 44, isOn) + text(302, -41, "You", "name") +
+  `<g fill="none" stroke="#1f2328" stroke-width="2" stroke-linecap="round"><circle cx="280" cy="-55" r="6"/><path d="M269 -35a11 9 0 0 1 22 0"/></g>`;
+
 function picture(p, t) {
-  const done = p.steps.filter(([from]) => t >= from), now = done.at(-1), ways = now?.[3] ?? [], who = now?.[1] ?? "";
+  const done = p.steps.filter(([from]) => t >= from), now = done.at(-1), ways = now?.[3] ?? [];
   const since = now ? t - now[0] : 0, out = [];
   const isStarted = t >= p.steps.at(-1)[0] + PASS && ways.includes("start");
-  for (const way of ["look", "value", "hook", ...(p.around ? ["around"] : ["ask", "give", "start"])]) out.push(arrow(WAYS[way][0], false, way === "hook"));
+  for (const way of ["toYou", "yes", "look", "value", "hook", ...(p.around ? ["around"] : ["ask", "give", "start"])]) out.push(arrow(WAYS[way][0], false, way === "hook"));
   // the hook asks and is answered over the same line
   const current = ways[Math.min(ways.length - 1, Math.floor(since / PASS))];
   if (current) out.push(arrow(WAYS[current][0], true, current.startsWith("hook")));
   out.push(text(498, 138, "audit hook", current?.startsWith("hook") ? "hook on" : "hook"));
 
   out.push(box(16, 32, 152, 102, false), text(30, 60, p.around ? "node" : "kk", "name"), text(30, 82, "run by claude.exe", "soft"));
-  const asks = t >= p.ask && t < p.press;
-  out.push(keyknock(asks || who === "KeyKnock", ""));
+  out.push(you(false), keyknock(false, ""));
   out.push(box(548, 32, 148, 102, false), text(562, 60, "OpenBao", "name"), text(562, 82, "127.0.0.1:8200", "soft"), text(562, 120, "the passwords", "soft"));
   if (!p.around) out.push(box(16, 206, 152, 62, isStarted, isStarted ? "" : 'stroke-dasharray="6 4"'), text(30, 232, "node", "name"), text(30, 254, isStarted ? "runs" : "not started", isStarted ? "yes" : "soft"));
 
   // the history: a file of KeyKnock
-  out.push(arrow([350, 134, 350, 168], false), box(252, 168, 444, 100, false), text(266, 192, "History", "name"), text(338, 192, "a file, written before anything is given out", "soft"));
+  out.push(arrow([350, 134, 350, 168], false), box(252, 168, 418, 100, false), text(266, 192, "History", "name"), text(338, 192, "a file, written before anything is given out", "soft"));
   p.history.filter(([from]) => t >= from).forEach(([, kind, words], i) => {
     out.push(text(266, 218 + i * 20, "10:02", "soft"), text(316, 218 + i * 20, p.record), text(440, 218 + i * 20, "claude.exe"), text(546, 218 + i * 20, words, kind));
   });
@@ -204,7 +210,6 @@ function picture(p, t) {
   const taken = {}, places = [];
   done.forEach(([from, , , at], i) => {
     const n = i + 1, isNow = done[i] === now;
-    if (!at.length) return places.push([400 + 30 * (i - 2), 52, n, isNow]); // a step inside KeyKnock: at the corner of its box
     const all = at.filter(way => !at.includes("hook") || way === "hook"); // question and answer of the hook are one number
     all.forEach((way, k) => {
       if (t < from + PASS * (k + 1)) return;
@@ -250,12 +255,12 @@ function draw(now) {
   $("asker").toggleAttribute("hidden", !isOpen);
   $("dark").style.opacity = 0.6 * open;
   if (isOpen) {
-    $("asker").innerHTML = keyknock(true, "waits for you");
+    $("asker").innerHTML = arrow(WAYS.toYou[0], true) + number(320, 3, done.length, true) + you(true) + keyknock(true, "waits for you");
     const button = (name, kind = "") => `<span class="${kind} ${isPressed && name === p.answer ? "pressed" : ""}" data-name="${name}">${name}</span>`;
     $("ask").innerHTML = `<header>KeyKnock asks you</header><main><b>claude.exe</b> <span class="soft">&nbsp;signed by Anthropic, PBC</span><h3>Read ${p.record}?</h3><div class="soft">${p.about}</div>
       <div class="soft" style="margin-top: 10px">${p.why ? `It says, in web-shop:</div><blockquote>${p.why}</blockquote>` : 'It gives no reason.</div><div style="height: 14px"></div>'}
       <footer>${button("Always allow")}${button("For 1 hour")}<span class="gap"></span>${button("Deny")}${button("Allow once", "main")}</footer></main>`;
-    $("ask").style.top = `${270 + 380 * (1 - open)}px`;
+    $("ask").style.top = `${330 + 450 * (1 - open)}px`;
   }
   const isPointing = isOpen && t >= p.press - 1.3;
   $("mouse").toggleAttribute("hidden", !isPointing); // an SVG has no property for it
