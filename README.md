@@ -33,7 +33,7 @@ OpenBao, the store of the passwords, can be in three places. In all three `kk` a
 
 ### OpenBao on this computer
 
-![On the left what you see: a terminal, and KeyKnock's question. On the right what happens behind it: kk asks KeyKnock, KeyKnock looks into OpenBao, asks you, writes the history, and only then reads the value and gives it to kk. Before each read OpenBao asks the audit hook of KeyKnock. After a no the value is not read at all, and a program that goes to OpenBao around kk is stopped by the hook](docs/behind-the-question.gif)
+![On the left what you see: a terminal, and KeyKnock's question. On the right what happens behind it: kk asks KeyKnock, KeyKnock looks into OpenBao, asks you, writes the history, and only then reads the value and gives it to kk. Before each read OpenBao asks the audit hook of KeyKnock. After a no the value is not read at all](docs/behind-the-question.gif)
 
 ### OpenBao on a server
 
@@ -55,9 +55,9 @@ KeyKnock itself changes nothing on a server, also not on your own.
 
 **The server of your company**
 
-![The same two screens with Acme's server, which Acme's administrator runs. When the administrator's rules allow the read, you are asked, and after your yes KeyKnock reads the value. When they do not, you are not even asked, and only the administrator can change it. A program that goes there around kk is stopped only by these rules, and KeyKnock does not hear of it](docs/behind-the-question-company.gif)
+![The same two screens with Acme's server, which Acme's administrator runs. When the administrator's rules allow the read, you are asked, and after your yes KeyKnock reads the value. When they do not, you are not even asked, and only the administrator can change it.](docs/behind-the-question-company.gif)
 
-Your "no" works for both, and so does the way around `kk`: only the OpenBao on this computer has the audit hook of KeyKnock.
+Your "no" works for both. On a server KeyKnock sees only what goes through `kk`: its audit hook is only in the OpenBao on this computer.
 
 *The animations are drawn, not recorded; the question window is simpler than the real one, and all names are made up.*
 
@@ -67,7 +67,7 @@ The same as shorter animations: [docs/how-it-works.html](docs/how-it-works.html)
 
 1. `kk run -- program` reads `keyknock.env` in the project folder. The file has names and places, no values, and lives in git.
 2. `kk` asks KeyKnock for these secrets. It does not log in to OpenBao, the store on your own PC, itself. With a place before an `@`
-   the record comes from a server that you have added in the settings under "Servers". KeyKnock only reads there, after the same question.
+   the record comes from a server that you have added in the settings under "Servers", and so does one without a place when you chose a server as the place by default there. KeyKnock only reads there, after the same question.
 3. KeyKnock looks into OpenBao whether they are there, without reading a value, finds out which program asks, and asks you when this program has no permission for them.
 4. Only then KeyKnock reads the values. OpenBao reports this read before it answers; KeyKnock writes the history, shows a corner window, and gives the values to `kk`.
 5. The program starts with the values in its environment.
