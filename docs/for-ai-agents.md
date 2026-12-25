@@ -65,6 +65,8 @@ ever seeing them.
   takes the comments of `keyknock.env` for the records that have none. Never write a secret value there.
 - A new token: `kk new claude-token <record> [--github owner/repository]`, only when the user asked for a new one. Never let
   the user paste a token into the chat.
+- `kk:acme/jira` is in the place this user has chosen, usually this computer; `kk:work@acme/jira` is on the server `work`. When
+  kk says that a record is in another place, ask the user which one is meant; do not change `keyknock.env` on your own.
 - When kk says a variable is missing, that the owner denied it or did not answer, or that the account
   may not read it: stop and tell the user what kk said. Do not work around it.
 ```

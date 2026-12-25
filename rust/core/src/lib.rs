@@ -66,7 +66,7 @@ pub enum Error {
     OtherPassword,
     #[error("{0}")]
     Damaged(&'static str),
-    #[error("bad record name '{0}': use company/service or company/service#field, such as acme/jira-viewer#password")]
+    #[error("bad record name '{0}': use company/service or company/service#field, such as acme/jira-viewer#password, and work@acme/jira for one on the server work")]
     BadRecordName(String),
     /// What was asked for makes no sense. Nothing was done.
     #[error("{0}")]

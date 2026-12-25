@@ -5,7 +5,7 @@
 
 use crate::gate::{RULES_PATH, TRAY_USER};
 use crate::setup::{self, Fields};
-use crate::{AccessEvent, AccessKind, BaoClient, Caller, Error, Host, Order, Reply, Result, SecretRef, Waits, data_folder::new_password, log, matches};
+use crate::{AccessEvent, AccessKind, BaoClient, Caller, Error, Host, Order, Reply, Result, Waits, data_folder::new_password, log, matches};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
@@ -259,7 +259,7 @@ impl Host {
         for change in changes {
             match change {
                 Change::Set { secret, value } => {
-                    let secret: SecretRef = secret.parse()?;
+                    let secret = self.only_here(secret.parse()?)?;
                     if value.is_empty() {
                         return Err(Error::BadInput(format!("empty value for {secret}")));
                     }
@@ -273,7 +273,12 @@ impl Host {
                     }
                 }
                 Change::Describe { record, text, only_new } => {
-                    let record = record.parse::<SecretRef>()?.name;
+                    let record = match self.only_here(record.parse()?) {
+                        Ok(secret) => secret.name,
+                        // the comments of a project are also about what is on a server
+                        Err(Error::BadInput(_)) if only_new => continue,
+                        Err(x) => return Err(x),
+                    };
                     if descriptions.iter().any(|d| d.0 == record) {
                         return Err(Error::BadInput(format!("two descriptions for {record}")));
                     }
@@ -312,10 +317,7 @@ impl Host {
                 Some(names) if names.contains(field) => "replace",
                 Some(_) => "new field",
             };
-            let mut lines: Vec<_> = fields.keys().map(|f| line(action(f), format!("{record}#{f}"))).collect();
-            if existing.is_none() && let Some(server) = self.server_of(&record).await? {
-                lines.push(line(format!("used from now on instead of the one on the server {server}"), &record));
-            }
+            let lines: Vec<_> = fields.keys().map(|f| line(action(f), format!("{record}#{f}"))).collect();
             steps.push(Step {
                 lines,
                 paths: vec![format!("secrets/data/{record}")],

@@ -1,23 +1,25 @@
 # An OpenBao that somebody else runs (issue 37)
 
-Design of 2026-12-24. All five steps below are built (`rust/core/src/server.rs`, `servers.rs`, `door.rs`, `rust/tray/src/servers_page.rs`). What it must do: checks E01-E05 in the issue.
+Design of 2026-12-24. All steps below are built (`rust/core/src/server.rs`, `servers.rs`, `door.rs`, `rust/tray/src/servers_page.rs`). What it must do: checks E01-E05 in the issue.
 
 ## In short
 
-    keyknock.env   JIRA_TOKEN=kk:acme/jira#token        the same line for everybody
-    this computer  "acme" is a server: https://bao.example.com, mount "team"
-    kk run  ->  door of KeyKnock  ->  who asks? allowed?  ->  GET team/data/jira on that server
+    keyknock.env   JIRA_TOKEN=kk:work@acme/jira#token    or kk:acme/jira#token, when "work" is the place by default
+    this computer  "work" is a server: https://bao.example.com, mount "team"
+    kk run  ->  door of KeyKnock  ->  who asks? allowed?  ->  GET team/data/acme/jira on that server
 
-- **A server has the name of whom its secrets come from**, mostly a company, and this name is the first part of a record's name (owner, 2026-12-24). So `keyknock.env`,
-  `kk`, the ask rules and the windows need nothing new, and one person of a team can have `acme/jira` on this computer and another on the server.
-- **The whole name says where a record is, not its first part**: many have their own `acme/hsm-api` here while `acme/jira` is on the company's server. A record that is here is
-  read here, and the server is not asked. Only when our own OpenBao says "no such record" is it the server's. Any other answer of ours (sealed, no answer, no right) is an
-  error and never leads to the server. So a record that somebody adds on the server can not take the place of one that is here, and a server that is down does not stop local reads.
-  The other way round: whoever makes a local record under the name of a server is told in the question that it will be used instead of the one there. `kk vars`, the
-  question and the history say where a record is.
+- **The place stands before an `@`** (owner, 2026-12-25; before that a server had the name of the company, the first part of a record's name). The owner calls a server as
+  they like; `my` is this computer. After the `@` comes the name as it is on the server, below the folder that was given for it.
+- **Without a place a name means the place by default** (`Settings::default_place`, `DefaultPlace` in `settings.json`; the list on the page "Servers"): this computer until the
+  owner chooses a server. So one person of a team can have `acme/jira` on this computer and another on the server, with the same `keyknock.env`.
+- **A record is never taken from another place than the meant one.** When it is missing, `kk run` and `kk vars` say where there is one of the same name (`Host::all_places`), and
+  the owner writes that name. For this the lists of names are compared here: a server is not asked for a name that is meant for another place.
+- Inside KeyKnock a record on a server is always `work@acme/jira`, in events, permissions and the history, and one on this computer `acme/jira` (`SecretRef::record`).
+  The windows say "acme/jira on the server work".
 - **The check is the one of the door** (`rust/core/src/door.rs`), which never needed the audit hook. The hook stays the second lock of our own OpenBao and hears
   nothing about a server, so nobody is asked twice.
-- **KeyKnock only reads from a server.** `kk set`, `import` and `new` always write into our own OpenBao.
+- **KeyKnock only reads from a server.** `kk set`, `import` and `new` always write into our own OpenBao. When a name means a server, also by default, they refuse and say the name
+  with `my@`: a record that went here under a short name would not be found by it.
 
 ## Where things are kept
 
@@ -25,7 +27,7 @@ Design of 2026-12-24. All five steps below are built (`rust/core/src/server.rs`,
 |---|---|---|
 | Servers (id, address, CA, mount and folder in it, KV version) and their logins | our own OpenBao, `keyknock/data/servers/<name>` | Encrypted and in the backup. No second place for secrets. `kk` and its accounts have no right there, see below for KeyKnock's own |
 | Permissions | where they are now, those for servers in a list of their own (`server_permissions`) with the id of the server | One place to look through and to take back. An older KeyKnock would take one in the same list for a record of the same name here |
-| Ask rules | where they are now | They go by the name |
+| Ask rules | where they are now | They go by the name wherever the record is: `acme/prod-*` holds for `work@acme/prod-db` too, `work@*` is all of a server (`record::has_rule`) |
 
 **The logins need more than a right.** The password of KeyKnock's own account lies in the data folder, and any program of this user can log in with it. So `gate.rs` does
 not let a read of `keyknock/data/servers/*` pass as it does for the permissions: it stays `OwnerOnly`, and only a request with the number of this very process and this very
@@ -44,7 +46,8 @@ because behind the same name there are other secrets then; an answer to a questi
 OpenBao page, keeps its permissions until it is removed in KeyKnock: the owner can still repair it. What the owner edits by hand on the OpenBao page
 keeps the id. So does a new token in place of an old one: mostly it is the old one renewed, the same records are behind it, and its display name in `who` still has to be the same.
 
-The path has the name and not the id, so there are never two servers of one name. A name can not be changed: it is a part of every record's name. Two names
+The path has the name and not the id, so there are never two servers of one name. A name can not be changed: it is in the `keyknock.env` of projects. When the server that is the
+place by default is removed, this computer is it again. Two names
 that differ only in capital letters are refused.
 
 "`acme/*` for 1 hour" would be the whole server: this button is not shown for its records. For records that are here it stays and covers only those.
@@ -110,11 +113,13 @@ In the history: `Refused` stays KeyKnock's own no, `RefusedByServer` is the serv
 
 1. **Done:** the client for servers, with the table above as tests against a second real OpenBao (`rust/core/tests/server.rs`).
 2. **Done:** servers in our own store (`servers.rs`), their names, `server` in events and permissions, the one try of a refused password.
-3. **Done:** the door reads from both (`Host::read_with`), one question for both, "acme/jira on the server acme" in the question and the history; `kk vars` says "on a server" without asking it.
-   When the server gives nothing: `ReadOutcome::ServerFailed`, exit code 5 when it said no, 4 when the record or field is not there (without the advice to `kk set` it here, which would hide the one of the server), otherwise 3.
-4. **Done:** the page "Servers" in the settings: add, check, change, remove. "Save and check" saves first and then logs in, so a server that is down can be added too. It asks no server before the owner presses something. The window for a new token says when its record would be used instead of the one on a server.
+3. **Done:** the door reads from both (`Host::read_with`), one question for both, "acme/jira on the server work" in the question and the history.
+   When the server gives nothing: `ReadOutcome::ServerFailed`, exit code 5 when it said no, 4 when the record or field is not there (without the advice to `kk set` it here), otherwise 3.
+4. **Done:** the page "Servers" in the settings: add, check, change, remove. "Save and check" saves first and then logs in, so a server that is down can be added too. It asks no server before the owner presses something.
 5. **Done:** `kk vars` says what the server tells before a read (there, missing, not allowed, not known, or why the server does not answer), and `kk list` shows the names on
    each server (`Session::list`: at most 1000 names, 10 seconds). Neither reads a value or asks the owner; both log in there, and a refused password is not sent again. What is missing
    there gives exit code 4 without the advice to `kk set` it here.
+6. **Done** (2026-12-25): the place before an `@` and the place by default, see above. Nobody had a server yet, so nothing was moved over: a permission or a history line for a
+   server from before would not fit any more.
 
 Later: a second factor at the login, several accounts for one server, namespaces, renewing a token, proxies, http in the own network, writing.

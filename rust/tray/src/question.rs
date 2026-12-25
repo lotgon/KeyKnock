@@ -383,16 +383,14 @@ impl AskToken {
         let stay = |(edit, entered): (egui::Response, bool)| if entered { edit.request_focus() };
         stay(look::wide_field(ui, "Save it as", &mut self.record, false));
         let record = self.record.trim().parse::<SecretRef>();
+        let record = record.ok().filter(|record| record.place.as_deref().is_none_or(|place| place == SecretRef::HERE));
         match &record {
-            Err(_) => look::problem(ui, "A name is like claude/personal/oauthToken: letters, digits, \"-\", \"_\" and \".\", with \"/\" between."),
-            Ok(record) if q.records.contains(&record.name) => look::notable(ui, "There is such a record already. A new token replaces the old one in it."),
-            Ok(record) if let Some(server) = q.servers.iter().find(|s| record.name.split_once('/').is_some_and(|(first, _)| first == **s)) => {
-                look::notable(ui, format!("From now on this record is used instead of the one on the server {server}."));
-            }
-            Ok(_) => {}
+            None => look::problem(ui, "A name is like claude/personal/oauthToken: letters, digits, \"-\", \"_\" and \".\", with \"/\" between. It is saved on this computer."),
+            Some(record) if q.records.contains(&record.name) => look::notable(ui, "There is such a record already. A new token replaces the old one in it."),
+            Some(_) => {}
         }
         if !q.wanted.about.is_empty() {
-            let is_there = record.as_ref().is_ok_and(|record| q.records.contains(&record.name));
+            let is_there = record.as_ref().is_some_and(|record| q.records.contains(&record.name));
             look::hint(ui, format!("Description{}: {}", if is_there { ", if it has none" } else { "" }, q.wanted.about));
         }
         if kind.is_pasted() {
@@ -435,7 +433,7 @@ impl AskToken {
         let chosen = choices(ui, false, (if kind.is_pasted() { "Save" } else { "Create" }, true), vec![], calm);
         match chosen {
             None => return true,
-            Some(true) if record.is_err() => return true,
+            Some(true) if record.is_none() => return true,
             Some(true) if kind.is_pasted() && self.value.trim().is_empty() => {
                 self.problem = "Paste the token first.".into();
                 return true;

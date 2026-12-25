@@ -1,4 +1,4 @@
-use crate::{AccessEvent, matches};
+use crate::{AccessEvent, matches, record::on_server};
 use chrono::{DateTime, FixedOffset, Local};
 
 /// One program may read one record without a question.
@@ -10,7 +10,7 @@ pub struct Permission {
     pub app: String,
     /// The id of the server the record is on, see [`crate::ServerInfo`]; empty: our own OpenBao.
     pub server: String,
-    /// A record name, exactly. Only for an hour also "acme/*".
+    /// A record, exactly: "acme/jira", on a server "work@acme/jira". Only for an hour also "acme/*".
     pub record: String,
     pub since: DateTime<FixedOffset>,
     /// `None`: always, until the owner takes it back. Otherwise kept in memory only.
@@ -37,10 +37,10 @@ impl Permission {
     }
 }
 
-/// "acme/jira", or "acme/jira on the server acme": behind the same name here is another secret.
+/// "acme/jira", or "acme/jira on the server work": behind the same name here is another secret.
 pub(crate) fn with_server(record: &str, server: &str) -> String {
-    match record.split_once('/') {
-        Some((name, _)) if !server.is_empty() => format!("{record} on the server {name}"),
+    match on_server(record) {
+        Some((place, name)) if !server.is_empty() => format!("{name} on the server {place}"),
         _ => record.into(),
     }
 }

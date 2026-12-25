@@ -31,6 +31,9 @@ project-b/keyknock.env   JIRA_TOKEN=kk:acme/jira-viewer#password ──┘      
   `#field` then.
 - A **variable** of a project points to one field: `JIRA_TOKEN=kk:acme/jira-viewer#password`. The
   project decides which account of a service it uses.
+- **Where** a record is, stands before an `@`, and only when it has to: `kk:work@acme/gitlab` is on the server `work`,
+  `kk:my@acme/gitlab` on this computer. Without it the record is in the place by default, which each person chooses under
+  Settings > Servers: this computer, or the server of the team.
 - **Asking** is a rule on records, not on projects: `kk ask add acme/jira-admin`, or a pattern such as
   `kk ask add */prod-*`. Such a record is given only after your click. The rules are kept in OpenBao
   itself; every change of them waits for your click and shows in the corner window.
@@ -127,6 +130,8 @@ own credentials under the same record names.
 
 1. **Agree on the record names** once, for example `<company>/<service>-<role>`: `acme/jira-viewer`,
    `acme/jira-admin`, `acme/gitlab`. A record name says which account of which service, never whose.
+   Write no place (`work@`) into it: one has the records on this computer, another on the server of the team, and each calls
+   that server as they like.
 2. **Commit `keyknock.env`** with a comment above each variable: what it is for and which account to
    ask for. It is the one place where the project's variables are listed: the README, the docs and
    the AI instructions of the project point to it instead of listing variables of their own.

@@ -112,6 +112,10 @@ kk vars                                            # every variable: where from,
 kk run --why "weekly report" -- python report.py   # the program gets the variables in its environment
 ```
 
+- A record can also be on an OpenBao server that somebody else runs, once it is added under Settings > Servers:
+  `kk:work@acme/jira` is the record `acme/jira` on the server you called `work`. Names without a place are read from this
+  computer, or from the server you choose there, so a `keyknock.env` with such names suits everybody of a team. KeyKnock never
+  takes a record from another place than the one that is meant; it only says where there is one of that name.
 - A variable that has no record on this computer starts nothing: `kk run` lists what is missing with
   the `kk set` command for each. This is how a new team member learns what to enter.
 - The first time a program needs these secrets, one window asks about all of them. "Always" is remembered for this program;

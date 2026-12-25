@@ -188,7 +188,7 @@ async fn wrong_use_does_nothing() {
     has(&kk.show("DAYS", &["--onyl", "DAYS"]).await, 2, &["no option --onyl"]);
     has(&kk.show("DAYS", &["--only", "NONE"]).await, 2, &["no NONE in"]);
     has(&kk.show("DAYS", &[]).await, 2, &["not set up"]);
-    kk.file("bad.env", "A=kk:no-company\n");
+    kk.file("bad.env", "A=kk:-company\n");
     has(&kk.show("A", &["--file", "bad.env"]).await, 2, &["bad record name"]);
     assert!(!kk.data.exists());
 
@@ -331,7 +331,7 @@ async fn a_program_gets_its_secrets_and_nobody_sees_them() {
     has(&kk.run(&["new", "codex-token", "codex/oauthToken"]).await, 5, &["the owner denied or stopped it"]);
     *owner.token.lock().unwrap() = Some(("codex/business/oauthToken".into(), "fake-codex".into()));
     has(&kk.run(&["new", "codex-token", "codex/oauthToken", "--why", "reviews"]).await, 0, &["stored codex/business/oauthToken", "CODEX_ACCESS_TOKEN=kk:codex/business/oauthToken"]);
-    has(&kk.run(&["new", "codex-token", "codex"]).await, 2, &["bad record name"]);
+    has(&kk.run(&["new", "codex-token", "codex/"]).await, 2, &["bad record name"]);
 
     // something is missing: nothing is read and nothing starts
     let before = all_lines(&host).len();
@@ -385,19 +385,35 @@ async fn says_what_is_on_a_server() {
     for record in ["acme/mail", "acme/jira"] {
         write(&page_there, record, "fake-there").await;
     }
-    let place = server::Place { address: other.settings.address(), mount: "secrets".into(), folder: "acme".into(), ..Default::default() };
+    let place = server::Place { address: other.settings.address(), mount: "secrets".into(), ..Default::default() };
     let login = server::Login::Password { user: "default".into(), password: other.data.load_secret(&setup::client_secret("default")).unwrap() };
-    host.add_server("acme", place, login).await.unwrap();
+    host.add_server("work", place, login).await.unwrap();
     let kk = projects(&store).await;
-    std::fs::write(kk.folder.join("s.env"), "MAIL=kk:acme/mail\nJIRA=kk:acme/jira\nUSER=kk:acme/jira#user\nWIKI=kk:acme/wiki\n").unwrap();
+    std::fs::write(kk.folder.join("s.env"), "MAIL=kk:acme/mail\nJIRA=kk:work@acme/jira\nUSER=kk:work@acme/jira#user\nWIKI=kk:work@acme/wiki\n").unwrap();
 
-    has(&kk.run(&["list"]).await, 0, &["  acme/mail   value\n", "On the server acme:\n  acme/jira\n  acme/mail   (the one on this computer is used instead)\n"]);
+    has(&kk.run(&["list"]).await, 0, &["  acme/mail   value\n", "On the server work:\n  work@acme/jira\n  work@acme/mail\n"]);
     let output = kk.run(&["vars", "--file", "s.env"]).await;
-    has(&output, 4, &["set up\n", "on the server acme\n", "MISSING field on the server acme", "MISSING record on the server acme", "Who runs the server has to add there:\n  acme/jira#user\n  acme/wiki\n"]);
+    has(&output, 4, &["set up\n", "on the server work\n", "MISSING field on the server work", "MISSING record on the server work", "Who runs the server has to add there:\n  work@acme/jira#user\n  work@acme/wiki\n"]);
     assert!(!output.text.contains("kk set"), "{}", output.text);
+
+    // the short name is the one on this computer, and kk says where there is another one
+    std::fs::write(kk.folder.join("t.env"), "MAIL=kk:acme/mail\nJIRA=kk:acme/jira#token\nNONE=kk:acme/none\n").unwrap();
+    has(&kk.run(&["vars", "--file", "t.env"]).await, 4, &["  kk set acme/none\n", "  acme/jira#token, there is kk:work@acme/jira#token\n"]);
+    let output = kk.run(&["run", "--file", "t.env", "--", "none"]).await;
+    has(&output, 4, &["JIRA  is not acme/jira#token, but there is kk:work@acme/jira#token\n", "NONE  add it with:  kk set acme/none\n"]);
+    host.set_default_place("work").await.unwrap();
+    has(&kk.run(&["list"]).await, 0, &["  my@acme/mail   value\n", "On the server work, where names without a place are read:\n  work@acme/jira\n"]);
+    has(&kk.run(&["vars", "--file", "t.env"]).await, 4, &["  acme/mail  ", "on the server work\n"]);
+    has(&kk.with(&[("KK_TEST_VALUE", "fake-set-1")], &["set", "acme/new", "--from-env", "KK_TEST_VALUE"]).await, 2, &["my@acme/new", "Nothing was changed."]);
+    // what an import writes means this computer
+    kk.file("i.env", "NEW_TOKEN=fake-new-1\n");
+    store.owner.change.lock().unwrap().replace(true);
+    has(&kk.run(&["import", "i.env", "--to", "acme/web", "--out", "new.env"]).await, 0, &["NEW_TOKEN: stored as my@acme/web/new-token"]);
+    assert!(std::fs::read_to_string(kk.folder.join("new.env")).unwrap().contains("NEW_TOKEN=kk:my@acme/web/new-token"));
+    host.set_default_place("").await.unwrap();
     there.stop().await;
-    has(&kk.run(&["list"]).await, 0, &["  acme/mail   value\n", "On the server acme:\n  not known: the server is not reachable"]);
-    has(&kk.run(&["vars", "--file", "s.env"]).await, 0, &["set up\n", "NOT KNOWN, server acme: the server is not reachable"]);
+    has(&kk.run(&["list"]).await, 0, &["  acme/mail   value\n", "On the server work:\n  not known: the server is not reachable"]);
+    has(&kk.run(&["vars", "--file", "s.env"]).await, 0, &["set up\n", "NOT KNOWN, server work: the server is not reachable"]);
     host.stop().await;
 }
 
@@ -424,7 +440,7 @@ async fn changes_go_through_the_owner() {
     assert_eq!(("fake-set-1", "fake-set-2"), (&*read(&page, "made/by-click#password").await, &*read(&page, "made/by-click#user").await));
     has(&kk.run(&["set", "made/empty"]).await, 2, &["empty value"]);
     has(&kk.run(&["set", "made/empty", "--from-env", "KK_TEST_NONE"]).await, 2, &["no environment variable KK_TEST_NONE"]);
-    has(&kk.with(&value, &["set", "Made", "--from-env", "KK_TEST_VALUE"]).await, 2, &["bad record name"]);
+    has(&kk.with(&value, &["set", "Made/", "--from-env", "KK_TEST_VALUE"]).await, 2, &["bad record name"]);
     has(&kk.run(&["ask", "remove", "acme/no-such-rule"]).await, 2, &["no rule", "Nothing was changed."]);
     has(&kk.run(&["client", "set", "owner", "--read", "*"]).await, 2, &["Nothing was changed."]);
     assert!(owner.changes.lock().unwrap().is_empty());
