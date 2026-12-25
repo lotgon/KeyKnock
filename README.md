@@ -29,25 +29,22 @@ OpenBao keeps the secrets and checks the rights. KeyKnock makes every access vis
 
 ## How it works
 
-OpenBao, the store of the passwords, can be in three places. In all three `kk` and KeyKnock run on your PC.
+OpenBao, the store of the passwords, can be in two places. In both `kk` and KeyKnock run on your PC.
 
 ### OpenBao on this computer
 
-![On the left what you see: a terminal, and KeyKnock's question. On the right what happens behind it: kk asks KeyKnock, KeyKnock looks into OpenBao, asks you, writes the history, and only then reads the value and gives it to kk. Before each read OpenBao asks the audit hook of KeyKnock. After a no the value is not read at all, and a program that goes to OpenBao around kk is stopped by the hook](docs/behind-the-question.gif)
+![On the left what you see: a terminal, and KeyKnock's question. On the right what happens behind it: kk asks KeyKnock, KeyKnock looks into OpenBao, asks you, writes the history, and only then reads the value and gives it to kk. Before each read OpenBao asks the audit hook of KeyKnock. After a no the value is not read at all](docs/behind-the-question.gif)
 
-### OpenBao on your own server or NAS
+### OpenBao on a server
 
-This is new, and tested only with servers on one computer.
+![The same two screens. The OpenBao on this computer keeps only the login to the server. KeyKnock logs in there, asks you, reads the value over HTTPS, writes the history and gives the value to kk. After a no the server is not asked for the value](docs/behind-the-question-server.gif)
 
-![The same two screens. The OpenBao on this computer keeps only the login to your server. KeyKnock logs in there, asks you, reads the value over HTTPS, writes the history and gives the value to kk. After a no the server is not asked for the value. After a restart the server is sealed and gives nothing until you open it](docs/behind-the-question-own-server.gif)
+This is new: tested with a server on another computer, not yet with one that somebody else runs.
 
-### OpenBao of your company
-
-As new as the one above. Your "no" works here the same way.
-
-![The same two screens with Acme's server. After a yes KeyKnock reads the value there. When the rules of Acme do not allow the read, you are not even asked. There is no audit hook on that server: a program that goes there around kk is stopped only by the server's own rules, and KeyKnock does not hear of it](docs/behind-the-question-company.gif)
-
-The last part is true for your own server too: only the OpenBao on this computer has the audit hook of KeyKnock.
+- Which server is meant, stands before the `@`: `kk:work@acme/jira` is the record `acme/jira` on the server you called `work`. `my@` is this computer.
+- It makes no difference whether you run the server or the administrator of your company does. KeyKnock only reads there. Who runs the server opens it after a restart
+  (unseal), makes its backups and says what your login may read. When the server gives nothing, KeyKnock tells you why.
+- On a server KeyKnock sees only what goes through `kk`: its audit hook is only in the OpenBao on this computer.
 
 *The animations are drawn, not recorded; the question window is simpler than the real one, and all names are made up.*
 
@@ -56,8 +53,8 @@ The same as shorter animations: [docs/how-it-works.html](docs/how-it-works.html)
 ### Step by step
 
 1. `kk run -- program` reads `keyknock.env` in the project folder. The file has names and places, no values, and lives in git.
-2. `kk` asks KeyKnock for these secrets. It does not log in to OpenBao, the store on your own PC, itself. A record that is not on your PC can also come from an OpenBao that
-   somebody else runs, such as your company's: add it in the settings under "Servers". KeyKnock only reads there, after the same question.
+2. `kk` asks KeyKnock for these secrets. It does not log in to OpenBao, the store on your own PC, itself. With the name of a server before an `@`
+   the record comes from that server, which you have added in the settings under "Servers", and so does one without a place when you chose a server as the place by default there. KeyKnock only reads there, after the same question.
 3. KeyKnock looks into OpenBao whether they are there, without reading a value, finds out which program asks, and asks you when this program has no permission for them.
 4. Only then KeyKnock reads the values. OpenBao reports this read before it answers; KeyKnock writes the history, shows a corner window, and gives the values to `kk`.
 5. The program starts with the values in its environment.
