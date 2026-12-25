@@ -78,7 +78,7 @@ pub enum VarState {
     MissingRecord,
     MissingField,
     NotAllowed,
-    /// Not here, and its name is that of a server, which was not asked.
+    /// Not here, and its name is that of a server, which did not tell whether it is there.
     OnServer,
 }
 
@@ -90,6 +90,24 @@ pub struct VarCheck {
     /// The description of the record, or empty.
     #[serde(default)]
     pub about: String,
+    /// The server that this is about, or empty for this computer.
+    #[serde(default)]
+    pub server: String,
+    /// Why the server told nothing, or empty.
+    #[serde(default)]
+    pub problem: String,
+}
+
+/// The records of one server.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerRecords {
+    pub server: String,
+    /// Such as "acme/jira", without fields and descriptions.
+    pub names: Vec<String>,
+    /// The server has more than these.
+    pub is_more: bool,
+    /// Why it told nothing, or empty.
+    pub problem: String,
 }
 
 /// A record without its values.
@@ -133,6 +151,7 @@ pub(crate) fn routes(data: &DataFolder) -> Result<Router<Arc<Host>>> {
         .route("/read", post(read))
         .route("/check", post(check))
         .route("/list", post(list))
+        .route("/servers", post(list_servers))
         .route("/rules", post(rules))
         .route("/change", post(change))
         .route("/new", post(new_token))
@@ -174,10 +193,17 @@ async fn read(State(host): State<Arc<Host>>, ConnectInfo(from): ConnectInfo<Sock
 }
 
 async fn check(State(host): State<Arc<Host>>, Json(wanted): Json<ReadRequest>) -> Result<Json<Vec<VarCheck>>> {
-    let mut bao = host.login_of(&wanted.order.client, &wanted.order.event(AccessKind::Read, "")).await?;
-    let checked = host.check_with(&bao, &wanted.order.client, &wanted.secrets).await;
-    bao.logout().await;
-    checked.map(Json)
+    // a task of its own: a login that was made is ended, also when nobody waits any more
+    tokio::spawn(async move {
+        let mut bao = host.login_of(&wanted.order.client, &wanted.order.event(AccessKind::Read, "")).await?;
+        let mut there = BTreeMap::new();
+        let checked = host.check_with(&bao, &mut there, &wanted.order.client, &wanted.secrets).await;
+        bao.logout().await;
+        tokio::spawn(async move { futures_util::future::join_all(there.into_values().flatten().map(|at| at.session.end())).await });
+        checked
+    })
+    .await?
+    .map(Json)
 }
 
 async fn list(State(host): State<Arc<Host>>, Json(order): Json<Order>) -> Result<Json<Vec<RecordInfo>>> {
@@ -185,6 +211,14 @@ async fn list(State(host): State<Arc<Host>>, Json(order): Json<Order>) -> Result
     let records = host.list_with(&bao).await;
     bao.logout().await;
     records.map(Json)
+}
+
+async fn list_servers(State(host): State<Arc<Host>>, Json(order): Json<Order>) -> Result<Json<Vec<ServerRecords>>> {
+    host.password_of(&order.client)?;
+    // as for a read, see `read_with`
+    let names = if order.client == DEFAULT_CLIENT { host.known_names().await? } else { vec![] };
+    // a task of its own: a login that was made is ended, also when nobody waits any more
+    tokio::spawn(async move { futures_util::future::join_all(names.into_iter().map(|name| host.list_there(name))).await }).await.map(Json).map_err(Error::from)
 }
 
 async fn rules(State(host): State<Arc<Host>>) -> Result<Json<Vec<String>>> {
@@ -297,7 +331,57 @@ impl Host {
         Ok(bao)
     }
 
-    async fn check_with(&self, bao: &BaoClient, client: &str, secrets: &[String]) -> Result<Vec<VarCheck>> {
+    /// What a server tells about a field before it is read: the state and, when it tells nothing, why. No value is read, and nobody is asked.
+    async fn check_there(&self, there: &mut BTreeMap<String, std::result::Result<There, String>>, secret: &SecretRef) -> (VarState, String) {
+        let (name, inner) = on_server(&secret.name);
+        if !there.contains_key(name) {
+            let at = match self.log_in_at(name).await {
+                Ok(Some((info, Ok(session)))) => Ok(There { info, session }),
+                Ok(Some((_, Err(problem)))) => Err(problem.to_string()),
+                Ok(None) => Err("it was just removed".into()),
+                Err(x) => Err(x.to_string()), // one that is damaged says nothing about the others
+            };
+            there.insert(name.into(), at);
+        }
+        let at = match &there[name] {
+            Ok(at) => at,
+            Err(problem) => return (VarState::OnServer, problem.clone()),
+        };
+        match at.look(inner).await {
+            Ok(None) => (VarState::OnServer, String::new()),
+            Ok(Some(names)) if names.contains(&secret.field) => (VarState::Present, String::new()),
+            Ok(Some(_)) => (VarState::MissingField, String::new()),
+            Err(Problem::Missing) => (VarState::MissingRecord, String::new()),
+            Err(Problem::NotAllowed) => (VarState::NotAllowed, String::new()),
+            Err(problem) => (VarState::OnServer, problem.to_string()),
+        }
+    }
+
+    async fn list_there(&self, server: String) -> ServerRecords {
+        let listed = match self.log_in_at(&server).await {
+            Ok(Some((_, Ok(session)))) => {
+                let listed = session.list().await;
+                session.end().await;
+                listed.map_err(|problem| match problem {
+                    Problem::NotAllowed | Problem::EndedOrNotAllowed => "it does not tell this login which records it has".into(),
+                    problem => problem.to_string(),
+                })
+            }
+            Ok(Some((_, Err(problem)))) => Err(problem.to_string()),
+            Ok(None) => Err("it was just removed".into()),
+            Err(x) => Err(x.to_string()),
+        };
+        match listed {
+            Ok(listed) => {
+                // others can not be asked for, and are not KeyKnock's to print
+                let names = listed.names.iter().map(|name| format!("{server}/{name}")).filter(|name| name.parse::<SecretRef>().is_ok_and(|r| r.name == *name)).collect();
+                ServerRecords { server, names, is_more: listed.is_more, problem: String::new() }
+            }
+            Err(problem) => ServerRecords { server, problem, ..Default::default() },
+        }
+    }
+
+    async fn check_with(&self, bao: &BaoClient, there: &mut BTreeMap<String, std::result::Result<There, String>>, client: &str, secrets: &[String]) -> Result<Vec<VarCheck>> {
         let mut known = BTreeMap::new();
         let mut result = vec![];
         for secret in secrets {
@@ -306,14 +390,20 @@ impl Host {
                 known.insert(secret.name.clone(), setup::look(bao, &secret.name).await?);
             }
             let (fields, about) = &known[&secret.name];
+            let (mut server, mut problem) = (String::new(), String::new());
             let state = match fields {
                 Fields::NotAllowed => VarState::NotAllowed,
-                Fields::Missing if client == DEFAULT_CLIENT && self.server_of(&secret.name).await?.is_some() => VarState::OnServer,
+                Fields::Missing if client == DEFAULT_CLIENT && self.server_of(&secret.name).await?.is_some() => {
+                    server = on_server(&secret.name).0.into();
+                    let (state, why) = self.check_there(there, &secret).await;
+                    problem = why;
+                    state
+                }
                 Fields::Missing => VarState::MissingRecord,
                 Fields::Names(names) if names.contains(&secret.field) => VarState::Present,
                 Fields::Names(_) => VarState::MissingField,
             };
-            result.push(VarCheck { state, asks: self.asks_every_time(&secret.name).await, about: about.clone() });
+            result.push(VarCheck { state, asks: self.asks_every_time(&secret.name).await, about: about.clone(), server, problem });
         }
         Ok(result)
     }
@@ -571,6 +661,11 @@ impl Door {
     /// All records.
     pub async fn list(&self, order: &Order) -> Result<Vec<RecordInfo>> {
         self.call("list", order).await
+    }
+
+    /// The records of the servers of others, as far as these tell. Can take some seconds when one does not answer.
+    pub async fn list_servers(&self, order: &Order) -> Result<Vec<ServerRecords>> {
+        self.call("servers", order).await
     }
 
     /// The ask rules.

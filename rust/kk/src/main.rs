@@ -27,7 +27,7 @@ In a project folder (keyknock.env lists the variables the project may use):
   kk run [--why "<text>"] [--only NAME,NAME] [--as <client>] [--file keyknock.env] [--no-mask] -- <program> [args]
          Starts the program with the variables of keyknock.env. Secret values in its output become ***.
   kk vars [--as <client>] [--file keyknock.env]
-         Every variable: the record it comes from, set up here or missing, asks every time or not, its comment. No values.
+         Every variable: the record it comes from, set up here, on a server or missing, asks every time or not, its comment. No values.
 
 Records (every change waits for the owner's click in a KeyKnock window; --why "<text>" is shown there):
   kk set <company/service[#field]> [--from-env NAME] [--about "<text>"]
@@ -40,7 +40,7 @@ Records (every change waits for the owner's click in a KeyKnock window; --why "<
          A new token that nobody has to see or copy. KeyKnock makes a Claude token with 'claude setup-token' and the owner
          authorizes in the browser; other tokens the owner pastes into the window. It is stored, and then copied to the
          GitHub Actions secret, if you name a repository. You get the name of the record, not the token.
-  kk list                               All records with their field names and descriptions, no values.
+  kk list                               All records with their field names and descriptions, no values. Then the names on servers of others.
   kk describe <company/service> "<text>"
          What the record is and what for: which service, which account, what it may do. Shown in "kk list", in the question to the
          owner and on the OpenBao page (Metadata). Up to 512 bytes, never a secret value. An empty text removes it.
@@ -320,27 +320,36 @@ async fn vars(o: Options) -> Result<i32> {
     let mut checks = door()?.check(&order, &secrets).await?.into_iter();
 
     let mut rows = vec![];
-    let mut missing = vec![];
+    let (mut missing, mut missing_there) = (vec![], vec![]);
     for (line, secret) in variables {
         let Some(secret) = secret else {
             rows.push([line.key, "plain value in the file".into(), String::new(), line.comment]);
             continue;
         };
         let mut check = checks.next().ok_or(Error::State("KeyKnock did not check every variable".into()))?;
+        let server = &check.server;
         let state = match check.state {
-            VarState::Present if check.asks => "set up, asks every time",
-            VarState::Present => "set up",
-            VarState::MissingRecord => "MISSING record",
-            VarState::MissingField => "MISSING field",
-            VarState::NotAllowed => "NOT ALLOWED for this account",
-            VarState::OnServer if check.asks => "on a server, not known before it is read, asks every time",
-            VarState::OnServer => "on a server, not known before it is read",
+            VarState::Present if server.is_empty() => "set up".into(),
+            VarState::Present => format!("on the server {server}"),
+            VarState::MissingRecord if server.is_empty() => "MISSING record".into(),
+            VarState::MissingRecord => format!("MISSING record on the server {server}"),
+            VarState::MissingField if server.is_empty() => "MISSING field".into(),
+            VarState::MissingField => format!("MISSING field on the server {server}"),
+            VarState::NotAllowed if server.is_empty() => "NOT ALLOWED for this account".into(),
+            VarState::NotAllowed => format!("NOT ALLOWED by the server {server}"),
+            VarState::OnServer if check.problem.is_empty() => format!("on the server {server}, not known before it is read"),
+            VarState::OnServer => format!("NOT KNOWN, server {server}: {}", check.problem),
         };
-        let set = format!("  kk set {}", short_name(&secret));
-        if matches!(check.state, VarState::MissingRecord | VarState::MissingField) && !missing.contains(&set) {
-            missing.push(set);
+        let asks = check.asks && check.problem.is_empty() && matches!(check.state, VarState::Present | VarState::OnServer);
+        let state = if asks { state + ", asks every time" } else { state };
+        if matches!(check.state, VarState::MissingRecord | VarState::MissingField) {
+            // one made here would hide the one that is expected there
+            let (list, text) = if server.is_empty() { (&mut missing, format!("  kk set {}", short_name(&secret))) } else { (&mut missing_there, format!("  {}", short_name(&secret))) };
+            if !list.contains(&text) {
+                list.push(text);
+            }
         }
-        rows.push([line.key, short_name(&secret), state.into(), if line.comment.is_empty() { std::mem::take(&mut check.about) } else { line.comment }]);
+        rows.push([line.key, short_name(&secret), state, if line.comment.is_empty() { std::mem::take(&mut check.about) } else { line.comment }]);
     }
     say(format!("{}, account '{}':\n", std::path::absolute(&file)?.display(), order.client));
     let [a, b, c] = [0, 1, 2].map(|i| rows.iter().map(|r| r[i].chars().count()).max().unwrap_or_default());
@@ -350,8 +359,11 @@ async fn vars(o: Options) -> Result<i32> {
     if !missing.is_empty() {
         say(format!("\nAdd what is missing:\n{}", missing.join("\n")));
     }
+    if !missing_there.is_empty() {
+        say(format!("\nWho runs the server has to add there:\n{}", missing_there.join("\n")));
+    }
     say("\nStart programs with: kk run -- <program>");
-    Ok(if missing.is_empty() { 0 } else { 4 })
+    Ok(if missing.is_empty() && missing_there.is_empty() { 0 } else { 4 })
 }
 
 // ---- records, rules and clients --------------------------------------------------------------------
@@ -486,7 +498,9 @@ async fn new_token(o: Options) -> Result<i32> {
 async fn list(o: Options) -> Result<i32> {
     o.only(0, "usage: kk list [--as <client>]")?;
     let door = door()?;
-    let records = door.list(&order(&o, "kk list")).await?;
+    let order = order(&o, "kk list");
+    let records = door.list(&order).await?;
+    let here: HashSet<_> = records.iter().map(|r| r.name.clone()).collect();
     let rules = door.rules().await?;
     if records.is_empty() {
         say("No records yet: add one with  kk set <company/service#field>");
@@ -495,6 +509,18 @@ async fn list(o: Options) -> Result<i32> {
         say(format!("  {}   {}{}", r.name, r.fields.join(", "), if r.asks { "   (asks the owner)" } else { "" }));
         if !r.about.is_empty() {
             say(format!("      {}", r.about));
+        }
+    }
+    for at in door.list_servers(&order).await? {
+        say(format!("\nOn the server {}:", at.server));
+        for name in &at.names {
+            say(format!("  {name}{}", if here.contains(name) { "   (the one on this computer is used instead)" } else { "" }));
+        }
+        match (&*at.problem, at.is_more) {
+            ("", true) => say("  and more: the list is too long, or this login may not see all folders"),
+            ("", false) if at.names.is_empty() => say("  nothing"),
+            ("", false) => {}
+            (problem, _) => say(format!("  not known: {problem}")),
         }
     }
     say(match &*rules {

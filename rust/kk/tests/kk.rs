@@ -373,6 +373,35 @@ async fn a_program_gets_its_secrets_and_nobody_sees_them() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn says_what_is_on_a_server() {
+    if no_bao() {
+        return;
+    }
+    // the server of somebody else is the OpenBao of another KeyKnock
+    let (store, other) = tokio::join!(Store::new(5), Store::new(5));
+    let (host, there) = tokio::join!(store.start(), other.start());
+    let (page, page_there) = (store.page(&host).await, other.page(&there).await);
+    write(&page, "acme/mail", "fake-mail").await;
+    for record in ["acme/mail", "acme/jira"] {
+        write(&page_there, record, "fake-there").await;
+    }
+    let place = server::Place { address: other.settings.address(), mount: "secrets".into(), folder: "acme".into(), ..Default::default() };
+    let login = server::Login::Password { user: "default".into(), password: other.data.load_secret(&setup::client_secret("default")).unwrap() };
+    host.add_server("acme", place, login).await.unwrap();
+    let kk = projects(&store).await;
+    std::fs::write(kk.folder.join("s.env"), "MAIL=kk:acme/mail\nJIRA=kk:acme/jira\nUSER=kk:acme/jira#user\nWIKI=kk:acme/wiki\n").unwrap();
+
+    has(&kk.run(&["list"]).await, 0, &["  acme/mail   value\n", "On the server acme:\n  acme/jira\n  acme/mail   (the one on this computer is used instead)\n"]);
+    let output = kk.run(&["vars", "--file", "s.env"]).await;
+    has(&output, 4, &["set up\n", "on the server acme\n", "MISSING field on the server acme", "MISSING record on the server acme", "Who runs the server has to add there:\n  acme/jira#user\n  acme/wiki\n"]);
+    assert!(!output.text.contains("kk set"), "{}", output.text);
+    there.stop().await;
+    has(&kk.run(&["list"]).await, 0, &["  acme/mail   value\n", "On the server acme:\n  not known: the server is not reachable"]);
+    has(&kk.run(&["vars", "--file", "s.env"]).await, 0, &["set up\n", "NOT KNOWN, server acme: the server is not reachable"]);
+    host.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn changes_go_through_the_owner() {
     if no_bao() {
         return;
