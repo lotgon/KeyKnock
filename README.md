@@ -4,7 +4,7 @@
 
 ![Claude Code runs a command that needs a password, and KeyKnock asks the owner. First a Jira token: allowed, the script runs, and the token is shown as ***. Then the live database instead of test data: denied, nothing is started](docs/in-the-terminal.gif)
 
-*Drawn, not recorded: the question window is larger than the real one, and all names are made up.*
+*Drawn, not recorded: the question window is larger and simpler than the real one, and all names are made up.*
 
 KeyKnock is a small Windows tray app on top of [OpenBao](https://openbao.org), the open source secret store.
 OpenBao keeps the secrets and checks the rights. KeyKnock makes every access visible on your own computer:
@@ -29,9 +29,9 @@ OpenBao keeps the secrets and checks the rights. KeyKnock makes every access vis
 
 ## How it works
 
-![On the left what you see: a terminal, and KeyKnock's question. On the right what happens behind it: kk asks KeyKnock, KeyKnock looks into OpenBao, asks you, writes the history, and only then reads the value and gives it to kk. After a no the value is not read at all](docs/behind-the-question.gif)
+![On the left what you see: a terminal, and KeyKnock's question. On the right what happens behind it: kk asks KeyKnock, KeyKnock looks into OpenBao, asks you, writes the history, and only then reads the value and gives it to kk. Before each read OpenBao asks the audit hook of KeyKnock. After a no the value is not read at all, and a program that goes to OpenBao around kk is stopped by the hook](docs/behind-the-question.gif)
 
-*Drawn, not recorded; all names are made up.*
+*Drawn, not recorded; the question window is simpler than the real one, and all names are made up.*
 
 The same, also for a store on a server, as short animations: [docs/how-it-works.html](docs/how-it-works.html). GitHub shows only the source of this page, so download
 it and open it in a browser. The two with OpenBao on a server work too, but are new and tested only with servers on one computer.
