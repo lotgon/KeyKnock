@@ -340,7 +340,10 @@ pub struct AskToken {
     question: TokenQuestion,
     /// `None`: the owner said yes.
     reply: Option<keyknock_core::Reply<Option<TokenAnswer>>>,
-    record: String,
+    /// The company or the person whose token it is, the first part of the record's name. It may be empty.
+    from: String,
+    /// The rest of the name.
+    name: String,
     /// A token that is pasted.
     value: Zeroizing<String>,
     /// The name of the record, not the token.
@@ -362,11 +365,18 @@ impl AskToken {
     pub fn new(mut question: TokenQuestion, seconds: u64) -> AskToken {
         // the question itself keeps a closed one
         let reply = std::mem::replace(&mut question.reply, keyknock_core::Reply::new().0);
-        AskToken { record: question.wanted.record.clone(), question, reply: Some(reply), value: Default::default(), is_copied: false, problem: String::new(), details: Details::default(), clock: Clock::new(seconds) }
+        let (from, name) = question.wanted.record.split_once('/').unwrap_or(("", &question.wanted.record));
+        AskToken { from: from.into(), name: name.into(), question, reply: Some(reply), value: Default::default(), is_copied: false, problem: String::new(), details: Details::default(), clock: Clock::new(seconds) }
     }
 
     pub fn title(question: &TokenQuestion) -> String {
         format!("KeyKnock: {} asks for a new token", texts::app_name(&question.event.app))
+    }
+
+    /// The name of the record, as it is written everywhere else.
+    fn record(&self) -> String {
+        let (from, name) = (self.from.trim(), self.name.trim());
+        if from.is_empty() { name.into() } else { format!("{from}/{name}") }
     }
 
     fn ask(&mut self, ui: &mut Ui) -> bool {
@@ -381,13 +391,18 @@ impl AskToken {
         ui.add_space(4.0);
         // Enter in a field takes the focus away, and the next one would be for "Deny"
         let stay = |(edit, entered): (egui::Response, bool)| if entered { edit.request_focus() };
-        stay(look::wide_field(ui, "Save it as", &mut self.record, false));
-        let record = self.record.trim().parse::<SecretRef>();
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui(egui::vec2(180.0, 0.0), |ui| stay(look::wide_field(ui, "From (company or person)", &mut self.from, false)));
+            stay(look::wide_field(ui, "Name", &mut self.name, false));
+        });
+        let written = self.record();
+        let record = written.parse::<SecretRef>();
         let record = record.ok().filter(|record| record.place.as_deref().is_none_or(|place| place == SecretRef::HERE));
         match &record {
-            None => look::problem(ui, "A name is like claude/personal/oauthToken: letters, digits, \"-\", \"_\" and \".\", with \"/\" between. It is saved on this computer."),
-            Some(record) if q.records.contains(&record.name) => look::notable(ui, "There is such a record already. A new token replaces the old one in it."),
-            Some(_) => {}
+            None if self.name.trim().is_empty() => look::problem(ui, "The name is missing. \"From\" may stay empty."),
+            None => look::problem(ui, "Both are letters, digits, \"-\", \"_\" and \".\", such as acme and jira, or acme and jira/viewer. It is saved on this computer."),
+            Some(record) if q.records.contains(&record.name) => look::notable(ui, format!("There is a record {} already. A new token replaces the old one in it.", record.name)),
+            Some(_) => look::hint(ui, format!("It is saved as {written}.")),
         }
         if !q.wanted.about.is_empty() {
             let is_there = record.as_ref().is_some_and(|record| q.records.contains(&record.name));
@@ -445,7 +460,7 @@ impl AskToken {
             Some(_) => {}
         }
         closed(ui.ctx());
-        let answer = (chosen == Some(true)).then(|| TokenAnswer { record: self.record.trim().into(), value: Zeroizing::new(self.value.trim().into()) });
+        let answer = (chosen == Some(true)).then(|| TokenAnswer { record: written, value: Zeroizing::new(self.value.trim().into()) });
         let is_yes = answer.is_some();
         self.value = Default::default();
         self.reply.take().expect("not answered yet").send(answer);
@@ -509,7 +524,7 @@ impl AskToken {
             Stage::Browser => {
                 ui.heading("Authorize in your browser");
                 running(ui, "Waiting for you on Claude's page...");
-                ui.label(format!("Take the account that {} is for. KeyKnock gets the token by itself: there is nothing to copy.", self.record.trim()));
+                ui.label(format!("Take the account that {} is for. KeyKnock gets the token by itself: there is nothing to copy.", self.record()));
                 if button(ui, "Stop") {
                     self.question.stop.cancel();
                     return false;
