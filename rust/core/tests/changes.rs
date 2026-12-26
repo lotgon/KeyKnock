@@ -538,3 +538,9 @@ async fn a_record_says_what_it_is_for() {
     assert_eq!("Wiki, admin", about("acme/wiki").await);
     host.stop().await;
 }
+
+#[test]
+fn a_change_never_prints_its_value() {
+    let change = Change::Set { secret: "acme/jira#password".into(), value: Zeroizing::new("fake-value".into()) };
+    assert_eq!("[Set acme/jira#password]", format!("{:?}", [change]));
+}

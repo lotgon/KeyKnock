@@ -6,7 +6,8 @@ Why: KeyKnock is to run on Windows, Linux and macOS, and those parts change the 
 ## Rules
 
 - **Older files stay readable.** The store, the locks, the backups and `keyknock.env` are still in the formats of the C# version. Test files of older versions are in
-  `rust/core/tests/exchange` (made-up values) and stay there: a backup may be opened after years.
+  `rust/core/tests/exchange` (made-up values) and stay there: a backup may be opened after years. The other files of a store (`open.bin`, `backup.json`, `clients.json`) have no such test: the owner's
+  store was made by the C# version and opens every day.
 - **The C# version was removed on 2026-12-26**; the last commit with it is 948f53b. Below, "the C# version" only says where a difference comes from.
 - `unsafe` code only in the small modules that talk to the operating system.
 
