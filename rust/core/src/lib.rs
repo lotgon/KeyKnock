@@ -19,6 +19,7 @@ mod locks;
 pub mod log;
 mod new_token;
 mod output_mask;
+mod overview;
 mod permission;
 mod questions;
 mod readable_copy;
@@ -47,6 +48,7 @@ pub use keepass_file::{Entry as KeePassEntry, read as read_keepass_file, write a
 pub use locks::{KeyLock, StoreKey, StoreLocks, phrase};
 pub use new_token::{GitHubSecret, NewToken, Stage, TokenAnswer, TokenKind, TokenOutcome, TokenQuestion};
 pub use output_mask::OutputMask;
+pub use overview::{Overview, RecordUse, RecordView};
 pub use permission::{Permission, company};
 pub use questions::{Answer, ReadQuestion, Waits};
 pub use readable_copy::ReadableCopy;

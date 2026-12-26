@@ -4,9 +4,10 @@
 mod common;
 
 use crate::history::HistoryWindow;
-use crate::link::Link;
+use crate::link::{Link, Menu, Msg};
 use crate::phrase_pages::{PhrasePages, Step};
 use crate::question::{Ask, AskChange, AskToken};
+use crate::secrets::SecretsWindow;
 use crate::settings::{Page, SettingsWindow, Wanted};
 use crate::setup::{SetupWindow, UnlockWindow};
 use crate::{look, windows::Window};
@@ -601,6 +602,87 @@ async fn the_history_can_be_filtered() {
     *wanted.lock().unwrap() = Some("web/gitlab".into());
     screen.steps();
     assert!(screen.has("node.exe") && !screen.has("curl.exe"));
+    host.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_secrets_are_listed_with_what_became_of_them() {
+    if no_bao() {
+        return;
+    }
+    let store = Store::new(5).await;
+    store.owner.say(Answer::Always);
+    let host = store.start().await;
+    let page = store.page(&host).await;
+    for (record, about) in [("acme/gitlab", "Token of the build machine, reads packages"), ("acme/jira", "Reads the tickets of all projects"), ("web/hosting", ""), ("notes", "")] {
+        write(&page, record, "fake-value").await;
+        if !about.is_empty() {
+            page.post(&format!("secrets/metadata/{record}"), serde_json::json!({ "custom_metadata": { "description": about } })).await.unwrap();
+        }
+    }
+    std::fs::write(store.data.root().join("clients.json"), r#"{"default":["*"],"robot":["acme/git*"]}"#).unwrap();
+    let ago = |days, record: &str, app: &str| AccessEvent { time: (chrono::Local::now() - chrono::TimeDelta::days(days)).fixed_offset(), kind: AccessKind::Read, secret: record.into(), ..event(app) };
+    // the old lines come first, as in a history that grew by itself
+    let grown = std::fs::read(store.data.root().join("history.jsonl")).unwrap();
+    std::fs::remove_file(store.data.root().join("history.jsonl")).unwrap();
+    for e in [ago(45, "acme/jira", "node.exe"), ago(20, "acme/jira", "node.exe"), ago(3, "acme/gitlab", "python.exe"), AccessEvent { server: "work".into(), ..ago(1, "acme/gitlab", "other.exe") }] {
+        host.history.add(&e).unwrap();
+    }
+    std::io::Write::write_all(&mut std::fs::OpenOptions::new().append(true).open(store.data.root().join("history.jsonl")).unwrap(), &grown).unwrap();
+    let order = Order { client: "default".into(), ..Default::default() };
+    assert!(matches!(Door::new(&store.data).unwrap().read(&order, &["acme/jira".into()]).await, Ok(ReadOutcome::Values(_))));
+    let lines = all_lines(&host).len();
+
+    let (link, messages) = Link::new(egui::Context::default(), tokio::runtime::Handle::current());
+    let news = Arc::new(AtomicU64::new(0));
+    let mut screen = Screen::new(SecretsWindow::new(link, host.clone(), news.clone()));
+    screen.wait_for("Reads the tickets");
+    assert!(screen.has("Without a company") && screen.has("3 days ago") && screen.has("never") && screen.has("1 program"));
+
+    screen.press("acme/gitlab");
+    assert!(screen.has("by python.exe") && screen.has("once in 7 days, 1 in 30 days") && screen.has("robot"));
+    screen.press("web/hosting");
+    assert!(screen.has("never since") && screen.has("No description") && !screen.has("robot"));
+    screen.press("acme/jira");
+    assert!(screen.has("once in 7 days, 2 in 30 days") && screen.has(", always"));
+    assert!(!screen.has("fake-value"));
+    screen.press("History");
+    assert!(matches!(messages.try_recv(), Ok(Msg::History(filter)) if filter == "acme/jira"));
+    screen.press("Value...");
+    assert!(matches!(messages.try_recv(), Ok(Msg::Menu(Menu::Page))));
+
+    screen.0.get_by_role(egui::Role::TextInput).focus();
+    screen.0.run_steps(2);
+    screen.0.get_by_role(egui::Role::TextInput).type_text("BUILD");
+    screen.steps();
+    assert!(screen.has("acme/gitlab") && !screen.has("web/hosting"));
+
+    screen.0.key_combination_modifiers(egui::Modifiers::COMMAND, &[Key::A]);
+    screen.0.run_steps(2);
+    screen.key(Key::Delete);
+    screen.0.get_by_label("Not read in 30 days").click();
+    screen.steps();
+    assert!(screen.has("web/hosting") && !screen.has("acme/gitlab"));
+    screen.0.get_by_label("Not read in 30 days").click();
+    screen.steps();
+
+    // looking is no news, and a new record comes by itself
+    assert_eq!(lines, all_lines(&host).len());
+    write(&page, "acme/build-two", "fake-value").await;
+    news.fetch_add(1, Ordering::Relaxed);
+    screen.wait_for("acme/build-two");
+
+    // an ask rule is stronger than "always", not than "for an hour", and two permissions of one program are one program
+    page.post(setup::RULES_PATH, serde_json::json!({ "data": { "patterns": ["acme/jira"] } })).await.unwrap();
+    host.reload_rules().await.unwrap();
+    news.fetch_add(1, Ordering::Relaxed);
+    screen.wait_for("asks every time");
+    assert!(!screen.has("1 program"));
+    store.owner.say(Answer::CompanyForAnHour);
+    assert!(matches!(Door::new(&store.data).unwrap().read(&order, &["acme/jira".into()]).await, Ok(ReadOutcome::Values(_))));
+    screen.steps();
+    assert_eq!(2, host.permissions().len());
+    assert!(screen.has("1 program") && !screen.has("2 programs") && !screen.has("asks every time"));
     host.stop().await;
 }
 

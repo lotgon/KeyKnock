@@ -26,6 +26,7 @@ pub enum Msg {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Menu {
+    Secrets,
     History,
     Page,
     Permissions,
@@ -37,9 +38,10 @@ pub enum Menu {
 }
 
 impl Menu {
-    pub const ALL: [(Menu, &str); 6] = [
+    pub const ALL: [(Menu, &str); 7] = [
+        (Menu::Secrets, "Secrets"),
         (Menu::History, "History"),
-        (Menu::Page, "Secrets and rights (OpenBao page)"),
+        (Menu::Page, "Values and rights (OpenBao page)"),
         (Menu::Permissions, "Permissions..."),
         (Menu::Settings, "Settings..."),
         (Menu::Quiet, "Do not disturb"),

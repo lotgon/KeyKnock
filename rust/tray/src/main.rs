@@ -9,6 +9,7 @@ mod look;
 mod phrase_pages;
 mod question;
 mod quiet;
+mod secrets;
 mod servers_page;
 mod settings;
 mod setup;
@@ -217,6 +218,7 @@ impl App {
             Msg::Event(e) => {
                 self.news.fetch_add(1, Ordering::Relaxed);
                 self.windows.repaint(&self.link.ctx, Kind::History);
+                self.windows.repaint(&self.link.ctx, Kind::Secrets);
                 self.windows.repaint(&self.link.ctx, Kind::Settings);
                 // the question has its own window, and "allowed" is followed by the read itself
                 if !matches!(e.kind, AccessKind::Ask | AccessKind::AskChange | AccessKind::Allowed | AccessKind::AllowedByGrant | AccessKind::Backup) && !self.quiet.is_on() {
@@ -292,6 +294,12 @@ impl App {
                 self.show_state();
             }
             // the rest needs a running KeyKnock
+            Menu::Secrets => {
+                if let Some(host) = self.host.clone() {
+                    let (link, news) = (self.link.clone(), self.news.clone());
+                    self.windows.show(&ctx, Kind::Secrets, "KeyKnock: secrets", [1100.0, 600.0], || Box::new(secrets::SecretsWindow::new(link, host, news)));
+                }
+            }
             Menu::History => {
                 if let Some(host) = self.host.clone() {
                     let (news, filter) = (self.news.clone(), self.filter.clone());

@@ -154,6 +154,7 @@ kk run --why "weekly report" -- python report.py   # the program gets the variab
 - Adding or changing records, rules and clients needs no password: KeyKnock shows a window with the
   list of changes (names, never values) and makes them after you click Allow. `--why "<text>"` tells
   you there what it is for. No program has the right to write to the store itself.
+- **Secrets** in the tray menu lists all records with their descriptions: who read each one last, how often, and which programs read it without a question. No values there.
 - There is deliberately no command that prints a secret. You can see values on the OpenBao page (tray
   menu), which opens without a login.
 

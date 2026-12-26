@@ -247,13 +247,14 @@ A copy with `unins000.exe` beside it is an installed one: it starts with Windows
 | `recovery.rs` | gives up the owner password, a new phrase, the link to the OpenBao page |
 | `backup_file.rs`, `backups.rs` | the backup file; schedule, writing, check, thinning out, restore |
 | `readable_copy.rs`, `keepass_file.rs` | which record becomes which KeePass entry; writes a KeePass file (KDBX 4.0), and reads its own back as a check |
+| `overview.rs` | the records with what the history knows about each, for the secrets window; no values |
 | `access_event.rs`, `history.rs`, `log.rs` | audit record → `AccessEvent` and its `AccessKind`; `history.jsonl`; `keyknock.log` |
 | `setup.rs` | first setup, restore into an empty place, accounts and policies, records, fields, ask rules, descriptions |
 | `record.rs`, `env_file.rs`, `output_mask.rs` | `SecretRef` (`company/service#field`, default field `value`); `.env` and `keyknock.env`, "looks like a secret"; `***` in the output |
 | **`rust/kk/src/`** | `main.rs` the commands, `child.rs` the program that gets the secrets, `import.rs`, `typed.rs` hidden input |
 | **`rust/tray/src/`** | the program `KeyKnock.exe` |
 | `main.rs`, `windows.rs`, `link.rs` | the program and its menu; the open windows; the way between windows and background |
-| `question.rs`, `corner.rs`, `history.rs` | the questions (`Ask`, `AskChange`, `AskToken`); the corner window; the history |
+| `question.rs`, `corner.rs`, `history.rs`, `secrets.rs` | the questions (`Ask`, `AskChange`, `AskToken`); the corner window; the history; the list of secrets |
 | `setup.rs`, `settings.rs`, `servers_page.rs`, `phrase_pages.rs` | the first setup and a store that does not open; the settings and their pages |
 | `quiet.rs`, `system.rs`, `icon.rs`, `look.rs`, `texts.rs` | do not disturb; calls of the desktop (autostart, taskbar, full screen); the icon; the look; words for programs and events |
 | `rust/*/tests`, `rust/tray/src/tests.rs` | tests; those that need a real OpenBao use `KEYKNOCK_BAO` |
@@ -290,5 +291,8 @@ The details and why they are so: [rust.md](rust.md), "Tray and windows".
 - **Corner window**: bottom right, on top, never takes the focus, up to 5 rows, hides after 10 seconds. A row: the record, then account, what happened, program and
   the last part of the folder, and why nobody was asked. Colours: green read or allowed, amber ask or change, red denied or refused.
 - **Question window**: lower right, on top, without the focus; waits until it is answered. Who asks, the question, the reason, Deny and Allow, the rest behind "Details".
+- **Secrets window** (issue 7): the records by company with description, last read and how many programs read without asking; a filter, "Not read in 30 days". Beside
+  the chosen one: fields, who read it last and how often, the last change of the value, who may read it without a question, restricted accounts. It asks OpenBao for names
+  and descriptions only (`overview.rs`), so opening it adds no line to the history; the values stay on the OpenBao page. Records on servers of others are not in it.
 - **History window**: newest first, with a filter.
 - All texts are in English. There is no localization.
