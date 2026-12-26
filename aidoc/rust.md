@@ -134,6 +134,11 @@ For stage 6, found by reading eframe, and one trap found by the checks on GitHub
 
 - **Trap:** the library of the icon (ksni) switches zbus to tokio for the whole program, and then the library of the keyring panics on a thread of tokio. The core asks
   the keyring on a thread of its own.
+- **macOS: `kk` can not read the key silently.** The Keychain gives an entry only to the program that made it (KeyKnock, or `kk setup`). For any other one macOS asks the
+  user, and the program waits as long as that takes. This is why three tests of `kk` never ended on GitHub, seen in the stack of the waiting test on 2026-12-26. Now the
+  tests of `kk` put a made-up key there that is open to every program (`share_key`), in a Keychain made for the tests (`rust.yml`): in the one of the login on GitHub
+  such an entry was still asked about. The program itself is unchanged. For stage 6 it has to be decided: one signature
+  for both programs (an Apple developer account, paid), one program that is also `kk`, or `kk` that needs no key and only talks to KeyKnock.
 - **macOS: an idle KeyKnock would show no question.** The hidden main window counts as covered, and eframe then runs `logic` but opens no windows. Try
   `ViewportCommand::RequestPaintWhileHidden`. Wayland may do the same.
 - Linux without a tray (plain GNOME): the settings open at the start, but once they are closed there is no menu and no Exit.
