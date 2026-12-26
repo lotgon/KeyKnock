@@ -39,12 +39,13 @@ OpenBao, the store of the passwords, can be in two places. In both `kk` and KeyK
 
 ![The same two screens. The OpenBao on this computer keeps only the login to the server. KeyKnock logs in there, asks you, reads the value over HTTPS, writes the history and gives the value to kk. After a no the server is not asked for the value](docs/behind-the-question-server.gif)
 
-This is new: tested with a server on another computer, not yet with one that somebody else runs.
+This works, but gets no new functions for now. It was tested with a server on another computer, not with one that somebody else runs.
 
 - Which server is meant, stands before the `@`: `kk:work@acme/jira` is the record `acme/jira` on the server you called `work`. `my@` is this computer.
 - It makes no difference whether you run the server or the administrator of your company does. KeyKnock only reads there. Who runs the server opens it after a restart
   (unseal), makes its backups and says what your login may read. When the server gives nothing, KeyKnock tells you why.
-- On a server KeyKnock sees only what goes through `kk`: its audit hook is only in the OpenBao on this computer.
+- On a server KeyKnock sees only what goes through `kk`: its audit hook is only in the OpenBao on this computer. Whoever has a login to the server can read there without
+  KeyKnock's question. For one person on one computer the OpenBao on this computer is the safer place.
 
 *The animations are drawn, not recorded; the question window is simpler than the real one, and all names are made up.*
 
