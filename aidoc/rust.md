@@ -144,7 +144,7 @@ For stage 6, found by reading eframe, and one trap found by the checks on GitHub
 - Linux without a tray (plain GNOME): the settings open at the start, but once they are closed there is no menu and no Exit.
 
 Known: egui keeps the typed text of a field for Ctrl+Z, also after the window is closed; `look::forget` takes it away for every field, but freed memory is not wiped.
-eframe does not run a minimized window, so windows that KeyKnock waits for can not be minimized. egui draws with OpenGL 2 or newer. On a Windows without it (some virtual machines and remote desktops; in Windows Sandbox it failed once, three minutes after the start, and worked later) KeyKnock starts a second time with DirectX 12, which needs no graphics card (`with_directx` in `main.rs`, since 2026-12-27); `KEYKNOCK_DRAW=directx` takes it at once. It is not the first choice because it takes more memory. On Linux and macOS KeyKnock says so and does not start.
+eframe does not run a minimized window, so windows that KeyKnock waits for can not be minimized. egui draws with OpenGL 2 or newer. On a Windows without it (some virtual machines and remote desktops; in Windows Sandbox it failed once, three minutes after the start, and worked later) KeyKnock starts itself again with DirectX 12, which needs no graphics card (`with_directx` in `main.rs`, since 2026-12-27); `KEYKNOCK_DRAW=directx` takes it at once. It is not the first choice because it takes about 250 MB of memory instead of 60. With both built in, eframe itself would choose wgpu: `main.rs` names the renderer. On Linux and macOS KeyKnock says so and does not start.
 
 ### What was learned about egui
 
