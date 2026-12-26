@@ -683,6 +683,14 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     screen.steps();
     assert_eq!(2, host.permissions().len());
     assert!(screen.has("1 program") && !screen.has("2 programs") && !screen.has("asks every time"));
+
+    // a problem that is over goes away by itself
+    let clients = store.data.root().join("clients.json");
+    std::fs::write(&clients, "broken").unwrap();
+    let mut screen = Screen::new(SecretsWindow::new(Link::new(egui::Context::default(), tokio::runtime::Handle::current()).0, host.clone(), news));
+    screen.wait_for("It failed");
+    std::fs::write(&clients, "{}").unwrap();
+    screen.wait_for("acme/build-two");
     host.stop().await;
 }
 

@@ -25,7 +25,7 @@ OpenBao keeps the secrets and checks the rights. KeyKnock makes every access vis
   values in its output with `***`.
 
 > **Status: early.** It works on made-up data and has tests against a real OpenBao, but it is not
-> audited and has no release yet. Do not make it the only copy of your passwords.
+> audited, and the installer is not signed. Do not make it the only copy of your passwords.
 
 ## How it works
 
@@ -99,7 +99,7 @@ what KeyKnock asks. The agent does the rest and never sees the phrase or a value
 **By hand.**
 
 1. Download `KeyKnock-Setup-<version>.exe` from the [releases](https://github.com/lotgon/KeyKnock/releases) and run it. OpenBao is in it. It is not signed yet, so Windows
-   may warn about an unknown publisher; `Get-FileHash <file>` has to give the number in the `.sha256` file beside it. There is no release yet? Build it, see below.
+   may warn about an unknown publisher; `Get-FileHash <file>` has to give the number in the `.sha256` file beside it.
 2. KeyKnock starts and opens its setup window: write down the **recovery phrase**, five words, on paper and in a password manager you can open without this computer.
    It brings the whole store back from a backup. There is no password: KeyKnock opens by itself after you log in to Windows.
 3. A key icon appears near the clock. Windows 11 may hide it: in Settings > Personalization > Taskbar > Other system tray icons, switch KeyKnock on (the setup window
@@ -154,7 +154,7 @@ kk run --why "weekly report" -- python report.py   # the program gets the variab
 - Adding or changing records, rules and clients needs no password: KeyKnock shows a window with the
   list of changes (names, never values) and makes them after you click Allow. `--why "<text>"` tells
   you there what it is for. No program has the right to write to the store itself.
-- **Secrets** in the tray menu lists all records with their descriptions: who read each one last, how often, and which programs read it without a question. No values there.
+- **Secrets** in the tray menu lists all records with their descriptions: who read each one last, how often, and which programs may read it without a question. No values there.
 - There is deliberately no command that prints a secret. You can see values on the OpenBao page (tray
   menu), which opens without a login.
 
