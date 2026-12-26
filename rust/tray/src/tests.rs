@@ -503,6 +503,8 @@ async fn a_server_is_added_checked_changed_and_removed() {
     assert!(screen.has("Without https only for a server on this computer"));
     screen.fill("Mount", "nothing");
     screen.fill("User", "default");
+    screen.press("Save and check");
+    screen.wait_for("the password is missing");
     screen.fill_hidden("Password", &password);
     screen.press("Save and check");
     screen.wait_for("does not say that it may read anything at this mount");
@@ -516,6 +518,24 @@ async fn a_server_is_added_checked_changed_and_removed() {
     assert!(screen.has(&format!("{}, secrets, user default", other.settings.address())));
     screen.press("Check acme");
     screen.wait_for("The login to acme works as default.");
+
+    // which certificate is chosen
+    screen.press("Change acme");
+    assert!(screen.has("Trusts the certificates that this computer trusts.") && !screen.has("valid until"));
+    screen.press("Cancel");
+    let info = host.servers().await.unwrap().remove(0).unwrap();
+    let ca = Some(include_str!("testdata/acme-ca.pem").to_owned());
+    host.change_server("acme", server::Place { ca, ..info.place.clone() }, None).await.unwrap();
+    screen.press("General");
+    screen.press("Servers");
+    screen.wait_for("Check acme");
+    screen.press("Change acme");
+    assert!(screen.has("Trusts only the certificates of this CA:") && screen.has("Acme CA, valid until 2126-"));
+    assert!(screen.has("SHA-256 "));
+    screen.press("No CA file");
+    assert!(!screen.has("Acme CA"));
+    screen.press("Cancel");
+    host.change_server("acme", info.place, None).await.unwrap();
 
     // where names without a place are read
     assert!(screen.has("this computer"));

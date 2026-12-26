@@ -2,8 +2,9 @@
 
 use crate::settings::{Doing, Page, SettingsWindow};
 use crate::look;
+use chrono::Utc;
 use eframe::egui::{self, Ui};
-use keyknock_core::server::{Login, Place};
+use keyknock_core::server::{Login, Place, ca_certificates};
 use keyknock_core::{Host, Result, ServerInfo};
 use std::sync::Arc;
 use zeroize::Zeroizing;
@@ -210,12 +211,27 @@ impl SettingsWindow {
                 look::hint(ui, "Empty: the one that is saved stays. Another address needs it once more.");
             }
             ui.horizontal(|ui| {
-                ui.label(if form.ca.is_some() { "Trusts only the certificates of your CA file." } else { "Trusts the certificates that this computer trusts." });
-                browse = ui.button("CA file...").clicked();
+                ui.label(if form.ca.is_some() { "Trusts only the certificates of this CA:" } else { "Trusts the certificates that this computer trusts." });
+                browse = ui.button(if form.ca.is_some() { "Another CA file..." } else { "CA file..." }).clicked();
                 if form.ca.is_some() && ui.button("No CA file").clicked() {
                     form.ca = None;
                 }
             });
+            match form.ca.as_deref().map(ca_certificates) {
+                None => look::hint(ui, "A server with a certificate of its own, such as one at home, needs the file of the CA that signed it."),
+                Some(Err(x)) => look::problem(ui, x.to_string()),
+                Some(Ok(all)) => {
+                    for ca in all {
+                        let until = ca.until.format("%Y-%m-%d");
+                        if ca.until < Utc::now() {
+                            look::problem(ui, format!("{}: expired on {until}", ca.name));
+                        } else {
+                            ui.label(look::bold(format!("{}, valid until {until}", ca.name)));
+                        }
+                        look::hint(ui, format!("SHA-256 {}", ca.fingerprint));
+                    }
+                }
+            }
         });
         if pressed == Some(1) {
             return self.go(Page::Servers);

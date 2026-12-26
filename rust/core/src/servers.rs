@@ -87,11 +87,13 @@ impl Login {
             Login::Token(token) => Login::Token(Zeroizing::new(token.trim().into())),
             Login::Password { user, password } => Login::Password { user: user.trim().into(), password },
         };
-        let is_missing = match &login {
-            Login::Token(token) => token.is_empty(),
-            Login::Password { user, password } => user.is_empty() || password.is_empty(),
+        let missing = match &login {
+            Login::Token(token) if token.is_empty() => "token",
+            Login::Password { user, .. } if user.is_empty() => "user",
+            Login::Password { password, .. } if password.is_empty() => "password",
+            _ => return Ok(login),
         };
-        if is_missing { Err(Error::BadInput("the login is missing: a token, or a user and a password".into())) } else { Ok(login) }
+        Err(Error::BadInput(format!("the {missing} is missing: the one that the server knows")))
     }
 }
 
