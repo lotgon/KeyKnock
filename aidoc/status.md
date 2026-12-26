@@ -73,7 +73,7 @@ and dark; the program itself on made-up data. "Do not disturb" is new and only i
 - `kk set` of a new record writes a `NotFound` line by `owner` before the `Write` line (issue 3).
 - OpenBao can hang when its database file grows (see `openbao-notes.md`); avoided up to 64 MB.
 - A program that runs inside a go-between only, such as an agent that is a Node script started from a terminal, is taken for the terminal.
-- The setup and a restore stop with a clear message when a port is taken, but do not take another port (issue 9).
+- A restore stops with a clear message when a port is taken; a new store takes another port by itself.
 - If OpenBao does not start again after a recovery that set the new password, the window says "It failed" although the
   password is new (seen in the code, never happened).
 - `kk` may crash with an unhandled exception when OpenBao does not answer.
