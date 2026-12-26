@@ -69,11 +69,10 @@ fn picture() -> IconData {
     IconData { rgba: icon::picture(icon::Look::Usual), width: icon::SIZE, height: icon::SIZE }
 }
 
-/// In the middle of the screen.
-fn place(builder: ViewportBuilder, size: Vec2) -> ViewportBuilder {
-    let Some(area) = system::work_area() else { return builder };
-    let place = Rect::from_center_size(area.center(), size).min;
-    builder.with_inner_size(size).with_position(place.max(area.min))
+/// In the middle of the screen, and never larger than it: the buttons are at the bottom, and the text above them scrolls.
+fn place(area: Rect, size: Vec2) -> Rect {
+    let size = size.min(area.size() - Vec2::new(0.0, TITLE_BAR));
+    Rect::from_min_size(Rect::from_center_size(area.center(), size + Vec2::new(0.0, TITLE_BAR)).min, size)
 }
 
 const QUESTION: Vec2 = Vec2::new(500.0, 320.0);
@@ -115,7 +114,9 @@ impl Windows {
         let builder = if kind == Kind::History { builder.with_min_inner_size([500.0, 200.0]) } else { builder.with_resizable(false).with_maximize_button(false) };
         // egui does not run a minimized window, and KeyKnock waits for what these say
         let builder = builder.with_minimize_button(matches!(kind, Kind::History | Kind::Settings));
-        self.add(kind, place(builder, size.into()), make(), matches!(kind, Kind::Message | Kind::Failed), String::new());
+        let place = system::work_area().map(|area| place(area, size.into()));
+        let builder = if let Some(place) = place { builder.with_inner_size(place.size()).with_position(place.min) } else { builder };
+        self.add(kind, builder, make(), matches!(kind, Kind::Message | Kind::Failed), String::new());
     }
 
     /// A question comes up in the corner, on top of everything, but the keys that the owner is typing go on to their program.
@@ -261,6 +262,16 @@ pub fn corner_builder(size: Vec2, beside: bool) -> ViewportBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_fits_on_a_small_screen_with_its_buttons() {
+        for (width, height) in [(1920.0, 1040.0), (1093.0, 574.0), (640.0, 480.0)] {
+            let area = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(width, height));
+            let window = place(area, Vec2::new(800.0, 620.0));
+            assert!(area.contains(window.min) && area.contains(window.max + Vec2::new(0.0, TITLE_BAR)), "{area:?} {window:?}");
+        }
+        assert_eq!(Vec2::new(800.0, 620.0), place(Rect::from_min_size(Pos2::ZERO, Vec2::new(1920.0, 1040.0)), Vec2::new(800.0, 620.0)).size());
+    }
 
     #[test]
     fn questions_stand_in_the_corner_and_do_not_cover_each_other() {
