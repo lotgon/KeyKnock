@@ -54,6 +54,17 @@ jobs:
         with:
           name: installer
           path: installer/output/
+      # these computers have no graphics; Mesa draws with the processor, and Windows finds it like the driver of a graphics card
+      - name: OpenGL
+        run: |
+          mkdir "$RUNNER_TEMP/mesa" && cd "$RUNNER_TEMP/mesa"
+          curl -fsSL --retry 5 --retry-all-errors -o mesa.7z https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z
+          echo "13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c  mesa.7z" | sha256sum -c
+          7z e -bd -y mesa.7z x64/libgallium_wgl.dll x64/dxil.dll > /dev/null
+          cp *.dll /c/Windows/System32/
+          key='HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\OpenGLDrivers\MSOGL'
+          MSYS_NO_PATHCONV=1 reg add "$key" /v DLL /t REG_SZ /d libgallium_wgl.dll /f
+          for name in DriverVersion Flags Version; do MSYS_NO_PATHCONV=1 reg add "$key" /v $name /t REG_DWORD /d $([ $name = Version ] && echo 2 || echo 1) /f; done
       - name: Try it
         shell: pwsh
         run: installer\test.ps1 -Setup (Get-Item installer\output\*.exe) -Files "$PWD\files"

@@ -6,8 +6,38 @@ agent that knows nothing about KeyKnock:
 > Make a Claude token for reviews of pull requests with KeyKnock, save it as `claude/personal/oauthToken` and put it into the
 > secrets of this repository. How: run `<folder of KeyKnock>/kk help`.
 
-On a computer without KeyKnock give a link to this page instead. KeyKnock has to be installed there first (see the
-[README](../README.md)), and every computer has a store of its own.
+On a computer without KeyKnock give a link to this page instead. Every computer has a store of its own.
+
+## Install KeyKnock, and move a project to it
+
+For Windows 10 or 11. Is it there already? `kk status`, or `& "$env:ProgramFiles\KeyKnock\kk.exe" status`.
+
+**Never:** type, choose or ask for the recovery phrase, also not in the chat; run `kk setup` yourself; press a button in a window of KeyKnock or of the
+administrator prompt; print a value or a `.env` file; go around a refusal.
+
+1. Download the installer and its checksum from the newest [release](https://github.com/lotgon/KeyKnock/releases) into a new empty folder, and compare them:
+
+   ```powershell
+   gh release download --repo lotgon/KeyKnock --pattern "KeyKnock-Setup-*"     # or the two files from the page
+   $setup = Get-Item KeyKnock-Setup-*.exe
+   (Get-FileHash $setup).Hash -eq (Get-Content "$setup.sha256").Split()[0]      # has to be True, otherwise stop
+   ```
+
+   There is no release? Tell the user; the [README](../README.md#install) says how to build it.
+2. Tell the user that Windows now asks for an administrator, and that it names an unknown publisher because KeyKnock is not signed yet. Then:
+
+   ```powershell
+   $p = Start-Process $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=`"$PWD\setup.log`"" -Wait -PassThru; $p.ExitCode
+   ```
+
+   0: installed, and KeyKnock starts. 7: nothing was changed, `setup.log` says why. When the user clicked No, stop.
+3. KeyKnock shows its setup window. Tell the user: "Write down the five words of the recovery phrase on paper and type them in that window, not here."
+   Wait until `& "$env:ProgramFiles\KeyKnock\kk.exe" status` ends with 0. Your own terminal does not know `kk` yet, so use the whole path; a new one does.
+4. Move the project, in its folder. `kk import .env --to <company or person>` writes `keyknock.env` with the names of the records, and stores the values without
+   showing them; the user allows it in a window. Commands that start the project's programs become `kk run -- <program>`. Put the text below into the project's
+   `CLAUDE.md` or `AGENTS.md`. More about it: [from-env-files.md](from-env-files.md).
+5. `kk vars` has to show every variable as set up, and the project has to work through `kk run`. The old `.env` is deleted only when the user says so.
+6. Remind the user of the backups: "Settings..." in the menu of the key icon, page Backups.
 
 ## A new token, for example for reviews on GitHub
 

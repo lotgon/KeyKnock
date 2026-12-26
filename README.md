@@ -87,21 +87,30 @@ KeyKnock starts `bao.exe` itself, listens on `127.0.0.1` only, and keeps everyth
 
 ## Install
 
-Needs Windows 10 or 11, and [Rust](https://rustup.rs) to build.
+Needs Windows 10 or 11 (64 bit).
 
-1. Download OpenBao for Windows from its [releases](https://github.com/openbao/openbao/releases)
-   and [verify the signature](https://openbao.org/docs/install/). KeyKnock is tested with 2.7.4.
-2. Build:
-   ```powershell
-   git clone https://github.com/lotgon/KeyKnock; cd KeyKnock
-   cargo build --release --locked --manifest-path rust/Cargo.toml
-   ```
-3. Put `KeyKnock.exe` and `kk.exe` from `rust\target\release\` and `bao.exe` into one folder that stays, and start `KeyKnock.exe`. The first time it opens the setup
-   window: write down the **recovery phrase**, five words, on paper and in a password manager you can open without this computer. (`kk setup` does the same in a terminal.)
+**With an AI agent.** Tell it:
+
+> Install KeyKnock and move this project to it, as https://github.com/lotgon/KeyKnock/blob/main/docs/for-ai-agents.md says.
+
+You click Yes in the administrator prompt of Windows, write down the recovery phrase in the window of KeyKnock, and later allow or deny
+what KeyKnock asks. The agent does the rest and never sees the phrase or a value.
+
+**By hand.**
+
+1. Download `KeyKnock-Setup-<version>.exe` from the [releases](https://github.com/lotgon/KeyKnock/releases) and run it. OpenBao is in it. It is not signed yet, so Windows
+   may warn about an unknown publisher; `Get-FileHash <file>` has to give the number in the `.sha256` file beside it. There is no release yet? Build it, see below.
+2. KeyKnock starts and opens its setup window: write down the **recovery phrase**, five words, on paper and in a password manager you can open without this computer.
    It brings the whole store back from a backup. There is no password: KeyKnock opens by itself after you log in to Windows.
-4. A key icon appears near the clock; "Start KeyKnock with Windows" is in its menu under "Settings...". Windows 11 may hide it: in
-   Settings > Personalization > Taskbar > Other system tray icons, switch KeyKnock on (the setup window
-   has a button for that page).
+3. A key icon appears near the clock. Windows 11 may hide it: in Settings > Personalization > Taskbar > Other system tray icons, switch KeyKnock on (the setup window
+   has a button for that page). Then open a new terminal: `kk` is in the `PATH`.
+
+The programs go into `C:\Program Files\KeyKnock`, where only an administrator can replace them. A newer installer updates them; KeyKnock closes and starts
+again by itself. Uninstalling leaves your store (`%USERPROFILE%\.keyknock`) and the backups where they are.
+
+**From the sources**, with [Rust](https://rustup.rs): `git clone https://github.com/lotgon/KeyKnock; cd KeyKnock; cargo build --release --locked --manifest-path rust/Cargo.toml`.
+Put `KeyKnock.exe` and `kk.exe` from `rust\target\release\` into one folder that stays, with `bao.exe` from the [releases of OpenBao](https://github.com/openbao/openbao/releases)
+([verify the signature](https://openbao.org/docs/install/); KeyKnock is tested with 2.7.4), and start `KeyKnock.exe`. "Start KeyKnock with Windows" is in its settings.
 
 ## Use
 
