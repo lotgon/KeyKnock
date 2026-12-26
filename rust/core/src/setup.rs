@@ -519,9 +519,8 @@ mod tests {
 
     #[test]
     fn a_new_store_goes_around_a_port_in_use() {
-        let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = taken.local_addr().unwrap().port();
-        let mut settings = Settings { port, hook_port: port.wrapping_add(2), ..Settings::default() };
+        let (port, _taken) = (20000..).find_map(|port| Some((port, TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok()?))).unwrap();
+        let mut settings = Settings { port, hook_port: port + 2, ..Settings::default() };
         choose_ports(&mut settings);
         assert_ne!(port, settings.port);
         assert_eq!(settings.port + 2, settings.hook_port);
