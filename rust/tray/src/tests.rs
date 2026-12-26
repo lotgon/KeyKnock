@@ -671,6 +671,18 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     write(&page, "acme/build-two", "fake-value").await;
     news.fetch_add(1, Ordering::Relaxed);
     screen.wait_for("acme/build-two");
+
+    // an ask rule is stronger than "always", not than "for an hour", and two permissions of one program are one program
+    page.post(setup::RULES_PATH, serde_json::json!({ "data": { "patterns": ["acme/jira"] } })).await.unwrap();
+    host.reload_rules().await.unwrap();
+    news.fetch_add(1, Ordering::Relaxed);
+    screen.wait_for("asks every time");
+    assert!(!screen.has("1 program"));
+    store.owner.say(Answer::CompanyForAnHour);
+    assert!(matches!(Door::new(&store.data).unwrap().read(&order, &["acme/jira".into()]).await, Ok(ReadOutcome::Values(_))));
+    screen.steps();
+    assert_eq!(2, host.permissions().len());
+    assert!(screen.has("1 program") && !screen.has("2 programs") && !screen.has("asks every time"));
     host.stop().await;
 }
 

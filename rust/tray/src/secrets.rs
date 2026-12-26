@@ -6,7 +6,8 @@ use crate::{look, windows::Window};
 use chrono::{DateTime, FixedOffset, Local};
 use eframe::egui::{self, RichText, TextEdit, Ui};
 use egui_extras::{Column, TableBuilder};
-use keyknock_core::{AccessEvent, Host, Overview, Permission, RecordView, matches};
+use keyknock_core::{AccessEvent, Host, Overview, Permission, RecordInfo, RecordView, matches};
+use std::collections::BTreeSet;
 use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
 use std::time::{Duration, Instant};
 
@@ -103,8 +104,8 @@ impl SecretsWindow {
                         Some(e) => ui.label(day(e.time)),
                         None => ui.label(RichText::new("never").weak()),
                     });
-                    row.col(|ui| _ = match permissions.iter().filter(|p| is_about(p, name)).count() {
-                        _ if r.info.asks => ui.label(RichText::new("asks every time").color(look::color(ui, Tone::Notable))),
+                    row.col(|ui| _ = match programs(&may_read(permissions, &r.info)) {
+                        0 if r.info.asks => ui.label(RichText::new("asks every time").color(look::color(ui, Tone::Notable))),
                         0 => ui.label(RichText::new("nobody").weak()),
                         1 => ui.label("1 program"),
                         n => ui.label(format!("{n} programs")),
@@ -152,14 +153,14 @@ impl SecretsWindow {
 
             title(ui, "May read it without a question");
             if r.info.asks {
-                look::notable(ui, "An ask rule holds: you are asked every time.");
+                look::notable(ui, "An ask rule holds: you are asked every time, unless you allowed it for an hour.");
             }
-            let programs: Vec<_> = permissions.iter().filter(|p| is_about(p, &r.info.name) && !(r.info.asks && p.until.is_none())).collect();
-            for p in &programs {
+            let allowed = may_read(permissions, &r.info);
+            for p in &allowed {
                 let until = p.until.map_or("always".into(), |u| format!("until {}", u.with_timezone(&Local).format("%H:%M")));
                 look::one_line(ui, format!("{}, {until}", texts::app_name(&p.app))).on_hover_text(&p.app);
             }
-            if programs.is_empty() && !r.info.asks {
+            if allowed.is_empty() && !r.info.asks {
                 ui.label("nobody");
             }
             if !permissions.is_empty() && ui.link("Permissions...").clicked() {
@@ -184,8 +185,15 @@ enum Row<'a> {
     Record(&'a RecordView, String),
 }
 
-fn is_about(p: &Permission, record: &str) -> bool {
-    p.server.is_empty() && if p.until.is_some() { matches(&p.record, record) } else { p.record == record }
+/// The permissions that let a read of this record pass now. An ask rule is stronger than "always", not than "for an hour".
+fn may_read<'a>(permissions: &'a [Permission], r: &RecordInfo) -> Vec<&'a Permission> {
+    let is_about = |p: &&Permission| p.server.is_empty() && if p.until.is_some() { matches(&p.record, &r.name) } else { !r.asks && p.record == r.name };
+    permissions.iter().filter(is_about).collect()
+}
+
+/// One program may have several permissions.
+fn programs(permissions: &[&Permission]) -> usize {
+    permissions.iter().map(|p| &p.app).collect::<BTreeSet<_>>().len()
 }
 
 fn title(ui: &mut Ui, text: &str) {
