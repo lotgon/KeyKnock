@@ -68,7 +68,7 @@ Accounts: kk uses the account "default", which may read every record. A restrict
          secrets are gone; the history stays.
 
   kk setup [--bao <path to OpenBao's program>] [--port 8200]    First setup. KeyKnock itself must not be running.
-  kk status
+  kk status                             Ends with 0 when KeyKnock is ready, and with 1 when it is not set up or does not run.
 
 Exit codes: 2 wrong use, 3 KeyKnock, OpenBao or a server can not do it now, 4 a variable or record has no value here or on its server, 5 refused or no answer.
 "kk run" gives back the exit code of the program.
@@ -687,7 +687,11 @@ async fn status(o: Options) -> Result<i32> {
     let data = DataFolder::usual()?;
     say(format!("Data folder: {}", data.root().display()));
     if !data.is_set_up() {
-        say("Not set up: the owner starts KeyKnock and finishes its setup window (or runs 'kk setup' in a terminal of their own)");
+        say(match data.is_in_use() {
+            true => "Not set up. KeyKnock is running: its setup window waits for the owner.",
+            false => "Not set up, and KeyKnock is not running: the owner starts it and finishes its setup window (or runs 'kk setup' in a terminal of their own).",
+        });
+        say(format!("No window on the screen? KeyKnock's log says why: {}", data.app_log_file().display()));
         return Ok(1);
     }
     let rules = match Door::new(&data) {

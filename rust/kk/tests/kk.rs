@@ -178,8 +178,14 @@ async fn wrong_use_does_nothing() {
     has(&kk.run(&["new", "token", "acme/x", "--github", "acme/shop"]).await, 2, &["--github-secret"]);
     has(&kk.run(&["new", "token", "acme/x", "--github-secret", "X"]).await, 2, &["--github-secret needs --github"]);
     has(&kk.run(&["get", "acme/jira"]).await, 2, &["no command 'get'"]);
-    has(&kk.run(&["status"]).await, 1, &["Not set up"]);
+    has(&kk.run(&["status"]).await, 1, &["Not set up, and KeyKnock is not running", "keyknock.log"]);
     has(&kk.run(&["list"]).await, 2, &["not set up"]);
+    std::fs::create_dir_all(&kk.data).unwrap();
+    let running = std::fs::File::create(kk.data.join("running.lock")).unwrap();
+    running.lock().unwrap();
+    has(&kk.run(&["status"]).await, 1, &["Not set up. KeyKnock is running"]);
+    drop(running);
+    std::fs::remove_dir_all(&kk.data).unwrap();
     has(&kk.run(&["vars"]).await, 2, &["no keyknock.env in this folder"]);
     has(&kk.run(&["run", "program"]).await, 2, &["usage: kk run"]);
     has(&kk.run(&["run", "--"]).await, 2, &["usage: kk run"]);

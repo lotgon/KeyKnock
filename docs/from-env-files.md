@@ -142,7 +142,8 @@ own credentials under the same record names.
 
 Many programs load `.env` at start (docker compose, dotenv libraries). Environment variables that
 are already set win over the file in nearly all of them, so starting the program with `kk run`
-works without code changes once the `.env` is gone. For a service that starts on its own (at boot,
+works without code changes once the `.env` is gone. A script that loads it by hand (a loop with `set` in a `.bat`, `source .env`) does the opposite and puts
+the old values over the new ones: take that part out. For a service that starts on its own (at boot,
 from a scheduler), put `kk run -- <its command>` into its start command. A service that must start
 while you are away needs "Always allow" at its first run with you there, and cannot use a record that asks every time.
 
