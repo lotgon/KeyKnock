@@ -1,0 +1,251 @@
+//! Which secrets there are, what they are for, and who read them when. No values: those are on the OpenBao page.
+
+use crate::link::{Link, Menu, Msg, Work};
+use crate::texts::{self, Tone};
+use crate::{look, windows::Window};
+use chrono::{DateTime, FixedOffset, Local};
+use eframe::egui::{self, RichText, TextEdit, Ui};
+use egui_extras::{Column, TableBuilder};
+use keyknock_core::{AccessEvent, Host, Overview, Permission, RecordView, matches};
+use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
+use std::time::{Duration, Instant};
+
+/// A program that reads a lot must not keep KeyKnock counting all the time.
+const PAUSE: Duration = Duration::from_secs(3);
+
+pub struct SecretsWindow {
+    link: Link,
+    host: Arc<Host>,
+    /// Counts the new lines of the history.
+    news: Arc<AtomicU64>,
+    seen: Option<u64>,
+    looked: Option<Instant>,
+    all: Option<Overview>,
+    filter: String,
+    /// Only those nobody has read in 30 days.
+    unused: bool,
+    /// The name of the record on the right.
+    chosen: Option<String>,
+    work: Work<SecretsWindow>,
+}
+
+impl SecretsWindow {
+    pub fn new(link: Link, host: Arc<Host>, news: Arc<AtomicU64>) -> SecretsWindow {
+        SecretsWindow { link, host, news, seen: None, looked: None, all: None, filter: String::new(), unused: false, chosen: None, work: Work::default() }
+    }
+
+    fn look_again(&mut self, ui: &Ui) {
+        let news = self.news.load(Ordering::Relaxed);
+        if self.seen == Some(news) || self.work.is_running() {
+            return;
+        }
+        if let Some(wait) = self.looked.and_then(|at| PAUSE.checked_sub(at.elapsed())) {
+            return ui.ctx().request_repaint_after(wait);
+        }
+        (self.seen, self.looked) = (Some(news), Some(Instant::now()));
+        let host = self.host.clone();
+        self.work.start(&self.link, ui, "", async move { host.overview().await }, |w, all| w.all = Some(all));
+    }
+
+    fn list(&mut self, ui: &mut Ui, all: &Overview, permissions: &[Permission]) {
+        let lower = self.filter.to_lowercase();
+        let words: Vec<_> = lower.split_whitespace().collect();
+        let mut rows = vec![];
+        let company = |r: &RecordView| r.info.name.split_once('/').map(|(company, _)| company.to_owned());
+        let (in_company, alone): (Vec<_>, Vec<_>) = all.records.iter().partition(|r| company(r).is_some());
+        for r in in_company.into_iter().chain(alone) {
+            let text = format!("{}\n{}", r.info.name, r.info.about).to_lowercase();
+            if !words.iter().all(|word| text.contains(word)) || self.unused && r.used.reads_in_month > 0 {
+                continue;
+            }
+            let company = company(r).unwrap_or_default();
+            if !matches!(rows.last(), Some(Row::Record(_, last)) if *last == company) {
+                rows.push(Row::Company(company.clone()));
+            }
+            rows.push(Row::Record(r, company));
+        }
+        if rows.is_empty() {
+            ui.label(RichText::new(if all.records.is_empty() { "No secrets yet. The first one:  kk set acme/jira#password" } else { "None like that." }).weak());
+            return;
+        }
+        let table = TableBuilder::new(ui).striped(false).auto_shrink([false, false]).sense(egui::Sense::click());
+        let table = table.column(Column::exact(210.0).clip(true)).column(Column::remainder().at_least(80.0).clip(true)).column(Column::exact(100.0).clip(true)).column(Column::exact(160.0).clip(true));
+        let table = table.header(26.0, |mut header| {
+            for name in ["Secret", "What it is", "Last read", "Reads without asking"] {
+                header.col(|ui| _ = ui.label(RichText::new(name).weak()));
+            }
+        });
+        let (mut clicked, mut history) = (None, false);
+        table.body(|body| {
+            body.rows(28.0, rows.len(), |mut row| match &rows[row.index()] {
+                Row::Company(name) => {
+                    row.col(|ui| _ = look::one_line(ui, look::bold(if name.is_empty() { "Without a company" } else { name })));
+                    (0..3).for_each(|_| _ = row.col(|_| {}));
+                }
+                Row::Record(r, company) => {
+                    let name = &r.info.name;
+                    row.set_selected(self.chosen.as_ref() == Some(name));
+                    let mut click = |r: &egui::Response| {
+                        if r.clicked() {
+                            clicked = Some(name.clone());
+                            history |= r.double_clicked();
+                        }
+                    };
+                    row.col(|ui| _ = ui.horizontal(|ui| {
+                        ui.add_space(14.0);
+                        let short = name.strip_prefix(&format!("{company}/")).unwrap_or(name);
+                        let label = look::one_line(ui, short).interact(egui::Sense::click());
+                        label.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+                        click(&label);
+                    }));
+                    row.col(|ui| _ = look::one_line(ui, RichText::new(&r.info.about).weak()));
+                    row.col(|ui| _ = match &r.used.last_read {
+                        Some(e) => ui.label(day(e.time)),
+                        None => ui.label(RichText::new("never").weak()),
+                    });
+                    row.col(|ui| _ = match permissions.iter().filter(|p| is_about(p, name)).count() {
+                        _ if r.info.asks => ui.label(RichText::new("asks every time").color(look::color(ui, Tone::Notable))),
+                        0 => ui.label(RichText::new("nobody").weak()),
+                        1 => ui.label("1 program"),
+                        n => ui.label(format!("{n} programs")),
+                    });
+                    click(&row.response());
+                }
+            });
+        });
+        if let Some(name) = clicked {
+            if history {
+                self.link.send(Msg::History(name.clone()));
+            }
+            self.chosen = Some(name);
+        }
+    }
+
+    fn details(&self, ui: &mut Ui, r: &RecordView, since: Option<DateTime<FixedOffset>>, permissions: &[Permission]) {
+        let pressed = look::bottom(ui, &Default::default(), false, &["History", "Value..."]);
+        look::let_copy(ui);
+        look::page(ui, &r.info.name, false, |ui| {
+            if r.info.about.is_empty() {
+                look::hint(ui, "No description. An agent or you can add one:  kk describe");
+            } else {
+                ui.label(&r.info.about);
+            }
+            title(ui, "Fields");
+            ui.label(if r.info.fields.is_empty() { "none that KeyKnock may see".into() } else { r.info.fields.join(", ") });
+
+            title(ui, "Read");
+            match &r.used.last_read {
+                Some(e) => {
+                    ui.label(moment(e.time));
+                    look::one_line(ui, by(e)).on_hover_text(&e.app);
+                    if !e.folder.is_empty() {
+                        look::hint(ui, format!("for {}", texts::folder_name(e)));
+                    }
+                    ui.label(format!("{} in 7 days, {} in 30 days", times(r.used.reads_in_week), r.used.reads_in_month));
+                }
+                None => _ = ui.label(since.map_or("never".into(), |since| format!("never since {}, when the history begins", since.with_timezone(&Local).format("%Y-%m-%d")))),
+            }
+            if let Some(changed) = r.used.last_change {
+                title(ui, "Changed");
+                ui.label(moment(changed));
+            }
+
+            title(ui, "May read it without a question");
+            if r.info.asks {
+                look::notable(ui, "An ask rule holds: you are asked every time.");
+            }
+            let programs: Vec<_> = permissions.iter().filter(|p| is_about(p, &r.info.name) && !(r.info.asks && p.until.is_none())).collect();
+            for p in &programs {
+                let until = p.until.map_or("always".into(), |u| format!("until {}", u.with_timezone(&Local).format("%H:%M")));
+                look::one_line(ui, format!("{}, {until}", texts::app_name(&p.app))).on_hover_text(&p.app);
+            }
+            if programs.is_empty() && !r.info.asks {
+                ui.label("nobody");
+            }
+            if !permissions.is_empty() && ui.link("Permissions...").clicked() {
+                self.link.send(Msg::Menu(Menu::Permissions));
+            }
+            if !r.clients.is_empty() {
+                title(ui, "Restricted accounts that may ask for it");
+                ui.label(r.clients.join(", "));
+            }
+        });
+        match pressed {
+            Some(0) => self.link.send(Msg::History(r.info.name.clone())),
+            Some(_) => self.link.send(Msg::Menu(Menu::Page)),
+            None => {}
+        }
+    }
+}
+
+enum Row<'a> {
+    Company(String),
+    /// With its company.
+    Record(&'a RecordView, String),
+}
+
+fn is_about(p: &Permission, record: &str) -> bool {
+    p.server.is_empty() && if p.until.is_some() { matches(&p.record, record) } else { p.record == record }
+}
+
+fn title(ui: &mut Ui, text: &str) {
+    ui.add_space(6.0);
+    ui.label(look::bold(text));
+}
+
+fn times(count: usize) -> String {
+    if count == 1 { "once".into() } else { format!("{count} times") }
+}
+
+fn by(e: &AccessEvent) -> String {
+    if e.who == "owner" { "by you on the OpenBao page".into() } else { format!("by {}", texts::app_name(&e.app)) }
+}
+
+/// For a narrow column.
+fn day(time: DateTime<FixedOffset>) -> String {
+    let (time, today) = (time.with_timezone(&Local), Local::now().date_naive());
+    match (today - time.date_naive()).num_days() {
+        0 => time.format("%H:%M").to_string(),
+        1 => "yesterday".into(),
+        n @ 2..=30 => format!("{n} days ago"),
+        _ => time.format("%Y-%m-%d").to_string(),
+    }
+}
+
+fn moment(time: DateTime<FixedOffset>) -> String {
+    let time = time.with_timezone(&Local);
+    if time.date_naive() == Local::now().date_naive() { time.format("today %H:%M").to_string() } else { time.format("%Y-%m-%d %H:%M").to_string() }
+}
+
+impl Window for SecretsWindow {
+    fn show(&mut self, ui: &mut Ui) -> bool {
+        if let Some(done) = self.work.finished() {
+            done(self);
+        }
+        self.look_again(ui);
+        let permissions = self.host.permissions();
+        let Some(all) = self.all.take() else {
+            look::page(ui, "Secrets", false, |ui| match &self.work.line {
+                (line, true) => look::problem(ui, line),
+                _ => _ = ui.spinner(),
+            });
+            return true;
+        };
+        if let Some(r) = all.records.iter().find(|r| Some(&r.info.name) == self.chosen.as_ref()) {
+            let side = egui::Frame::new().fill(ui.visuals().extreme_bg_color);
+            egui::Panel::right("details").exact_size(320.0).resizable(false).frame(side).show(ui, |ui| self.details(ui, r, all.since, &permissions));
+        }
+        egui::CentralPanel::default_margins().frame(egui::Frame::new().inner_margin(10)).show(ui, |ui| {
+            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 32.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.checkbox(&mut self.unused, "Not read in 30 days");
+                ui.add(TextEdit::singleline(&mut self.filter).hint_text("Filter: name or description").desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)));
+            });
+            if self.work.line.1 {
+                look::problem(ui, &self.work.line.0);
+            }
+            self.list(ui, &all, &permissions);
+        });
+        self.all = Some(all);
+        true
+    }
+}

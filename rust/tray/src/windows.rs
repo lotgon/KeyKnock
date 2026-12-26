@@ -29,6 +29,7 @@ pub enum Kind {
     Setup,
     Unlock,
     Settings,
+    Secrets,
     History,
     Message,
     /// Says why KeyKnock does not run.
@@ -111,9 +112,9 @@ impl Windows {
             return;
         }
         let builder = ViewportBuilder::default().with_title(title).with_inner_size(size).with_icon(picture());
-        let builder = if kind == Kind::History { builder.with_min_inner_size([500.0, 200.0]) } else { builder.with_resizable(false).with_maximize_button(false) };
+        let builder = if matches!(kind, Kind::History | Kind::Secrets) { builder.with_min_inner_size([500.0, 200.0]) } else { builder.with_resizable(false).with_maximize_button(false) };
         // egui does not run a minimized window, and KeyKnock waits for what these say
-        let builder = builder.with_minimize_button(matches!(kind, Kind::History | Kind::Settings));
+        let builder = builder.with_minimize_button(matches!(kind, Kind::History | Kind::Secrets | Kind::Settings));
         let place = system::work_area().map(|area| place(area, size.into()));
         let builder = if let Some(place) = place { builder.with_inner_size(place.size()).with_position(place.min) } else { builder };
         self.add(kind, builder, make(), matches!(kind, Kind::Message | Kind::Failed), String::new());

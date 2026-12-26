@@ -22,6 +22,18 @@ impl History {
         file.sync_all()
     }
 
+    /// From the oldest to the newest. A line that can not be read is left out.
+    pub fn each(&self, mut take: impl FnMut(AccessEvent)) -> io::Result<()> {
+        let file = match File::open(&self.file) {
+            Err(x) if x.kind() == io::ErrorKind::NotFound => return Ok(()),
+            other => other?,
+        };
+        for line in BufReader::new(file).split(b'\n') {
+            serde_json::from_slice(&line?).into_iter().for_each(&mut take);
+        }
+        Ok(())
+    }
+
     /// Newest first. A line that can not be read is left out.
     pub fn last(&self, count: usize) -> io::Result<Vec<AccessEvent>> {
         let file = match File::open(&self.file) {

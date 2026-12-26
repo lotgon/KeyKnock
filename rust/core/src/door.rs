@@ -211,10 +211,7 @@ async fn check(State(host): State<Arc<Host>>, Json(wanted): Json<ReadRequest>) -
 }
 
 async fn list(State(host): State<Arc<Host>>, Json(order): Json<Order>) -> Result<Json<Vec<RecordInfo>>> {
-    let mut bao = host.login_of(&order.client, &order.event(AccessKind::Read, "")).await?;
-    let records = host.list_with(&bao).await;
-    bao.logout().await;
-    records.map(Json)
+    host.records_of(&order).await.map(Json)
 }
 
 async fn list_servers(State(host): State<Arc<Host>>, Json(order): Json<Order>) -> Result<Json<Vec<ServerRecords>>> {
@@ -465,6 +462,14 @@ impl Host {
             }
         }
         Ok(result)
+    }
+
+    /// All records the account of the order may see.
+    pub(crate) async fn records_of(&self, order: &Order) -> Result<Vec<RecordInfo>> {
+        let mut bao = self.login_of(&order.client, &order.event(AccessKind::Read, "")).await?;
+        let records = self.list_with(&bao).await;
+        bao.logout().await;
+        records
     }
 
     async fn list_with(&self, bao: &BaoClient) -> Result<Vec<RecordInfo>> {
