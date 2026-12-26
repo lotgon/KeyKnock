@@ -181,8 +181,6 @@ $env:KEYKNOCK_BAO = "C:\path\to\bao.exe"; cargo test --manifest-path rust/Cargo.
 
 Without `KEYKNOCK_BAO` the tests that need a real OpenBao are skipped.
 
-`src/` and `tests/` are the older version in C#; they will be removed.
-
 ## License
 
 [MIT](LICENSE). OpenBao is a separate project under MPL-2.0. KeyKnock is not affiliated with it.

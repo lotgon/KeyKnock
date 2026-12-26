@@ -1,4 +1,4 @@
-//! KeyKnock without windows. The files it reads and writes are the same as those of the C# version (`src/`).
+//! KeyKnock without windows. The files it reads and writes are still those of the first version, which was written in C#.
 
 mod access_event;
 mod backup_file;

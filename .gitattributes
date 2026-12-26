@@ -1,2 +1,2 @@
-# files with exact bytes: made by one version, read by the other
+# files with exact bytes: made by earlier versions, and every later one has to read them
 rust/core/tests/exchange/* -text

@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-24. Update this file in the same commit as the work.
+Last updated: 2026-12-26. Update this file in the same commit as the work.
 
 ## Works
 
@@ -46,9 +46,7 @@ Last updated: 2026-12-24. Update this file in the same commit as the work.
 | Corner window | seen by the owner on 2026-12-21 (demo on made-up data); at the owner's wish it is now semi-transparent (opacity 0.75) |
 | Nightly backup, the phrase, the weekly restore check, `kk backup`, `kk restore` (issues 4, 5) | tests against a real OpenBao: only the phrase opens the file; a changed file, a missing folder and a backup that does not open are noticed; a restore from file and phrase alone gives back values, ask rules and clients, with a new owner password; a program that reads from the copy during the check gets no value. The windows and the `kk` commands: driven on a temporary store and seen as pictures. The schedule itself (03:00, after a night off) only as a calculation. Not used by the owner yet |
 
-`dotnet test` with `KEYKNOCK_BAO` set: 107 tests pass (2026-12-23, with files written by the Rust version).
-
-**The Rust version** (`rust/`, in use on the owner's PC since 2026-12-23, see [rust.md](rust.md); the table above was mostly checked with the C# version): the core, 45 tests pass with `KEYKNOCK_BAO` set (Windows, 2026-12-23), 13 of them with a real OpenBao: first read
+**The program is the Rust version** (`rust/`, in use on the owner's PC since 2026-12-23, see [rust.md](rust.md)). The first version, in C#, was removed on 2026-12-26; lines of the table above from 2026-12-23 and before were mostly checked with it. The Rust version: the core, 45 tests pass with `KEYKNOCK_BAO` set (Windows, 2026-12-23), 13 of them with a real OpenBao: first read
 and permissions, the door, changes, attacks around it, a frozen OpenBao, backups and their check, the KeePass copy (read by the `keepass` crate too), the phrase,
 closing in the middle of the work. One store was used by both versions in turn: made by C#, opened and changed by Rust, opened again by C#, and each restored a backup
 of the other. `kk`: 9 more tests, three of them run it as a program of its own against a real KeyKnock and OpenBao (every command, exit codes, masked output, import, setup and
@@ -121,4 +119,4 @@ independent of the backup work; 10 needs 9.
 | [39](https://github.com/lotgon/KeyKnock/issues/39) | MCP server | the door of 37, which is built |
 | [52](https://github.com/lotgon/KeyKnock/issues/52) | `kk new`: a new token into the store and a GitHub secret | done 2026-12-24 (Rust), tested with scripts in place of Claude Code and GitHub CLI, and on the same day once for real on Windows: the owner made a Claude token, it went into the store and a GitHub secret, and Claude took it. Not tried: a pasted token of a real service; macOS |
 | [60](https://github.com/lotgon/KeyKnock/issues/60) | A description for every record | done 2026-12-24 (Rust), on the owner's PC since then |
-| [41](https://github.com/lotgon/KeyKnock/issues/41) | Rewrite in Rust | stages 1 to 5 of 6 done 2026-12-23 (`src/` is still there), see `rust.md` |
+| [41](https://github.com/lotgon/KeyKnock/issues/41) | Rewrite in Rust | stages 1 to 5 of 6 done; the C# code was removed on 2026-12-26. Left: Linux and macOS as places to use it, see `rust.md` |

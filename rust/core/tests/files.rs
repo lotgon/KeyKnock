@@ -1,4 +1,4 @@
-//! The same checks as in tests/KeyKnock.Tests/Tests.cs, on made-up data.
+//! What needs no OpenBao: files, names, the phrase, the output mask. On made-up data.
 
 use keyknock_core::*;
 use std::collections::BTreeMap;
@@ -194,27 +194,40 @@ fn fixture(name: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/exchange").join(name)
 }
 
-/// Tests.cs has the other half: it reads what `writes_files_for_the_csharp_version` wrote.
+/// "csharp" by the first version, "rust" by the first one in Rust. A backup may be years old: these files stay, and when a format
+/// changes, a new set comes beside them.
 #[test]
-fn reads_a_backup_and_locks_written_by_the_csharp_version() {
-    let file = std::fs::read(fixture("csharp.kkbackup")).unwrap();
-    let (key, account) = phrase::open(&BackupFile::read_lock(&file).unwrap(), "one two three").unwrap();
-    let read = BackupFile::read(&file, &key).unwrap();
-    assert_eq!((content().snapshot, content().keys, content().time), (read.snapshot, read.keys, read.time));
-    assert_eq!((8200, "{}"), (read.settings.port, &*read.clients));
-    let locks: StoreLocks = serde_json::from_slice(&std::fs::read(fixture("csharp-locks.json")).unwrap()).unwrap();
-    assert_eq!("fake-seal ü+/", *locks.open_with_password("Pass wörd").unwrap().seal);
-    assert_eq!(std::fs::read_to_string(fixture("csharp-account.txt")).unwrap(), *account);
+fn reads_backups_and_locks_of_older_versions() {
+    for version in ["csharp", "rust"] {
+        let file = std::fs::read(fixture(&format!("{version}.kkbackup"))).unwrap();
+        let (key, account) = phrase::open(&BackupFile::read_lock(&file).unwrap(), "one two three").unwrap();
+        let read = BackupFile::read(&file, &key).unwrap();
+        assert_eq!((content().snapshot, content().keys, content().time), (read.snapshot, read.keys, read.time), "{version}");
+        assert_eq!((8200, "{}"), (read.settings.port, &*read.clients));
+        let locks: StoreLocks = serde_json::from_slice(&std::fs::read(fixture(&format!("{version}-locks.json"))).unwrap()).unwrap();
+        assert_eq!("fake-seal ü+/", *locks.open_with_password("Pass wörd").unwrap().seal);
+        assert_eq!(std::fs::read_to_string(fixture(&format!("{version}-account.txt"))).unwrap(), *account);
+    }
 }
 
+/// Only the user, SYSTEM and Administrators (Windows), only the user elsewhere, also when the folder was there before.
 #[test]
-#[ignore = "only by hand: makes the files the C# tests read"]
-fn writes_files_for_the_csharp_version() {
-    let (lock, account) = phrase::lock("one two three", &KEY).unwrap();
-    std::fs::write(fixture("rust.kkbackup"), BackupFile::write(&lock, &KEY, &content())).unwrap();
-    std::fs::write(fixture("rust-account.txt"), &*account).unwrap();
-    let locks = StoreLocks::new(lock, "Pass wörd", &KEY, "fake-seal ü+/").unwrap();
-    std::fs::write(fixture("rust-locks.json"), serde_json::to_vec(&locks).unwrap()).unwrap();
+fn an_empty_data_folder_gets_its_own_access_rights_and_a_full_one_stays() {
+    let temporary = tempfile::tempdir().unwrap();
+    let data = DataFolder::new(temporary.path().join("store")).unwrap();
+    std::fs::create_dir(data.root()).unwrap();
+    data.create().unwrap();
+    #[cfg(windows)]
+    {
+        let rights = std::process::Command::new("icacls").arg(data.root()).output().unwrap().stdout;
+        let rights = String::from_utf8_lossy(&rights);
+        assert_eq!((3, false), (rights.matches("(OI)(CI)(F)").count(), rights.contains("(I)")), "{rights}");
+    }
+    #[cfg(unix)]
+    assert_eq!(0o700, std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(data.root()).unwrap().permissions()) & 0o777);
+    std::fs::write(data.root().join("a.txt"), "x").unwrap();
+    data.create().unwrap();
+    assert!(data.root().join("a.txt").exists());
 }
 
 fn fields(all: &[(&str, &str)]) -> BTreeMap<String, Zeroizing<String>> {

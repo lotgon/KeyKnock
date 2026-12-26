@@ -2,36 +2,30 @@
 
 ## Build and test
 
-Needs the .NET 10 SDK and Windows. `TreatWarningsAsErrors` is on.
-
-```powershell
-dotnet build
-$env:KEYKNOCK_BAO = "C:\path\to\bao.exe"; dotnet test
-dotnet publish src/kk -c Release -o publish; dotnet publish src/KeyKnock -c Release -o publish
-```
-
-The above is the older version. The one in use is the Rust version, built with `cargo build --release --locked`, in `rust/` (Windows: `%USERPROFILE%\.cargo\bin` may be missing in PATH). GitHub runs both commands on Windows, Linux and macOS:
+Needs the stable Rust. In `rust/`:
 
 ```
-cargo test
-cargo clippy --all-targets -- -D warnings
+cargo test --locked
+cargo clippy --all-targets --locked -- -D warnings
+cargo build --release --locked
 ```
 
-`KEYKNOCK_BAO` counts here too; without it the tests with a real OpenBao only say SKIPPED (on GitHub they fail). The code for the other systems can be checked from
+GitHub runs the first two on Windows, Linux and macOS. On Windows `%USERPROFILE%\.cargo\bin` may be missing in PATH.
+
+`KEYKNOCK_BAO` = the path of `bao.exe`; without it the tests with a real OpenBao only say SKIPPED (on GitHub they fail). The code for the other systems can be checked from
 Windows: `cargo clippy --all-targets --target x86_64-unknown-linux-gnu --target-dir target/linux`, the same with `aarch64-apple-darwin`. Since the TLS library came in
 (2026-12-24, aws-lc, partly C) this also needs a C compiler for that system; without one GitHub is the only check for Linux and macOS.
 
-After a change of a file format write the exchange files again, first C#, then Rust, and run both suites: `KEYKNOCK_WRITE_FIXTURES=1 dotnet test --filter Writes_files`,
-`cargo test --test files -- --ignored`.
+Files that older versions wrote (`rust/core/tests/exchange`) are never made again. When a format changes, put a new set beside them.
 
-- `KEYKNOCK_TEST_KDBX=<file>` with the test `A_KeePass_file_gives_back_what_it_got` keeps its file, with made-up values and the password `made up "пароль"`.
-  Open it with a KeePass app after a change of `KeePassFile.cs`: our own reader could repeat a mistake of our writer.
+- `KEYKNOCK_TEST_KDBX=<file>` with the test `a_keepass_file_gives_back_what_it_got` keeps its file, with made-up values and the password `made up "пароль"`.
+  Open it with a KeePass app after a change of `keepass_file.rs`: our own reader could repeat a mistake of our writer.
 - Without `KEYKNOCK_BAO` the test against a real OpenBao is skipped: a green run then proves
   little. Always run with it before saying "tests pass".
 - `bao.exe` is not in the repository. Download the Windows zip from the OpenBao releases and
   verify the GPG signature and the checksum before using it. Keep it outside the repository.
 - The integration test uses random ports and a temporary data folder, and deletes it afterwards.
-- `publish/`, `bin/`, `obj/`, `*.env`, `*.log`, `*.key`, `*.snap` are git-ignored on purpose.
+- `target/`, `*.env`, `*.log`, `*.key`, `*.snap` are git-ignored on purpose.
 
 ## Demo on made-up data
 
@@ -47,8 +41,8 @@ Never use the real data folder for a demo. Use a temporary folder and made-up va
 $env:KEYKNOCK_DATA = "<temporary folder>\kkdemo"
 $env:KEYKNOCK_BAO = "C:\path\to\bao.exe"
 $env:KEYKNOCK_PHRASE = "<five made-up words>"   # demo and tests only
-publish\kk.exe setup
-publish\KeyKnock.exe          # start it in the background; it keeps running
+rust\target\release\kk.exe setup
+rust\target\release\KeyKnock.exe   # start it in the background; it keeps running
 ```
 
 Then, with the same `KEYKNOCK_DATA`: `kk set acme/jira-viewer#password` (pipe a made-up value),
@@ -64,8 +58,8 @@ Then, with the same `KEYKNOCK_DATA`: `kk set acme/jira-viewer#password` (pipe a 
 - Stop only processes you started, after checking what they are. Never stop the owner's real
   KeyKnock.
 - After the first start the `secrets` mount needs a moment: retry a failed first write.
-- A question window that nobody answers closes after the answer time; the read is then refused
-  and the history gets `NoAnswer`. That is correct behaviour, not a failure.
+- A question window waits until it is answered. With `QuestionSeconds` in the `settings.json` of a demo store it closes by itself:
+  the read is refused and the history gets `NoAnswer`.
 - You cannot see the screen. A window "exists" (found by enumerating the windows of the process)
   is not the same as "the owner saw it". Say which of the two was checked.
 
@@ -73,14 +67,13 @@ Then, with the same `KEYKNOCK_DATA`: `kk set acme/jira-viewer#password` (pipe a 
 
 Read `keyknock.log` in the data folder first (`%USERPROFILE%\.keyknock`, or `KEYKNOCK_DATA` when set:
 a terminal where a demo was dot-sourced keeps pointing at the demo store). Then `openbao-server.log`.
-Every new code path that can fail writes to `Log` (`Log.Info`, `Log.Warn`, `Log.Error` with the
-exception), never a value.
+Every new code path that can fail writes to it (`log::info`, `log::warn`, `log::error`), never a value.
 
 ## Safety rules
 
 - **Never press a button in the question window** and never answer it by any other means. The
   point of the product is that the owner decides. Tests may inject answers through
-  `KeyKnockHost.Ask`.
+  the trait `Ui`.
 - **Never type or ask for the owner password or the recovery phrase** of a real installation. The
   owner runs the first setup of the real store himself (the setup window of `KeyKnock.exe`, or
   `kk setup`).
