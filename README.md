@@ -59,7 +59,7 @@ The same as shorter animations: [docs/how-it-works.html](docs/how-it-works.html)
 3. KeyKnock looks into OpenBao whether they are there, without reading a value, finds out which program asks, and asks you when this program has no permission for them.
 4. Only then KeyKnock reads the values. OpenBao reports this read before it answers; KeyKnock writes the history, shows a corner window, and gives the values to `kk`.
 5. The program starts with the values in its environment.
-6. The program's output passes through `kk`, which replaces the exact values with `***`. So you, or the AI agent that ran the command, see the output without them. This is a courtesy, not a guarantee: see [What it does not do](#what-it-does-not-do).
+6. The program's output passes through `kk`, which replaces the values with `***`, also in base64, hex, URLs and JSON. So you, or the AI agent that ran the command, see the output without them. This is a courtesy, not a guarantee: see [What it does not do](#what-it-does-not-do).
 
 OpenBao has an [HTTP audit device](https://openbao.org/docs/audit/http/): it reports every request
 before running it and every answer before sending it, and it refuses the request when the report is
@@ -83,7 +83,8 @@ KeyKnock starts `bao.exe` itself, listens on `127.0.0.1` only, and keeps everyth
   it needs.
 - The "why" in the question window is what the asking program says. Who asks and for which secret
   is what KeyKnock finds out itself.
-- Output masking hides the exact value only, not an encoded form of it.
+- Output masking is a courtesy, not a guarantee. It hides the value, also as base64, hex, in a URL and in JSON, but not a part of it, not one that is turned
+  round or encrypted, and not what the program writes into files or sends away.
 
 ## Install
 
@@ -145,6 +146,8 @@ kk run --why "weekly report" -- python report.py   # the program gets the variab
 - A variable that has no record on this computer starts nothing: `kk run` lists what is missing with
   the `kk set` command for each. This is how a new team member learns what to enter.
   When there is a record of that name in another place, it says so instead, with the name to write.
+- A `keyknock.env` that sets a variable which decides what code runs (`PATH`, `NODE_OPTIONS`, `LD_PRELOAD` and the like) starts nothing: the file may come from a
+  stranger. `--allow-env NAME,NAME` lets those through that you name.
 - The first time a program needs these secrets, one window asks about all of them. "Always" is remembered for this program;
   see and take back permissions under Settings > Permissions.
 - Everything that runs through `kk` uses one account, `default`; the corner window and the history

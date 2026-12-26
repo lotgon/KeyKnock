@@ -81,7 +81,8 @@ and dark; the program itself on made-up data. "Do not disturb" is new and only i
 - If OpenBao does not start again after a recovery that set the new password, the window says "It failed" although the
   password is new (seen in the code, never happened).
 - `kk` may crash with an unhandled exception when OpenBao does not answer.
-- Output masking hides the exact value only.
+- Output masking hides the value and its usual encodings (base64, hex, URL, JSON), not parts of it and nothing else that a program makes of it.
+- `kk run --allow-env`: the list of refused variables is in `env_file.rs`, `changes_what_runs`. A program can have others that KeyKnock does not know.
 
 ## Not written yet
 
@@ -108,7 +109,7 @@ independent of the backup work; 10 needs 9.
 | [5](https://github.com/lotgon/KeyKnock/issues/5) | Restore command and weekly restore check | done 2026-12-22, on the owner's store since 2026-12-23 |
 | [6](https://github.com/lotgon/KeyKnock/issues/6) | Copy of the history outside the PC, heartbeat, alerts | 4 for the backup alerts |
 | [7](https://github.com/lotgon/KeyKnock/issues/7) | Secrets overview window | done 2026-12-26; closed |
-| [8](https://github.com/lotgon/KeyKnock/issues/8) | `kk run`: mask encoded forms, refuse dangerous variables | |
+| [8](https://github.com/lotgon/KeyKnock/issues/8) | `kk run`: mask encoded forms, refuse dangerous variables | done 2026-12-27 |
 | [9](https://github.com/lotgon/KeyKnock/issues/9) | First release: an installer into Program Files that an AI agent can run, and the agent moves the project to it | the installer and its texts are built 2026-12-26. First release `v0.2.0` with the owner's OK of 2026-12-26 (push a tag `v<version>`, `installer.yml` makes a draft, publish it only with the owner's OK). Left: an agent tries it on a clean Windows, then signing |
 | [10](https://github.com/lotgon/KeyKnock/issues/10) | Announcement drafts for the owner to publish | 9 |
 | [11](https://github.com/lotgon/KeyKnock/issues/11) | First real use: setup by the owner, moving projects from `.env` | 2, 4, 5, 12 and the owner's "go" |

@@ -24,6 +24,62 @@ fn output_mask() {
     assert_eq!("abc", masked(&["abc"], &["abc"]), "too short to hide");
 }
 
+#[test]
+fn output_mask_of_encoded_forms() {
+    use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD, Engine};
+    let value = "pä/ss+wörd ?>'\"&~~~x";
+    let hidden = |form: &str| {
+        // in one piece, and byte by byte
+        for size in [form.len(), 1] {
+            let mut mask = OutputMask::new([value]);
+            let mut output: Vec<u8> = form.as_bytes().chunks(size).flat_map(|c| mask.process(c)).collect();
+            output.extend(mask.flush());
+            let output = String::from_utf8_lossy(&output).into_owned();
+            assert!(output.contains("***") && output.len() < 14, "{form}: {output}");
+        }
+    };
+    let hex: String = value.bytes().map(|b| format!("{b:02x}")).collect();
+    hidden(&hex);
+    hidden(&hex.to_uppercase());
+    for before in ["", "a", "ab", "me:"] {
+        for after in ["", "z", "zz"] {
+            let text = format!("{before}{value}{after}");
+            hidden(&BASE64_STANDARD.encode(&text));
+            hidden(&BASE64_URL_SAFE_NO_PAD.encode(&text));
+        }
+    }
+    for url in ["p%C3%A4%2Fss%2Bw%C3%B6rd%20%3F%3E%27%22%26~~~x", "p%c3%a4%2fss%2bw%c3%b6rd+%3f%3e%27%22%26~~~x", "p%C3%A4%2Fss%2Bw%C3%B6rd%20%3F%3E'%22%26~~~x"] {
+        hidden(url);
+    }
+    for json in [r#"pä/ss+wörd ?>'\"&~~~x"#, r#"pä\/ss+wörd ?>'\"&~~~x"#, r#"p\u00e4/ss+w\u00f6rd ?>'\"&~~~x"#, r#"pä/ss+wörd ?\u003e'\"\u0026~~~x"#] {
+        hidden(json);
+    }
+    assert_eq!("cGFzcw== 6162 abcd", masked(&["wxyz"], &["cGFzcw== 6162 abcd"]), "of another value");
+}
+
+/// A program that prints a lot must not wait for the mask.
+#[test]
+fn output_mask_is_fast_enough() {
+    let secrets: Vec<_> = (0..20).map(|i| format!("fake-secret-{i}-{}", "x".repeat(i * 7))).collect();
+    let line = "2026-12-27 12:00:00 INFO request /api/items?id=42 took 17 ms, 200 OK, Zm9vYmFy 0f3a99\n".repeat(100);
+    let mut mask = OutputMask::new(secrets.iter().map(|s| &**s));
+    let start = std::time::Instant::now();
+    let printed: usize = (0..200).map(|_| mask.process(line.as_bytes()).len()).sum();
+    let took = start.elapsed();
+    println!("{} KB in {took:?}", printed / 1000);
+    assert!(took < std::time::Duration::from_secs(10), "{printed} bytes took {took:?}");
+}
+
+#[test]
+fn variables_that_change_what_runs() {
+    for name in ["PATH", "Path", "node_options", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "GIT_CONFIG_COUNT", "PYTHONPATH", "COR_PROFILER"] {
+        assert!(changes_what_runs(name), "{name}");
+    }
+    for name in ["JIRA_TOKEN", "REPORT_PATH", "ENV", "NODE_ENV", "PORT", "GIT_TOKEN", "PATH_TO_DATA", "HOME_URL"] {
+        assert!(!changes_what_runs(name), "{name}");
+    }
+}
+
 fn line(key: &str, value: &str, comment: &str) -> EnvLine {
     EnvLine { key: key.into(), value: value.into(), comment: comment.into() }
 }

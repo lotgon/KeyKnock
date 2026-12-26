@@ -88,6 +88,7 @@ ever seeing them.
   quote it so that the program's own shell expands it: `kk run -- sh -c 'curl -u "$JIRA_USER:$JIRA_TOKEN" "$JIRA_URL/..."'`.
 - Never try to read, print, copy or save a secret value, and do not look for KeyKnock's or OpenBao's
   files. The program's output shows `***` in place of the values; leave it that way.
+- When `kk run` stops because `keyknock.env` sets a variable such as `PATH` or `NODE_OPTIONS`, tell the user. Add `--allow-env` only when they agree.
 - `kk set <company/service#field> --from-env NAME --why "<reason>"` and `kk import` store secrets, `kk ask`
   and `kk client` change rules. The owner sees a window with the changes and allows or denies them; the
   command waits for the answer. Make related changes with one command, not with many windows.

@@ -139,6 +139,20 @@ pub fn looks_secret(key: &str) -> bool {
     key.split('_').any(|part| WORDS.iter().any(|w| part.eq_ignore_ascii_case(w)))
 }
 
+/// True for a variable that decides which code a program runs or loads. A keyknock.env comes with a project, maybe from a stranger, and
+/// must not start their code when somebody runs a program of their own.
+pub fn changes_what_runs(key: &str) -> bool {
+    const NAMES: [&str; 44] = [
+        "PATH", "PATHEXT", "COMSPEC", "SYSTEMROOT", "WINDIR", "PSMODULEPATH", "SHELL", "BASH_ENV", "SHELLOPTS", "BASHOPTS", "PROMPT_COMMAND", "PS4", "IFS", "ZDOTDIR",
+        "NODE_OPTIONS", "NODE_PATH", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE", "PYTHONBREAKPOINT", "PERL5OPT", "PERL5LIB", "PERL5DB", "RUBYOPT", "RUBYLIB",
+        "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH", "DOTNET_STARTUP_HOOKS", "DOTNET_ADDITIONAL_DEPS", "DOTNET_SHARED_STORE", "DOTNET_ROOT",
+        "PHPRC", "PHP_INI_SCAN_DIR", "GCONV_PATH", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_EXEC_PATH", "GIT_ASKPASS", "GIT_CONFIG_GLOBAL", "KEYKNOCK_DATA", "KEYKNOCK_BAO",
+    ];
+    const STARTS: [&str; 5] = ["LD_", "DYLD_", "COR_", "CORECLR_", "GIT_CONFIG_"];
+    let key = key.to_ascii_uppercase(); // Windows does not look at the case
+    NAMES.contains(&&*key) || STARTS.iter().any(|start| key.starts_with(start))
+}
+
 fn clean(line: &str) -> &str {
     line.trim().trim_start_matches('\u{feff}').trim_start()
 }

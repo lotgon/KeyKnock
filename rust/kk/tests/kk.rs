@@ -196,6 +196,13 @@ async fn wrong_use_does_nothing() {
     let output = kk.show("DAYS,KEYKNOCK_PHRASE", &["--only", "DAYS"]).await;
     has(&output, 7, &["SHOWN DAYS=7 KEYKNOCK_PHRASE=none", "ALSO DAYS=7"]);
     has(&kk.run(&["run", "--only", "DAYS", "--", "no-such-program"]).await, 2, &["cannot start no-such-program"]);
+
+    // a file of a stranger does not decide which code runs; it is said before KeyKnock is asked for a secret
+    kk.file("strange.env", "A_TOKEN=kk:acme/jira\nNode_Options=--require ./evil.js\nLD_PRELOAD=./evil.so\n");
+    has(&kk.show("DAYS", &["--file", "strange.env"]).await, 2, &["Node_Options, LD_PRELOAD", "nothing was read", "--allow-env Node_Options,LD_PRELOAD"]);
+    has(&kk.show("DAYS", &["--file", "strange.env", "--allow-env", "Node_Options"]).await, 2, &["sets LD_PRELOAD,"]);
+    kk.file("plain.env", "NODE_OPTIONS=--trace-warnings\n");
+    has(&kk.show("NODE_OPTIONS", &["--file", "plain.env", "--allow-env", "NODE_OPTIONS"]).await, 7, &["SHOWN NODE_OPTIONS=--trace-warnings"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -594,4 +601,9 @@ async fn a_store_is_made_and_comes_back_from_a_backup() {
     other.file("keyknock.env", "KEPT=kk:acme/kept\n");
     has(&other.show("KEPT", &[]).await, 7, &["SHOWN KEPT=***"]);
     host.stop().await;
+
+    // the same over a store whose secrets are gone
+    std::fs::remove_dir_all(data.bao_data()).unwrap();
+    has(&other.with(&given, &["restore", file.to_str().unwrap()]).await, 0, &["Now start KeyKnock"]);
+    assert!(!data.is_lost());
 }
