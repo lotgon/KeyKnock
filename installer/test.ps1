@@ -20,9 +20,9 @@ function Install([int] $expected) {
 function Hashes { ($programs | ForEach-Object { (Get-FileHash "$app\$_").Hash }) -join ' ' }
 function MachinePath { [Environment]::GetEnvironmentVariable('Path', 'Machine') }
 function Running { @(Get-Process KeyKnock -ErrorAction SilentlyContinue) }
-function WaitRunning {
+function WaitRunning([string] $folder = $app) {
     foreach ($i in 1..60) {
-        $text = & "$app\kk.exe" status 2>&1 | Out-String
+        $text = & "$folder\kk.exe" status 2>&1 | Out-String
         if ($LASTEXITCODE -eq 0) { return }
         Start-Sleep 1
     }
@@ -40,10 +40,13 @@ Remove-Item Env:KEYKNOCK_PHRASE
 Set-ItemProperty $run KeyKnock "`"$Files\KeyKnock.exe`""
 $path = MachinePath
 
-'== install'
+Start-Process "$Files\KeyKnock.exe"
+WaitRunning $Files
+
+'== install while that copy runs'
 Install 0
 WaitRunning
-Check 'KeyKnock runs from Program Files' ((Running).Path -eq "$app\KeyKnock.exe")
+Check 'KeyKnock runs from Program Files, and only there' ((Running).Path -eq "$app\KeyKnock.exe")
 Check 'with its own OpenBao' ((Get-Process bao).Path -eq "$app\bao.exe")
 Check 'and starts with Windows from there' ((Get-ItemProperty $run).KeyKnock -eq "`"$app\KeyKnock.exe`"")
 Check 'PATH has it at the end' ((MachinePath) -eq ($path.TrimEnd(';') + ";$app"))

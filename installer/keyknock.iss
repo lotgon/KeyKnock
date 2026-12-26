@@ -61,12 +61,18 @@ Type: files; Name: "{app}\*.old"
 [Code]
 const
   WM_CLOSE = $0010;
+  SYNCHRONIZE = $00100000;
   MainWindow = 'KeyKnock in the background'; // MAIN_WINDOW in rust/tray/src/main.rs
   PathKey = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment';
 
 var
   WasRunning, IsDone: Boolean;
   OldNames: array [0..2] of String;
+
+function GetWindowThreadProcessId(Window: HWND; var Process: Cardinal): Cardinal; external 'GetWindowThreadProcessId@user32.dll stdcall';
+function OpenProcess(Access: Cardinal; Inherit: BOOL; Process: Cardinal): THandle; external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(Handle: THandle; Milliseconds: Cardinal): Cardinal; external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): BOOL; external 'CloseHandle@kernel32.dll stdcall';
 
 function InUse(Name: String): Boolean;
 var
@@ -82,27 +88,39 @@ begin
     end;
 end;
 
-{ KeyKnock finishes a change, a backup or a new phrase and ends OpenBao. False: it still runs after half a minute. }
+{ KeyKnock finishes a change, a backup or a new phrase and ends OpenBao. False: it still runs after half a minute.
+  Its window goes first. The new one would find the store in use, so the process is waited for: it may be one from another folder. }
 function CloseKeyKnock(): Boolean;
 var
   I: Integer;
+  Window: HWND;
+  Id: Cardinal;
+  Process: THandle;
 begin
+  Result := False;
+  Process := 0;
   for I := 0 to 60 do
   begin
-    if FindWindowByWindowName(MainWindow) <> 0 then
+    Window := FindWindowByWindowName(MainWindow);
+    if Window <> 0 then
     begin
       WasRunning := True;
+      if Process <> 0 then
+        CloseHandle(Process);
+      GetWindowThreadProcessId(Window, Id);
+      Process := OpenProcess(SYNCHRONIZE, False, Id);
       if I mod 10 = 0 then
-        PostMessage(FindWindowByWindowName(MainWindow), WM_CLOSE, 0, 0);
+        PostMessage(Window, WM_CLOSE, 0, 0);
     end
-    else if not InUse(ExpandConstant('{app}\KeyKnock.exe')) and not InUse(ExpandConstant('{app}\bao.exe')) then
+    else if ((Process = 0) or (WaitForSingleObject(Process, 0) = 0)) and not InUse(ExpandConstant('{app}\KeyKnock.exe')) and not InUse(ExpandConstant('{app}\bao.exe')) then
     begin
       Result := True;
-      exit;
+      break;
     end;
     Sleep(500);
   end;
-  Result := False;
+  if Process <> 0 then
+    CloseHandle(Process);
 end;
 
 function ProgramFile(I: Integer): String;

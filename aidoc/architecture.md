@@ -185,7 +185,7 @@ Administrators, SYSTEM.
 | Path | What |
 |---|---|
 | `keyknock.log` | KeyKnock's own log (`log.rs`): start (version, path, data folder and whether it came from `KEYKNOCK_DATA`), OpenBao start and exits, hook port, ask rules loaded or not, setup window steps, every unhandled exception with its stack. Never a value. Over 2 MB it is moved to `keyknock.log.old` at start. **Read it first when the owner reports a problem.** |
-| `settings.json` | port (8200), hook port (port + 2), path of `bao.exe`, `QuestionSeconds` (0: a question waits without a limit), the place by default, "quiet in full screen". Start-up settings only: rules about access are in OpenBao |
+| `settings.json` | port (8200), hook port (port + 2), path of `bao.exe` (see "Which OpenBao" below), `QuestionSeconds` (0: a question waits without a limit), the place by default, "quiet in full screen". Start-up settings only: rules about access are in OpenBao |
 | `clients.json` | client name → list of records it may read (`default` → `*`) |
 | `keys\lock.bin`, `keys\tray.bin`, `keys\client-<name>.bin`, `keys\open.bin` | the locks of the store (see above), password of the tray user, password of each client; encrypted with DPAPI for the Windows user. `door.bin`: the key of the door, new at every start |
 | `backup.json` | backup folder, last backup, last check, last error. No key |
@@ -199,6 +199,15 @@ Administrators, SYSTEM.
 The first start of `KeyKnock.exe` without a store opens `SetupWindow` (`tray/src/setup.rs`): the path of `bao.exe` (or a button to choose it),
 then the phrase, typed again from the note, then `setup::run`.
 The window that follows points to the taskbar settings and to the backups. Then the tray starts as usual.
+
+**Ports**: a new store takes 8200 and 8202, or when one of them is in use the next free ones (`choose_ports`). A port chosen with `kk setup --port` is never replaced.
+
+**Which OpenBao** (`current_bao`): it gets the key of the store, so it matters. The saved path holds, unless that file is gone or lies beside another `KeyKnock.exe`
+(a copy of before): then the `bao.exe` beside the running KeyKnock is taken. A path the owner chose elsewhere stays. The saved path itself is not changed.
+
+**Installed, and ended from outside**: the installer finds KeyKnock by the title of its hidden main window, `MAIN_WINDOW` in `tray/src/main.rs` and `MainWindow` in
+`installer/keyknock.iss`, which must be the same. `WM_CLOSE` to it ends KeyKnock in its own way, but not while a window is working (`is_working`: a new store, a new phrase).
+A copy with `unins000.exe` beside it is an installed one: it starts with Windows after the setup, and takes over the start of a copy in another folder.
 
 - Single node raft storage, listener on 127.0.0.1, UI on, `seal "static"` with the key from the
   environment (so it unseals by itself after a restart).
