@@ -1,5 +1,10 @@
 # An OpenBao that somebody else runs (issue 37)
 
+**Paused by the owner on 2026-12-26: no more work on this until they ask for it.** What is built stays and does nothing while no server is added. Why: for one person
+it brings no safety over the OpenBao on this computer, and takes some away. Here the audit hook asks also when a program goes straight to OpenBao, and without KeyKnock
+nobody gets a value. A server knows nothing of KeyKnock: whoever has a login to it reads there without a question, from any computer that reaches it. What a server is good
+for (several people or computers, an administrator who gives and takes rights) the owner does not need now.
+
 Design of 2026-12-24. All steps below are built (`rust/core/src/server.rs`, `servers.rs`, `door.rs`, `rust/tray/src/servers_page.rs`). What it must do: checks E01-E05 in the issue.
 
 ## In short
