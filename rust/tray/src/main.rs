@@ -150,12 +150,13 @@ impl App {
             self.windows.show(&self.link.ctx, Kind::Setup, "KeyKnock: first setup", [640.0, 440.0], || Box::new(SetupWindow::new(link, data, settings)));
             return Ok(());
         }
+        // before anything gets the key of the store, also the unlock window
+        settings.bao_path = keyknock_core::setup::current_bao(&settings.bao_path);
         let Some(key) = self.data.open()? else {
             log::info("Waiting for the recovery phrase");
             self.windows.show(&self.link.ctx, Kind::Unlock, "KeyKnock", [640.0, 330.0], || Box::new(UnlockWindow::new(link, data, settings)));
             return Ok(());
         };
-        settings.bao_path = keyknock_core::setup::current_bao(&settings.bao_path);
         if system::is_installed() && !self.from_variable {
             system::take_over_autostart();
         }
