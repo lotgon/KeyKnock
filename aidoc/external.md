@@ -67,7 +67,7 @@ A token, or a user and a password (userpass; a login for every order, ended afte
   saved is kept in memory, so it holds until KeyKnock is closed.
 - **Another address needs the login once more**: a login must not get to a server it was not made for.
 - https only, except for `127.0.0.1` (a server in Docker on this computer). While such a server is stopped, another user of this computer could take its port and get the
-  login; the window says so when such an address is added. An own CA can be given as a file, and then only that one is trusted, not those of the system; "do not check the certificate" does not exist.
+  login; the window says so when such an address is added. An own CA can be given as a file, and then only that one is trusted, not those of the system; the form shows its name, its last day and its fingerprint, because "your CA file" did not tell the owner which one was chosen (2026-12-26); "do not check the certificate" does not exist.
 - No redirects: a header with the token would go along to another address. The answer names the address, and the owner decides.
 - `why`, program and folder stay here: they tell the owner of the server things about this computer.
 - The client for servers is a type of its own that can only ask for the state, log in and out, look and read. What it can not do (init, unseal, write) nobody can call by mistake.

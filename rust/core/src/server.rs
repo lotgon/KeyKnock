@@ -4,12 +4,15 @@
 use crate::bao_client::{PLAIN, login_path};
 use crate::setup::values;
 use crate::{Error, Result, last_cause};
+use chrono::{DateTime, Utc};
 use percent_encoding::utf8_percent_encode;
 use reqwest::header::{HeaderValue, LOCATION};
 use reqwest::{Certificate, Method, Url, redirect::Policy};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
+use x509_parser::pem::Pem;
 use zeroize::Zeroizing;
 
 /// Where the records of a server are. Checked by [`Server::new`].
@@ -23,6 +26,34 @@ pub struct Place {
     /// Where in the mount the records are, or empty.
     pub folder: String,
     pub kv: Kv,
+}
+
+/// A certificate in a CA file, for the owner to see which one it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CaCertificate {
+    pub name: String,
+    pub until: DateTime<Utc>,
+    /// SHA-256, as openssl and browsers write it.
+    pub fingerprint: String,
+}
+
+/// The certificates of a CA file (PEM). An error when there is none, or one that can not be read.
+pub fn ca_certificates(pem: &str) -> Result<Vec<CaCertificate>> {
+    let bad = |x: &str| Error::BadInput(format!("the CA file can not be used: {x}"));
+    let mut all = vec![];
+    for block in Pem::iter_from_buffer(pem.as_bytes()) {
+        let block = block.map_err(|x| bad(&x.to_string()))?;
+        if block.label != "CERTIFICATE" {
+            continue; // a key, for example
+        }
+        let certificate = block.parse_x509().map_err(|x| bad(&x.to_string()))?;
+        let subject = certificate.subject();
+        let name = subject.iter_common_name().next().and_then(|n| n.as_str().ok()).map_or_else(|| subject.to_string(), str::to_owned);
+        let until = DateTime::from_timestamp(certificate.validity().not_after.timestamp(), 0).ok_or_else(|| bad("a date in it is wrong"))?;
+        let fingerprint = Sha256::digest(&block.contents).iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":");
+        all.push(CaCertificate { name, until, fingerprint });
+    }
+    if all.is_empty() { Err(Error::BadInput("the CA file holds no certificate: it has to be a PEM file".into())) } else { Ok(all) }
 }
 
 /// The version of the key-value store at a mount.

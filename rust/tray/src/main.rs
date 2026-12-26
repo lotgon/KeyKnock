@@ -315,7 +315,7 @@ impl App {
     fn show_settings(&mut self) {
         if let Some(host) = self.host.clone() {
             let (link, data, wanted, full) = (self.link.clone(), self.data.clone(), self.wanted.clone(), self.quiet.in_full_screen.clone());
-            self.windows.show(&self.link.ctx, Kind::Settings, "KeyKnock: settings", [800.0, 540.0], || Box::new(SettingsWindow::new(link, data, host, wanted, full)));
+            self.windows.show(&self.link.ctx, Kind::Settings, "KeyKnock: settings", [800.0, 620.0], || Box::new(SettingsWindow::new(link, data, host, wanted, full)));
             self.windows.repaint(&self.link.ctx, Kind::Settings);
         }
     }

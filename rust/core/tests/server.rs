@@ -3,7 +3,7 @@
 mod common;
 
 use common::{Store, all_lines, impostor, no_bao, write};
-use keyknock_core::server::{Kv, Login, Place, Problem, Server, Session};
+use keyknock_core::server::{Kv, Login, Place, Problem, Server, Session, ca_certificates};
 use keyknock_core::{AccessKind, Answer, BaoClient, Change, Door, Error, Host, Order, Permission, ReadOutcome, ServerInfo, VarState, setup};
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -324,6 +324,9 @@ async fn only_a_trusted_certificate_will_do() {
     }
     assert_eq!(Ok(()), ready, "{:?}", std::fs::read_dir(certificates.path()).unwrap().collect::<Vec<_>>());
     let ca = std::fs::read_to_string(&ca_file).unwrap();
+    let [shown] = &ca_certificates(&ca).unwrap()[..] else { panic!("one certificate") };
+    assert!(!shown.name.is_empty() && shown.until > chrono::Utc::now() && shown.fingerprint.len() == 95, "{shown:?}");
+    assert!(ca_certificates("no certificate").is_err());
     let server = Server::new(place("https", Some(ca))).unwrap();
     assert!(server.login(&token(ROOT)).await.is_ok());
     assert_eq!(Problem::MaybeLocked, problem(&server, &password("me", PASSWORD)).await, "it has no such logins at all");
