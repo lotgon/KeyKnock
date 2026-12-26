@@ -13,12 +13,15 @@ use std::time::{Duration, Instant};
 
 /// A program that reads a lot must not keep KeyKnock counting all the time.
 const PAUSE: Duration = Duration::from_secs(3);
+/// It is tried again by itself, and each time is a line in the log.
+const PAUSE_AFTER_PROBLEM: Duration = Duration::from_secs(10);
 
 pub struct SecretsWindow {
     link: Link,
     host: Arc<Host>,
     /// Counts the new lines of the history.
     news: Arc<AtomicU64>,
+    /// The news that are in `all`.
     seen: Option<u64>,
     looked: Option<Instant>,
     all: Option<Overview>,
@@ -40,12 +43,13 @@ impl SecretsWindow {
         if self.seen == Some(news) || self.work.is_running() {
             return;
         }
-        if let Some(wait) = self.looked.and_then(|at| PAUSE.checked_sub(at.elapsed())) {
+        let pause = if self.work.line.1 { PAUSE_AFTER_PROBLEM } else { PAUSE };
+        if let Some(wait) = self.looked.and_then(|at| pause.checked_sub(at.elapsed())) {
             return ui.ctx().request_repaint_after(wait);
         }
-        (self.seen, self.looked) = (Some(news), Some(Instant::now()));
+        self.looked = Some(Instant::now());
         let host = self.host.clone();
-        self.work.start(&self.link, ui, "", async move { host.overview().await }, |w, all| w.all = Some(all));
+        self.work.start(&self.link, ui, "", async move { host.overview().await }, move |w, all| (w.all, w.seen) = (Some(all), Some(news)));
     }
 
     fn list(&mut self, ui: &mut Ui, all: &Overview, permissions: &[Permission]) {

@@ -82,14 +82,13 @@ and dark; the program itself on made-up data. "Do not disturb" is new and only i
 
 ## Not written yet
 
-Forwarding of the history, alerts, the secrets overview window, a release.
+Forwarding of the history, alerts.
 The README says so in its status note; keep that note true.
 
 ## Repository state
 
-- Code and the guide for `.env` files are committed. Check `git status -sb`: at the time of
-  writing `main` was ahead of `origin/main` and waiting for the owner's `git push`.
-- No release, no tags, no topics, no CI.
+- First release: `v0.2.0`, unsigned, with the owner's OK of 2026-12-26. No topics.
+- CI: `rust.yml` (Windows, Linux, macOS), `installer.yml`, `claude-review.yml`.
 
 ## Issues
 
@@ -105,9 +104,9 @@ independent of the backup work; 10 needs 9.
 | [4](https://github.com/lotgon/KeyKnock/issues/4) | Nightly backup with status in the tray | done 2026-12-22, on the owner's store since 2026-12-23 |
 | [5](https://github.com/lotgon/KeyKnock/issues/5) | Restore command and weekly restore check | done 2026-12-22, on the owner's store since 2026-12-23 |
 | [6](https://github.com/lotgon/KeyKnock/issues/6) | Copy of the history outside the PC, heartbeat, alerts | 4 for the backup alerts |
-| [7](https://github.com/lotgon/KeyKnock/issues/7) | Secrets overview window | |
+| [7](https://github.com/lotgon/KeyKnock/issues/7) | Secrets overview window | done 2026-12-26; closed |
 | [8](https://github.com/lotgon/KeyKnock/issues/8) | `kk run`: mask encoded forms, refuse dangerous variables | |
-| [9](https://github.com/lotgon/KeyKnock/issues/9) | First release: an installer into Program Files that an AI agent can run, and the agent moves the project to it | the installer and its texts are built 2026-12-26. Left: an agent tries it on a clean Windows, the first release (only with the owner's OK: push a tag `v<version>`, `installer.yml` makes a draft, the owner publishes it), then signing |
+| [9](https://github.com/lotgon/KeyKnock/issues/9) | First release: an installer into Program Files that an AI agent can run, and the agent moves the project to it | the installer and its texts are built 2026-12-26. First release `v0.2.0` with the owner's OK of 2026-12-26 (push a tag `v<version>`, `installer.yml` makes a draft, publish it only with the owner's OK). Left: an agent tries it on a clean Windows, then signing |
 | [10](https://github.com/lotgon/KeyKnock/issues/10) | Announcement drafts for the owner to publish | 9 |
 | [11](https://github.com/lotgon/KeyKnock/issues/11) | First real use: setup by the owner, moving projects from `.env` | 2, 4, 5, 12 and the owner's "go" |
 | [12](https://github.com/lotgon/KeyKnock/issues/12) | Secrets by company and service, shared project file, one default account | done 2026-12-21; closed |
