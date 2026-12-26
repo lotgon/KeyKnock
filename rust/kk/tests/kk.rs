@@ -288,7 +288,7 @@ async fn a_program_gets_its_secrets_and_nobody_sees_them() {
     if no_bao() {
         return;
     }
-    let store = Store::new(3).await;
+    let store = Store::shared(3).await;
     let owner = &store.owner;
     owner.first_is_fine.store(true, Ordering::SeqCst);
     let host = store.start().await;
@@ -378,7 +378,7 @@ async fn says_what_is_on_a_server() {
         return;
     }
     // the server of somebody else is the OpenBao of another KeyKnock
-    let (store, other) = tokio::join!(Store::new(5), Store::new(5));
+    let (store, other) = tokio::join!(Store::shared(5), Store::shared(5));
     let (host, there) = tokio::join!(store.start(), other.start());
     let (page, page_there) = (store.page(&host).await, other.page(&there).await);
     write(&page, "acme/mail", "fake-mail").await;
@@ -422,7 +422,7 @@ async fn changes_go_through_the_owner() {
     if no_bao() {
         return;
     }
-    let store = Store::new(3).await;
+    let store = Store::shared(3).await;
     let owner = &store.owner;
     let host = store.start().await;
     let page = store.page(&host).await;
@@ -550,6 +550,7 @@ async fn a_store_is_made_and_comes_back_from_a_backup() {
     let backups = folder.path().join("backups");
     std::fs::create_dir(&backups).unwrap();
     let kk = Kk::new(&folder.path().join("store"), &folder.path().join("project"));
+    share_key(&kk.data);
     let port = setup::free_port().to_string();
     // nobody could see the phrase
     has(&kk.run(&["setup", "--port", &port]).await, 2, &["no console to show the recovery phrase"]);
@@ -584,6 +585,7 @@ async fn a_store_is_made_and_comes_back_from_a_backup() {
 
     let file = files_in(&backups, ".kkbackup").pop().unwrap();
     let other = Kk::new(&folder.path().join("other"), &folder.path().join("project"));
+    share_key(&other.data);
     let wrong = phrase::generate();
     has(&other.with(&[("KEYKNOCK_PHRASE", &wrong)], &["restore", file.to_str().unwrap()]).await, 2, &["not the words of the recovery phrase"]);
     has(&other.with(&given, &["restore", file.to_str().unwrap()]).await, 0, &["Now start KeyKnock"]);

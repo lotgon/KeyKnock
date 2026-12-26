@@ -153,14 +153,34 @@ pub struct Store {
     pub owner: Arc<Owner>,
 }
 
+/// The Keychain of macOS gives a key only to the program that made it, and asks the user about every other one. In a test nobody
+/// answers. So where kk and the test use one store, the key is there before, made up and open to every program. That was enough only in a
+/// Keychain made for the tests, see rust.yml.
+pub fn share_key(data: &Path) {
+    if cfg!(target_os = "macos") {
+        let args = ["add-generic-password", "-A", "-s", "KeyKnock", "-X", &"7a".repeat(32), "-a"];
+        assert!(std::process::Command::new("security").args(args).arg(data).status().unwrap().success());
+    }
+}
+
 impl Store {
     pub async fn new(answer_seconds: u64) -> Store {
+        Store::made(answer_seconds, |_| {}).await
+    }
+
+    /// For kk too, which is another program.
+    pub async fn shared(answer_seconds: u64) -> Store {
+        Store::made(answer_seconds, share_key).await
+    }
+
+    async fn made(answer_seconds: u64, before: fn(&Path)) -> Store {
         let folder = tempfile::tempdir().unwrap();
         // on macOS the temporary folder is reached through a link, and programs are known by their real path
         let root = if cfg!(unix) { folder.path().canonicalize().unwrap() } else { folder.path().to_owned() };
         let port = setup::free_port();
         let settings = Settings { port, hook_port: port + 2, answer_seconds, ..Settings::default() };
         let data = DataFolder::new(root.join("store")).unwrap();
+        before(data.root());
         let phrase = phrase::generate();
         setup::run(&data, &settings, &phrase).await.unwrap();
         let settings = data.load_settings().unwrap();

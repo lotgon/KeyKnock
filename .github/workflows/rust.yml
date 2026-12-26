@@ -39,6 +39,16 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then program="$(cygpath -m "$PWD/bao.exe")"; fi
           echo "KEYKNOCK_BAO=$program" >> "$GITHUB_ENV"
       - run: cargo clippy --all-targets --locked -- -D warnings
+      # a program that asks the Keychain of the login for the key of another one waits for a user, and nobody is there
+      - name: A Keychain for the tests
+        if: runner.os == 'macOS'
+        run: |
+          chain="$RUNNER_TEMP/test.keychain-db"
+          security create-keychain -p test "$chain"
+          security set-keychain-settings "$chain"
+          security unlock-keychain -p test "$chain"
+          security list-keychains -d user -s "$chain"
+          security default-keychain -d user -s "$chain"
       - name: Test
         if: runner.os != 'Linux'
         run: cargo test --locked --no-fail-fast

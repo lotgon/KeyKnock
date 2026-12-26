@@ -65,6 +65,7 @@ and dark; the program itself on made-up data. "Do not disturb" is new and only i
   in the corner, question and history windows was added in issue 12 and nobody has seen it yet.
 - A question that waits longer than two minutes, for example over a night.
 - **`kk` on macOS.** The tests ran on a Mac of GitHub for the first time on 2026-12-24: core, tray and windows pass, three tests of `kk` (`rust/kk/tests/kk.rs`) never ended.
+  The Keychain was asking a user who was not there; since 2026-12-26 the tests give it a key that is open to every program. With a real user macOS asks: see "For stage 6" in `rust.md`.
 - A long run (days), sleep and wake of the PC, several questions at once from different clients.
 - OpenBao versions other than 2.7.4.
 
