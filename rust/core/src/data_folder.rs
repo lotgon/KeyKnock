@@ -91,6 +91,55 @@ impl DataFolder {
         self.has_secret("tray")
     }
 
+    /// There was a store, and the file of OpenBao with all secrets is gone. OpenBao would begin an empty one in its place.
+    pub fn is_lost(&self) -> bool {
+        self.is_set_up() && self.bao_data().join("vault.db").try_exists().is_ok_and(|there| !there)
+    }
+
+    /// Makes room for a restored store: what is left of the lost one goes into a folder beside the history, which stays. Returns
+    /// that folder.
+    pub(crate) fn set_aside(&self) -> Result<PathBuf> {
+        let aside = self.root.join(format!("lost-{}", chrono::Local::now().format("%Y%m%d-%H%M%S")));
+        fs::create_dir(&aside)?;
+        for name in self.of_the_store()? {
+            if let Err(x) = fs::rename(self.root.join(&name), aside.join(&name)) {
+                self.move_back(&aside)?;
+                return Err(x.into());
+            }
+        }
+        Ok(aside)
+    }
+
+    /// Undoes [`Self::set_aside`]. What was made meanwhile goes away.
+    pub(crate) fn put_back(&self, aside: &Path) -> Result<()> {
+        for name in self.of_the_store()? {
+            let made = self.root.join(name);
+            if made.is_dir() { fs::remove_dir_all(&made)? } else { fs::remove_file(&made)? }
+        }
+        self.move_back(aside)
+    }
+
+    fn move_back(&self, aside: &Path) -> Result<()> {
+        for entry in fs::read_dir(aside)? {
+            let entry = entry?;
+            fs::rename(entry.path(), self.root.join(entry.file_name()))?;
+        }
+        Ok(fs::remove_dir(aside)?)
+    }
+
+    /// Everything but the history, the logs, the lock of the running KeyKnock and what was set aside before.
+    fn of_the_store(&self) -> Result<Vec<std::ffi::OsString>> {
+        let mut names = vec![];
+        for entry in fs::read_dir(&self.root)? {
+            let name = entry?.file_name();
+            let text = name.to_string_lossy();
+            if !(text.starts_with("history.") || text.contains(".log") || text == "running.lock" || text.starts_with("lost-")) {
+                names.push(name);
+            }
+        }
+        Ok(names)
+    }
+
     pub fn create(&self) -> Result<()> {
         // an empty folder made by somebody else has their access rights; one that holds something stays
         if fs::symlink_metadata(&self.root).is_ok_and(|m| m.is_dir()) {

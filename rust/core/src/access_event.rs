@@ -144,7 +144,10 @@ impl Reported {
         }
         let request = &audit["request"];
         let (path, operation) = (text(&request["path"]), text(&request["operation"]));
-        let failed = !text(&audit["error"]).is_empty();
+        let error = text(&audit["error"]);
+        let failed = !error.is_empty();
+        // a mistake of OpenBao or of the request is no refusal
+        let failure = if ["permission denied", "invalid token", "bad token"].iter().any(|no| error.contains(no)) { AccessKind::Refused } else { AccessKind::Failed };
         let who = account(text(&audit["auth"]["display_name"]));
 
         let (kind, who, secret) = if let Some(login) = LOGIN.captures(path) {
@@ -167,7 +170,7 @@ impl Reported {
             let response = &audit["response"];
             let kind = match operation {
                 _ if names_only && !failed => return None,
-                _ if failed => AccessKind::Refused,
+                _ if failed => failure,
                 _ if !response["wrap_info"].is_null() => AccessKind::Read, // a wrapped answer hands the secret over too
                 "read" if response["data"]["data"].is_null() => AccessKind::NotFound,
                 "read" => AccessKind::Read,
@@ -188,7 +191,7 @@ impl Reported {
             if !shown || who == TRAY_USER && operation == "read" {
                 return None;
             }
-            (if failed { AccessKind::Refused } else { AccessKind::Admin }, who, path.to_owned())
+            (if failed { failure } else { AccessKind::Admin }, who, path.to_owned())
         };
         Some(Reported::new(kind, who, &secret, request))
     }

@@ -119,6 +119,20 @@ impl Host {
         self.backup.lock().unwrap().clone()
     }
 
+    /// The secrets that were written or deleted since the last backup.
+    pub fn changed_since_backup(&self) -> Result<BTreeSet<String>> {
+        let mut changed = BTreeSet::new();
+        if let Some(last) = self.backup().and_then(|b| b.last) {
+            self.history.each(|e| {
+                if e.time > last && e.server.is_empty() && matches!(e.kind, AccessKind::Write | AccessKind::Delete) && !e.secret.starts_with("keyknock/") {
+                    let name = [" (description)", " (metadata)"].iter().find_map(|about| e.secret.strip_suffix(about));
+                    changed.insert(name.unwrap_or(&e.secret).to_owned());
+                }
+            })?;
+        }
+        Ok(changed)
+    }
+
     pub(crate) fn set_backup(&self, state: BackupState) -> Result<()> {
         state.save(&self.data)?;
         *self.backup.lock().unwrap() = Some(state);
@@ -479,7 +493,21 @@ pub(crate) async fn restore(data: &DataFolder, bao: Option<&Path>, file: &Path, 
     let key = tokio::task::spawn_blocking(move || phrase::open(&opened, &words)).await??.0;
     let content = BackupFile::read(&bytes, &key)?;
     let part = |name: &str| content.keys.get(name).ok_or(Error::Damaged("The backup lacks a key."));
-    let (seal, tray_password) = (part("seal")?.clone(), part("tray")?);
+    part("seal").and(part("tray"))?;
+    if !data.is_lost() {
+        return fill(data, bao, file, phrase, lock, key, &content).await;
+    }
+    let aside = data.set_aside()?;
+    log::info(&format!("The lost store: what is left of it is in {}", aside.display()));
+    let filled = fill(data, bao, file, phrase, lock, key, &content).await;
+    if filled.is_err() {
+        data.put_back(&aside)?;
+    }
+    filled
+}
+
+async fn fill(data: &DataFolder, bao: Option<&Path>, file: PathBuf, phrase: &str, lock: KeyLock, key: Zeroizing<[u8; 32]>, content: &BackupContent) -> Result<()> {
+    let (seal, tray_password) = (content.keys["seal"].clone(), &content.keys["tray"]);
     if data.is_set_up() || data.bao_data().exists() {
         return Err(Error::State(format!("There is a store in {} already. Move that folder away first.", data.root().display())));
     }
@@ -493,7 +521,7 @@ pub(crate) async fn restore(data: &DataFolder, bao: Option<&Path>, file: &Path, 
 
     let host = Host::start(data, &settings, StoreKey { key, seal }, Arc::new(setup::Silent)).await?;
     let filled = async {
-        load_snapshot(&mut BaoClient::new(settings.address()), &content).await?;
+        load_snapshot(&mut BaoClient::new(settings.address()), content).await?;
         host.write_new_owner(phrase).await
     };
     let filled = filled.await;

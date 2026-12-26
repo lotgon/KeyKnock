@@ -190,7 +190,8 @@ Administrators, SYSTEM.
 | `keys\lock.bin`, `keys\tray.bin`, `keys\client-<name>.bin`, `keys\open.bin` | the locks of the store (see above), password of the tray user, password of each client; encrypted with DPAPI for the Windows user. `door.bin`: the key of the door, new at every start |
 | `backup.json` | backup folder, last backup, last check, last error. No key |
 | `history.jsonl` | one JSON line per event: Time, Kind, Who (account), Secret (the record), App and Chain (seen by KeyKnock), Program, Why, Folder (what the client says), RequestId, Until, Always. Never a value. Lines before 2026-12-23 have no App: their Program may be either |
-| `openbao.hcl`, the raft data folder, `openbao-server.log` | OpenBao's own files. The config has no keys in it |
+| `openbao.hcl`, the raft data folder, `openbao-server.log` | OpenBao's own files. The config has no keys in it. When `vault.db` is gone from a store that was set up (`DataFolder::is_lost`), KeyKnock does not start OpenBao, which would begin an empty store, and offers the restore |
+| `lost-<time>/` | what was left of such a store when a backup was restored in its place. The history and the logs stay where they are |
 
 `KEYKNOCK_PHRASE` exists for `kk setup` and `kk restore` in scripts and tests only. A login on the OpenBao page lives one hour.
 

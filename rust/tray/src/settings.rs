@@ -4,7 +4,7 @@ use crate::link::{Link, Work};
 use crate::phrase_pages::{PhrasePages, Step};
 use crate::texts::{self, Tone};
 use crate::{look, system, windows::Window};
-use chrono::Local;
+use chrono::{DateTime, FixedOffset, Local};
 use eframe::egui::{self, Panel, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 use crate::servers_page::ServerForm;
@@ -72,6 +72,8 @@ pub struct SettingsWindow {
     page: Page,
     pub(crate) doing: Doing,
     folder: String,
+    /// How many secrets were changed since the last backup, and for which backup and length of the history it was counted.
+    changed: ((Option<DateTime<FixedOffset>>, u64), usize),
     chosen: Vec<Permission>,
     /// `None`: not read yet, or it failed.
     pub(crate) servers: Option<Vec<Result<ServerInfo, String>>>,
@@ -91,6 +93,7 @@ impl SettingsWindow {
             page: Page::General,
             doing: Doing::Nothing,
             folder: backup.as_ref().map(|b| b.folder.display().to_string()).unwrap_or_default(),
+            changed: Default::default(),
             chosen: vec![],
             servers: None,
             default_place: String::new(),
@@ -151,8 +154,19 @@ impl SettingsWindow {
         });
     }
 
+    /// Reads the whole history, but only when it has grown.
+    fn changed_since(&mut self, last: Option<DateTime<FixedOffset>>) -> usize {
+        let now = (last, self.data.history_file().metadata().map_or(0, |m| m.len()));
+        if self.changed.0 != now {
+            let count = self.host.changed_since_backup().inspect_err(|x| log::error("Could not count the changes", x)).map_or(0, |changed| changed.len());
+            self.changed = (now, count);
+        }
+        self.changed.1
+    }
+
     fn backups(&mut self, ui: &mut Ui) {
         let state = self.host.backup();
+        let changed = state.as_ref().map_or(0, |b| self.changed_since(b.last));
         let folder = PathBuf::from(self.folder.trim().trim_matches('"'));
         // there is something to press only for a folder that is not in use yet
         let is_new = !folder.as_os_str().is_empty() && state.as_ref().is_none_or(|b| !is_same(&b.folder, &folder));
@@ -173,6 +187,11 @@ impl SettingsWindow {
                     let now = Local::now().fixed_offset();
                     let text = b.text(now) + &b.checked.map_or(String::new(), |c| format!("\nRestored for a check: {}", c.with_timezone(&Local).format("%Y-%m-%d")));
                     if b.is_problem(now) { look::problem(ui, text) } else { _ = ui.label(text) }
+                    match changed {
+                        0 => {}
+                        1 => _ = ui.label("One secret was changed after it. The next backup saves it."),
+                        n => _ = ui.label(format!("{n} secrets were changed after it. The next backup saves them.")),
+                    }
                     if let Some(x) = &b.error {
                         look::problem(ui, format!("The last try failed: {x}"));
                     }
@@ -188,6 +207,7 @@ impl SettingsWindow {
                 look::field(ui, "Folder", &mut self.folder, 310.0);
                 browse = ui.button("Browse...").clicked();
             });
+            look::hint(ui, "A folder of a cloud drive: KeyKnock sees that the file is in the folder, not whether the drive has sent it. Look at the icon of the drive.");
             look::hint(
                 ui,
                 "Only your recovery phrase opens these backups. KeyKnock restores the first one, and then at least one a week, into a temporary place to see that it works. \

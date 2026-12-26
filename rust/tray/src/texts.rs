@@ -28,6 +28,7 @@ pub fn kind(e: &AccessEvent) -> String {
         AccessKind::BackupFailed => "BACKUP FAILED",
         AccessKind::Admin => "changed the settings",
         AccessKind::RefusedByServer => "REFUSED by the server",
+        AccessKind::Failed if e.server.is_empty() => "FAILED, a problem of OpenBao",
         AccessKind::Failed => "FAILED, nothing from the server",
     }
     .into()

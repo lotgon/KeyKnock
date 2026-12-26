@@ -154,6 +154,51 @@ async fn a_backup_can_be_restored_with_its_phrase() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_lost_store_is_noticed_and_comes_back_from_a_backup() {
+    if no_bao() {
+        return;
+    }
+    let (store, host, page, target) = a_store().await;
+    host.switch_on_backups(&target).await.unwrap();
+    assert!(host.changed_since_backup().unwrap().is_empty());
+    write(&page, "acme/late", "fake-late").await;
+    write(&page, "acme/late", "fake-later").await;
+    assert_eq!(BTreeSet::from(["acme/late".to_owned()]), host.changed_since_backup().unwrap());
+    host.stop().await;
+    let (key, root) = (|| store.data.open().unwrap().unwrap(), store.data.root());
+    let lines = std::fs::read(store.data.history_file()).unwrap();
+
+    // nothing is begun in its place
+    assert!(!store.data.is_lost());
+    std::fs::remove_dir_all(store.data.bao_data()).unwrap();
+    assert!(store.data.is_lost());
+    let started = Host::start(&store.data, &store.settings, key(), store.owner.clone()).await;
+    assert!(matches!(started, Err(Error::State(text)) if text.contains("restore a backup")));
+    assert!(!store.data.bao_data().exists());
+
+    // what goes wrong leaves everything as it was
+    let names = || std::fs::read_dir(root).unwrap().map(|e| e.unwrap().file_name()).collect::<BTreeSet<_>>();
+    let before = names();
+    let file = &files_in(&target, ".kkbackup")[0];
+    assert_eq!(Err(Error::WrongPhrase), setup::restore(&store.data, None, file, &phrase::generate()).await);
+    let port = std::net::TcpListener::bind(("127.0.0.1", store.settings.port)).unwrap();
+    assert!(setup::restore(&store.data, None, file, &store.phrase).await.is_err());
+    drop(port);
+    assert_eq!(before, names());
+    assert!(store.data.is_lost());
+    key();
+
+    setup::restore(&store.data, None, file, &store.phrase).await.unwrap();
+    assert!(!store.data.is_lost());
+    assert!(std::fs::read(store.data.history_file()).unwrap().starts_with(&lines), "the history stays");
+    store.owner.say(Answer::Once);
+    let host = store.start().await;
+    assert_eq!("fake-gitlab-token", read(&store.login("default").await, "acme/gitlab").await);
+    assert_eq!("404", read(&store.login("default").await, "acme/late").await);
+    host.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn every_backup_brings_a_copy_that_opens_without_keyknock() {
     if no_bao() {
         return;

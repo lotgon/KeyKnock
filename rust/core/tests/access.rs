@@ -27,6 +27,8 @@ fn kinds() {
     for (path, operation, response, error, kind) in [
         ("secrets/data/a/b", "read", json!({ "wrap_info": { "accessor": "abc" } }), "", Read),
         ("secrets/data/a/b", "read", json!({}), "1 error occurred: permission denied", Refused),
+        ("secrets/data/a/b", "read", json!({}), "1 error occurred: database not open", Failed),
+        ("sys/policies/acl/x", "update", json!({}), "invalid policy", Failed),
         ("secrets/data/a/b", "read", json!({}), "", NotFound),
         ("secrets/data/a/b", "create", json!({}), "", Write),
         ("secrets/metadata/a/b", "delete", json!({}), "", Delete),

@@ -4,7 +4,7 @@ use crate::link::{Link, Work};
 use crate::phrase_pages::{PhrasePages, Step};
 use crate::{look, system, windows::Window};
 use eframe::egui::Ui;
-use keyknock_core::{DataFolder, Host, Result, Settings, log, setup};
+use keyknock_core::{BackupState, DataFolder, Host, Result, Settings, log, setup};
 use std::path::PathBuf;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -27,6 +27,8 @@ async fn choose_file(title: &str, kind: &str, extension: &str) -> Result<Option<
 
 enum Page {
     Welcome,
+    /// There was a store, and it is gone.
+    Lost,
     Phrase(PhrasePages),
     Ready,
     Restore { file: String, words: String },
@@ -47,6 +49,33 @@ impl SetupWindow {
         setup::choose_ports(&mut settings);
         log::info(&format!("Setup window: OpenBao {}", if settings.bao_path.as_os_str().is_empty() { "not found".into() } else { settings.bao_path.display().to_string() }));
         SetupWindow { link, data, settings, page: Page::Welcome, work: Work::default() }
+    }
+
+    /// For [`DataFolder::is_lost`].
+    pub fn lost(link: Link, data: DataFolder, settings: Settings) -> SetupWindow {
+        log::warn(&format!("The secrets are not in {} any more: showing the window for a restore", data.bao_data().display()));
+        SetupWindow { link, data, settings, page: Page::Lost, work: Work::default() }
+    }
+
+    fn ask_for_backup(&mut self) {
+        let last = BackupState::load(&self.data).ok().flatten().and_then(|b| b.last_file).filter(|file| file.is_file());
+        self.page = Page::Restore { file: last.map(|file| file.display().to_string()).unwrap_or_default(), words: String::new() };
+        self.work.line = Default::default();
+    }
+
+    /// `false`: KeyKnock ends.
+    fn lost_page(&mut self, ui: &mut Ui) -> bool {
+        let pressed = look::bottom(ui, &self.work.line, false, &["Restore from a backup...", "Exit"]);
+        look::page(ui, "Your secrets are not there", false, |ui| {
+            look::problem(ui, format!("KeyKnock keeps them in this folder, and OpenBao's file is gone:\n{}", self.data.bao_data().display()));
+            ui.label("Until this is solved no program gets a secret. KeyKnock changed nothing.");
+            ui.label("Did you or a cleaning program move the folder? Put it back and start KeyKnock again.");
+            ui.label("Otherwise restore the newest backup with your recovery phrase. What was changed after that backup is lost.");
+        });
+        if pressed == Some(0) {
+            self.ask_for_backup();
+        }
+        pressed != Some(1)
     }
 
     fn has_bao(&mut self) -> bool {
@@ -95,7 +124,7 @@ impl SetupWindow {
         }
         match pressed {
             Some(0) if self.has_bao() => (self.page, self.work.line) = (Page::Phrase(PhrasePages::default()), Default::default()),
-            Some(2) if self.has_bao() => (self.page, self.work.line) = (Page::Restore { file: String::new(), words: String::new() }, Default::default()),
+            Some(2) if self.has_bao() => self.ask_for_backup(),
             Some(1) => return false,
             _ => {}
         }
@@ -112,7 +141,7 @@ impl SetupWindow {
     }
 
     fn restore(&mut self, ui: &mut Ui) {
-        let working = self.work.is_running();
+        let (working, is_lost) = (self.work.is_running(), self.data.is_lost());
         let Page::Restore { file, words } = &mut self.page else { return };
         let pressed = look::bottom(ui, &self.work.line, working, &["Restore", "Back"]);
         let (browse, entered) = look::page(ui, "Restore from a backup", working, |ui| {
@@ -122,6 +151,14 @@ impl SetupWindow {
                 ui.button("Browse...").clicked()
             });
             let entered = ui.horizontal(|ui| look::field(ui, "Recovery phrase", words, 430.0).1).inner;
+            look::hint(
+                ui,
+                if is_lost {
+                    "The history of the reads on this computer stays."
+                } else {
+                    "The secrets, their descriptions, the rules and the permissions come back. The history of the reads is not in a backup: it begins anew."
+                },
+            );
             login_hint(ui);
             (browse.inner, entered)
         });
@@ -133,7 +170,7 @@ impl SetupWindow {
             });
         } else if pressed == Some(1) {
             words.zeroize();
-            (self.page, self.work.line) = (Page::Welcome, Default::default());
+            (self.page, self.work.line) = (if is_lost { Page::Lost } else { Page::Welcome }, Default::default());
         } else if pressed == Some(0) || entered {
             let (from, words) = (PathBuf::from(file.trim().trim_matches('"')), Zeroizing::new(words.clone()));
             let (data, bao) = (self.data.clone(), self.settings.bao_path.clone());
@@ -155,6 +192,7 @@ impl Window for SetupWindow {
         }
         match &mut self.page {
             Page::Welcome => return self.welcome(ui),
+            Page::Lost => return self.lost_page(ui),
             Page::Restore { .. } => self.restore(ui),
             Page::Phrase(pages) => {
                 let working = self.work.is_running();
