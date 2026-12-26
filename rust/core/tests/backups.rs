@@ -195,6 +195,7 @@ async fn a_lost_store_is_noticed_and_comes_back_from_a_backup() {
     let host = store.start().await;
     assert_eq!("fake-gitlab-token", read(&store.login("default").await, "acme/gitlab").await);
     assert_eq!("404", read(&store.login("default").await, "acme/late").await);
+    assert!(host.changed_since_backup().unwrap().is_empty(), "the lost change is not one of this store");
     host.stop().await;
 }
 

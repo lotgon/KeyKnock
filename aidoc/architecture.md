@@ -175,7 +175,7 @@ The page "Backups" of the settings: a folder.
   `keepass_file.rs` writes the format KDBX 4.0 (AES-256, Argon2id with the numbers of `KeyLock`) in memory, reads it back and compares every
   value before the file goes to the folder. The file needs the words themselves, so while the copy is on, the phrase lies in `backup.json`, encrypted with the store key; a new phrase
   replaces it, a restore on another computer does not bring it back. When only this copy fails, the backup itself counts, and the icon turns orange.
-- **Restore** (`kk restore`, or the button in the setup window): only where there is no store; takes the phrase, and the same ports as before.
+- **Restore** (`kk restore`, or the button in the setup window): only where there is no store, or a lost one (see `is_lost`): what is left of it goes into `lost-<time>/` and comes back when the restore fails, the history stays; takes the phrase, and the same ports as before.
 
 ## Data folder
 
@@ -250,7 +250,7 @@ A copy with `unins000.exe` beside it is an installed one: it starts with Windows
 | `readable_copy.rs`, `keepass_file.rs` | which record becomes which KeePass entry; writes a KeePass file (KDBX 4.0), and reads its own back as a check |
 | `overview.rs` | the records with what the history knows about each, for the secrets window; no values |
 | `access_event.rs`, `history.rs`, `log.rs` | audit record → `AccessEvent` and its `AccessKind`; `history.jsonl`; `keyknock.log` |
-| `setup.rs` | first setup, restore into an empty place, accounts and policies, records, fields, ask rules, descriptions |
+| `setup.rs` | first setup, restore, accounts and policies, records, fields, ask rules, descriptions |
 | `record.rs`, `env_file.rs`, `output_mask.rs` | `SecretRef` (`company/service#field`, default field `value`); `.env` and `keyknock.env`, "looks like a secret"; `***` in the output |
 | **`rust/kk/src/`** | `main.rs` the commands, `child.rs` the program that gets the secrets, `import.rs`, `typed.rs` hidden input |
 | **`rust/tray/src/`** | the program `KeyKnock.exe` |
