@@ -72,6 +72,7 @@ impl Screen {
         self.0.get_by_role_and_label(egui::Role::TextInput, field).focus();
         self.0.key_combination_modifiers(egui::Modifiers::COMMAND, &[Key::A]);
         self.0.run_steps(2);
+        self.0.key_press(Key::Delete); // an empty text would not take the old one away
         self.0.get_by_role_and_label(egui::Role::TextInput, field).type_text(text);
         self.steps();
     }
@@ -244,14 +245,20 @@ fn a_new_token_is_named_by_the_owner_and_never_shown() {
     assert!(screen.has("Copied by") && screen.has("gh.exe (signed by Example)") && screen.has("Made by"));
     std::thread::sleep(A_WHILE);
     screen.steps();
-    screen.fill("Save it as", "no name");
-    screen.press("Create");
-    assert!(screen.has("A name is like") && matches!(answer.try_recv(), Err(TryRecvError::Empty)));
-    screen.fill("Save it as", "work@acme/new");
-    screen.press("Create");
-    assert!(screen.has("It is saved on this computer") && matches!(answer.try_recv(), Err(TryRecvError::Empty)));
-    screen.fill("Save it as", "claude/old");
-    assert!(screen.has("There is such a record already") && screen.has("Description, if it has none: Reviews of pull requests"));
+    const FROM: &str = "From (company or person)";
+    assert!(screen.has("It is saved as claude/personal/oauthToken."));
+    for (from, name, problem) in [("claude", "no name", "Both are letters"), ("work@acme", "new", "It is saved on this computer"), ("acme", " ", "The name is missing")] {
+        screen.fill(FROM, from);
+        screen.fill("Name", name);
+        screen.press("Create");
+        assert!(screen.has(problem) && matches!(answer.try_recv(), Err(TryRecvError::Empty)), "{from} {name}");
+    }
+    screen.fill(FROM, "");
+    screen.fill("Name", "jira");
+    assert!(screen.has("It is saved as jira."));
+    screen.fill(FROM, " claude ");
+    screen.fill("Name", "old");
+    assert!(screen.has("There is a record claude/old already") && screen.has("Description, if it has none: Reviews of pull requests"));
     screen.press("Create");
     assert_eq!("claude/old", answer.try_recv().unwrap().unwrap().record);
     stage.send_replace(Stage::Browser);
