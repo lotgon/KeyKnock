@@ -44,6 +44,7 @@ pub struct SetupWindow {
 impl SetupWindow {
     pub fn new(link: Link, data: DataFolder, mut settings: Settings) -> SetupWindow {
         settings.bao_path = setup::find_bao(Some(&settings.bao_path)).unwrap_or_default();
+        setup::choose_ports(&mut settings);
         log::info(&format!("Setup window: OpenBao {}", if settings.bao_path.as_os_str().is_empty() { "not found".into() } else { settings.bao_path.display().to_string() }));
         SetupWindow { link, data, settings, page: Page::Welcome, work: Work::default() }
     }
@@ -167,6 +168,9 @@ impl Window for SetupWindow {
                 let pressed = look::bottom(ui, &self.work.line, false, &["Start KeyKnock"]);
                 look::page(ui, "The store is ready", false, |ui| {
                     ui.label("KeyKnock lives as a key icon near the clock.");
+                    if system::is_installed() {
+                        ui.label("It starts with Windows; you can change that in its settings.");
+                    }
                     if system::HAS_DESKTOP_SETTINGS {
                         ui.label("Windows may hide new icons: in Settings, under \"Other system tray icons\", switch KeyKnock on.");
                         if ui.button("Open these Settings").clicked() {

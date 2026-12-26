@@ -68,7 +68,7 @@ Different on purpose:
 - `kk run` of a project without secrets, or with `--only` of none, needs no running KeyKnock.
 - `kk run -- tool.cmd` does not look into the current folder, only `.\tool.cmd` does (a rule of Rust's standard library, and safer); the message says so.
 - `kk import` writes the new file before it asks, as `keyknock.env.new`: afterwards only the renaming can fail.
-- `kk setup` and `kk restore` give 3, not 2, when it can not be done now (a port in use, no OpenBao).
+- `kk setup` and `kk restore` give 3, not 2, when it can not be done now (a port in use with `--port`, no OpenBao).
 - `.sh` and `.ps1` get their interpreter on Windows only; elsewhere the first line of a script says how it runs.
 - A signal to end `kk run` (Linux, macOS) goes on to the program; when the program has ended and only something it left behind holds its output, the signal ends `kk`. When nobody reads the output any more, the pipe of the program closes too.
 - A typed line that the system would cut off (macOS: 1024 characters) is refused: such a value goes through a pipe.

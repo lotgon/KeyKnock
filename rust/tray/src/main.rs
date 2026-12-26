@@ -31,6 +31,9 @@ use std::sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}, mpsc};
 use std::time::Duration;
 use windows::{Kind, Windows};
 
+/// The installer finds a running KeyKnock by it and asks it to close, see `installer/keyknock.iss`.
+const MAIN_WINDOW: &str = "KeyKnock in the background";
+
 fn main() {
     // a mistake must not look like a silent exit; the log has it already
     match std::panic::catch_unwind(run) {
@@ -79,7 +82,7 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let runtime = tokio::runtime::Runtime::new()?;
     let handle = runtime.handle().clone();
     // eframe wants a main window. It lies outside the screen and hides itself with its first frame.
-    let main_window = ViewportBuilder::default().with_title("KeyKnock").with_visible(false).with_active(false).with_taskbar(false).with_decorations(false);
+    let main_window = ViewportBuilder::default().with_title(MAIN_WINDOW).with_visible(false).with_active(false).with_taskbar(false).with_decorations(false);
     let main_window = main_window.with_transparent(true).with_inner_size([1.0, 1.0]).with_position([-32000.0, -32000.0]);
     let options = eframe::NativeOptions { viewport: main_window, ..Default::default() };
     eframe::run_native("KeyKnock", options, Box::new(move |cc| Ok(Box::new(App::new(cc.egui_ctx.clone(), handle, data, from_variable)))))?;
@@ -105,6 +108,8 @@ struct App {
     wanted: Wanted,
     /// The main window; eframe shows it after its first frame.
     is_hidden: bool,
+    is_stopping: bool,
+    is_over: bool,
 }
 
 impl App {
@@ -127,6 +132,8 @@ impl App {
             filter: Arc::default(),
             wanted: Wanted::default(),
             is_hidden: false,
+            is_stopping: false,
+            is_over: false,
         };
         if let Err(x) = app.begin() {
             app.failed(&x);
@@ -136,18 +143,23 @@ impl App {
 
     /// The store opens and KeyKnock runs, or a window helps to get there.
     fn begin(&mut self) -> Result<()> {
-        let settings = self.data.load_settings()?;
+        let mut settings = self.data.load_settings()?;
         let (link, data) = (self.link.clone(), self.data.clone());
         if !self.data.is_set_up() {
             log::info("No store yet: showing the setup window");
             self.windows.show(&self.link.ctx, Kind::Setup, "KeyKnock: first setup", [640.0, 440.0], || Box::new(SetupWindow::new(link, data, settings)));
             return Ok(());
         }
+        // before anything gets the key of the store, also the unlock window
+        settings.bao_path = keyknock_core::setup::current_bao(&settings.bao_path);
         let Some(key) = self.data.open()? else {
             log::info("Waiting for the recovery phrase");
             self.windows.show(&self.link.ctx, Kind::Unlock, "KeyKnock", [640.0, 330.0], || Box::new(UnlockWindow::new(link, data, settings)));
             return Ok(());
         };
+        if system::is_installed() && !self.from_variable {
+            system::take_over_autostart();
+        }
         self.tray = Tray::new(&self.link);
         self.link.runtime.spawn(system::show_icon_near_clock());
         self.link.runtime.spawn(async move {
@@ -243,6 +255,7 @@ impl App {
             Msg::Stopped => {
                 self.windows.close_all();
                 self.corner.clear();
+                self.is_over = true;
                 self.link.ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
             }
         }
@@ -321,6 +334,9 @@ impl App {
     }
 
     fn stop(&mut self) {
+        if std::mem::replace(&mut self.is_stopping, true) {
+            return;
+        }
         self.tray = None;
         let link = self.link.clone();
         match self.host.take() {
@@ -337,6 +353,9 @@ impl App {
             // the window has made a store that opens, or the owner gave up
             Kind::Setup | Kind::Unlock => {
                 if self.data.is_set_up() && self.data.open().is_ok_and(|key| key.is_some()) {
+                    if kind == Kind::Setup && system::is_installed() && !self.from_variable {
+                        system::set_autostart(true);
+                    }
                     if let Err(x) = self.begin() {
                         self.failed(&x);
                     }
@@ -360,6 +379,16 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         while let Ok(message) = self.messages.try_recv() {
             self.take(message);
+        }
+        // the installer or the system wants KeyKnock to end: what has begun is finished first
+        if !self.is_over && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            if self.windows.is_working() {
+                log::info("Asked to close, but a window is still working");
+            } else if !self.is_stopping {
+                log::info("Asked to close");
+                self.stop();
+            }
         }
         let is_quiet = self.quiet.is_on();
         if is_quiet {

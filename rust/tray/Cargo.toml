@@ -33,6 +33,9 @@ tray-icon = "0.29"
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = "0.3"
 
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
 [dev-dependencies]
 egui_kittest = { version = "0.38", default-features = false }
 reqwest = { version = "0.13", default-features = false }

@@ -100,7 +100,7 @@ KeyKnock does not use these any more (see "The phrase, and no owner password" in
 - Two older hangs may have the same cause, not proven: `DELETE sys/mounts/<name>` of a kv v2 mount that never answered (seen in a loop of create + delete on the 13th
   cycle), and one start right after a restore (264 more starts did not show it again). KeyKnock still deletes no mount.
 - The watch in `host.rs` stays: it notices a hang by `sys/seal-status` and starts OpenBao again.
-  **Gap:** in some hangs without the setting `sys/seal-status` still answered, while logins that need a read from the database did not. `WatchAnswers` does not see those.
+  **Gap:** in some hangs without the setting `sys/seal-status` still answered, while logins that need a read from the database did not. `watch_answers` does not see those.
 
 ## Other facts
 

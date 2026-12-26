@@ -6,6 +6,7 @@ Last updated: 2026-12-26. Update this file in the same commit as the work.
 
 | Feature | How it was verified |
 |---|---|
+| Installer (issue 9): programs in Program Files that only an administrator can replace, `kk` in `PATH`, started as the user through Explorer; an update while KeyKnock runs and while `kk run` runs; an update that can not go through leaves the programs of before; uninstalling leaves the store; a copy from another folder is taken over (its OpenBao, the start with Windows) | `installer/test.ps1` on a computer of GitHub at every pull request (since 2026-12-26). **Not checked:** the pages of the installer, the administrator prompt, a first installation without a store up to the end of the setup window, an AI agent that does it all from `docs/for-ai-agents.md`. **Known gap:** when another account gives the administrator rights, the uninstaller leaves the start with Windows of the user, which then points to nothing |
 | Tray icon on Windows 11: the setup window tells the owner to switch it on and opens Settings > Taskbar; KeyKnock also sets `IsPromoted` = 1 in `HKCU\Control Panel\NotifyIconSettings\<id>` when Windows has no value yet | manual run. A running Explorer ignores that value: even promoted, a new icon stayed hidden (KeyKnock and a test icon from PowerShell); icons switched on in Settings show at once. It may help after Explorer restarts, not checked |
 | `keyknock.log`; a second start says "already running"; a store from `KEYKNOCK_DATA` is announced in a balloon; failing rule reads retried from 2 s up to a minute and reported once | tests for the history part; manual run of the second start |
 | Changes with a click (`kk set`, `import`, `ask`, `client`): one window for an order, Deny and no answer change nothing, weakening lines marked and first | test against real OpenBao (answers injected); used by the owner on the real store, Allow only |
@@ -72,7 +73,7 @@ and dark; the program itself on made-up data. "Do not disturb" is new and only i
 - `kk set` of a new record writes a `NotFound` line by `owner` before the `Write` line (issue 3).
 - OpenBao can hang when its database file grows (see `openbao-notes.md`); avoided up to 64 MB.
 - A program that runs inside a go-between only, such as an agent that is a Node script started from a terminal, is taken for the terminal.
-- The setup and a restore stop with a clear message when a port is taken, but do not take another port (issue 9).
+- A restore stops with a clear message when a port is taken; a new store takes another port by itself.
 - If OpenBao does not start again after a recovery that set the new password, the window says "It failed" although the
   password is new (seen in the code, never happened).
 - `kk` may crash with an unhandled exception when OpenBao does not answer.
@@ -105,7 +106,7 @@ independent of the backup work; 10 needs 9.
 | [6](https://github.com/lotgon/KeyKnock/issues/6) | Copy of the history outside the PC, heartbeat, alerts | 4 for the backup alerts |
 | [7](https://github.com/lotgon/KeyKnock/issues/7) | Secrets overview window | |
 | [8](https://github.com/lotgon/KeyKnock/issues/8) | `kk run`: mask encoded forms, refuse dangerous variables | |
-| [9](https://github.com/lotgon/KeyKnock/issues/9) | First release: an installer into Program Files that an AI agent can run, and the agent moves the project to it | 2, 4, 5 |
+| [9](https://github.com/lotgon/KeyKnock/issues/9) | First release: an installer into Program Files that an AI agent can run, and the agent moves the project to it | the installer and its texts are built 2026-12-26. Left: an agent tries it on a clean Windows, the first release (only with the owner's OK: push a tag `v<version>`, `installer.yml` makes a draft, the owner publishes it), then signing |
 | [10](https://github.com/lotgon/KeyKnock/issues/10) | Announcement drafts for the owner to publish | 9 |
 | [11](https://github.com/lotgon/KeyKnock/issues/11) | First real use: setup by the owner, moving projects from `.env` | 2, 4, 5, 12 and the owner's "go" |
 | [12](https://github.com/lotgon/KeyKnock/issues/12) | Secrets by company and service, shared project file, one default account | done 2026-12-21; closed |

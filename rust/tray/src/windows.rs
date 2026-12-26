@@ -168,6 +168,11 @@ impl Windows {
         refused
     }
 
+    /// Something that must not stop halfway, such as making the store.
+    pub fn is_working(&self) -> bool {
+        self.open.iter().any(|o| o.slot.lock().unwrap_or_else(PoisonError::into_inner).window.is_working())
+    }
+
     pub fn close_all(&mut self) {
         self.open.clear();
     }
