@@ -490,9 +490,22 @@ impl Host {
             let secret: SecretRef = secret.parse()?;
             records.entry(secret.record(&default_place)).or_default().push(secret);
         }
+        let outcome = self.read_records(order, &records, from, gone).await;
+        // no hook hears of it when OpenBao does not answer
+        if let Err(Error::Connection(why)) = &outcome {
+            log::warn(&format!("OpenBao gave nothing for {}: {why}", records.keys().cloned().collect::<Vec<_>>().join(", ")));
+            let caller = self.find_door_caller(from).await?;
+            for record in records.keys().filter(|record| on_server(record).is_none()) {
+                self.record(order.event(AccessKind::Failed, record).by(&caller))?;
+            }
+        }
+        outcome
+    }
+
+    async fn read_records(self: &Arc<Self>, order: &Order, records: &BTreeMap<String, Vec<SecretRef>>, from: SocketAddr, gone: CancellationToken) -> Result<ReadOutcome> {
         let mut bao = self.login_of(&order.client, &order.event(AccessKind::Read, "")).await?;
         let mut there = BTreeMap::new();
-        let outcome = self.read_with(&mut bao, &mut there, order, &records, from, gone).await;
+        let outcome = self.read_with(&mut bao, &mut there, order, records, from, gone).await;
         bao.logout().await; // whatever came of it: a login that is left behind stays in OpenBao for weeks
         // the program does not wait for a slow server
         tokio::spawn(async move { futures_util::future::join_all(there.into_values().map(|at: There| at.session.end())).await });

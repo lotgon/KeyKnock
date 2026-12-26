@@ -97,7 +97,7 @@ pub async fn run(data: &DataFolder, settings: &Settings, phrase: &str) -> Result
     data.save_secret("tray", &filled?) // last: it marks a finished setup
 }
 
-/// Makes a store from a backup file and its recovery phrase, in a data folder that has none yet. Nightly backups go on into
+/// Makes a store from a backup file and its recovery phrase, in a data folder that has none yet or has lost it. Nightly backups go on into
 /// the folder of the file.
 pub async fn restore(data: &DataFolder, bao: Option<&Path>, file: &Path, phrase: &str) -> Result<()> {
     crate::backups::restore(data, bao, file, phrase).await

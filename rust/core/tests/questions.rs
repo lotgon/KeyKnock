@@ -298,6 +298,9 @@ async fn an_openbao_that_does_not_answer_is_started_again() {
     let before = host.bao_pid();
     freeze(before);
     assert!(!client.answers(Duration::from_secs(1)).await);
+    let order = Order { client: "default".into(), ..Default::default() };
+    let door = Door::new(&store.data).unwrap();
+    let read_meanwhile = tokio::spawn(async move { door.read(&order, &["acme/prod-db".into()]).await });
     for _ in 0..600 {
         if !owner.problems.lock().unwrap().is_empty() {
             break;
@@ -308,6 +311,10 @@ async fn an_openbao_that_does_not_answer_is_started_again() {
     tokio::time::sleep(Duration::from_millis(1500)).await;
     client.wait_for(&[200]).await.unwrap();
     assert_ne!(before, host.bao_pid());
+    // the read that got nothing meanwhile has its line
+    assert!(read_meanwhile.await.unwrap().is_err());
+    let line = &all_lines(&host)[0];
+    assert_eq!((AccessKind::Failed, "acme/prod-db", "default"), (line.kind, &*line.secret, &*line.who));
     owner.say(Answer::Once);
     assert_eq!("fake-prod-pass", read(&client, "acme/prod-db").await);
     assert_eq!(1, owner.problems.lock().unwrap().len());

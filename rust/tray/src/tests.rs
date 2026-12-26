@@ -409,6 +409,34 @@ async fn the_first_start_makes_a_store_that_opens() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_lost_store_is_said_and_restored() {
+    if no_bao() {
+        return;
+    }
+    let store = Store::new(5).await;
+    let host = store.start().await;
+    let backups = store.root.join("backups");
+    std::fs::create_dir(&backups).unwrap();
+    host.switch_on_backups(&backups).await.unwrap();
+    host.stop().await;
+    std::fs::remove_dir_all(store.data.bao_data()).unwrap();
+
+    let mut screen = Screen::new(SetupWindow::lost(link(), store.data.clone(), store.settings.clone()));
+    assert!(screen.has("Your secrets are not there"));
+    screen.press("Restore from a backup...");
+    assert!(screen.has("The history of the reads on this computer stays"));
+    screen.press("Back");
+    assert!(screen.has("Your secrets are not there"));
+    screen.press("Restore from a backup...");
+    // the newest file is filled in
+    screen.fill("Recovery phrase", &store.phrase);
+    screen.press("Restore");
+    screen.wait_for("The store is ready");
+    assert!(!store.data.is_lost());
+    store.start().await.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_settings_do_what_they_say() {
     if no_bao() {
         return;
@@ -430,7 +458,9 @@ async fn the_settings_do_what_they_say() {
     screen.press("Switch on backups");
     screen.wait_for("Backups are on");
     assert_eq!(1, files_in(&backups, ".kkbackup").len());
-    assert!(screen.has("Last backup: today") && screen.has("Restored for a check"));
+    assert!(screen.has("Last backup: today") && screen.has("Restored for a check") && !screen.has("changed after it"));
+    write(&store.page(&host).await, "acme/new", "fake-new").await;
+    screen.wait_for("One secret was changed after it");
 
     screen.press("Switch on...");
     screen.fill("Recovery phrase", "one two three four five");

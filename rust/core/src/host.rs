@@ -162,6 +162,9 @@ impl Host {
     }
 
     async fn run(self: Arc<Self>) -> Result<()> {
+        if self.data.is_lost() {
+            return Err(self.lost());
+        }
         let address = SocketAddr::from(([127, 0, 0, 1], self.settings.hook_port));
         let listener = tokio::net::TcpListener::bind(address).await.map_err(|x| Error::State(format!("Port {}: {x}", self.settings.hook_port)))?;
         let routes = Router::new()
@@ -191,6 +194,9 @@ impl Host {
         self.check_server()?;
         let health = bao.health().await;
         log::info(&format!("OpenBao is ready, health {health}"));
+        if health == 501 && self.data.is_set_up() {
+            return Err(self.lost());
+        }
         if health == 200 && self.data.is_set_up() {
             let mut attempt = 1;
             while let Err(x) = self.check_version().await {
@@ -206,6 +212,10 @@ impl Host {
         self.watch(Self::watch_rules);
         self.watch(Self::run_backups);
         Ok(())
+    }
+
+    fn lost(&self) -> Error {
+        Error::State(format!("The secrets are not in {} any more. Put this folder back, or restore a backup.", self.data.bao_data().display()))
     }
 
     /// Runs something beside the rest until KeyKnock stops.

@@ -151,6 +151,10 @@ impl App {
             self.windows.show(&self.link.ctx, Kind::Setup, "KeyKnock: first setup", [640.0, 440.0], || Box::new(SetupWindow::new(link, data, settings)));
             return Ok(());
         }
+        if self.data.is_lost() {
+            self.windows.show(&self.link.ctx, Kind::Setup, "KeyKnock: the secrets are gone", [640.0, 440.0], || Box::new(SetupWindow::lost(link, data, settings)));
+            return Ok(());
+        }
         // before anything gets the key of the store, also the unlock window
         settings.bao_path = keyknock_core::setup::current_bao(&settings.bao_path);
         let Some(key) = self.data.open()? else {
@@ -360,7 +364,7 @@ impl App {
         match kind {
             // the window has made a store that opens, or the owner gave up
             Kind::Setup | Kind::Unlock => {
-                if self.data.is_set_up() && self.data.open().is_ok_and(|key| key.is_some()) {
+                if self.data.is_set_up() && !self.data.is_lost() && self.data.open().is_ok_and(|key| key.is_some()) {
                     if kind == Kind::Setup && system::is_installed() && !self.from_variable {
                         system::set_autostart(true);
                     }

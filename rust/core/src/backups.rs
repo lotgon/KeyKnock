@@ -46,13 +46,16 @@ pub struct BackupState {
     pub error: Option<String>,
     #[serde(default)]
     pub checked: Option<Time>,
+    /// This store was made from the backup `last`, at this time.
+    #[serde(default)]
+    pub restored: Option<Time>,
     #[serde(default)]
     pub readable: Option<ReadableCopy>,
 }
 
 impl BackupState {
     pub fn new(folder: PathBuf) -> BackupState {
-        BackupState { folder, last: None, last_file: None, tried: None, error: None, checked: None, readable: None }
+        BackupState { folder, last: None, last_file: None, tried: None, error: None, checked: None, restored: None, readable: None }
     }
 
     /// `None`: backups are off.
@@ -117,6 +120,21 @@ impl Host {
     /// `None`: backups are off.
     pub fn backup(&self) -> Option<BackupState> {
         self.backup.lock().unwrap().clone()
+    }
+
+    /// The secrets that were written or deleted since the last backup, or since this store was made from it: what was changed in a
+    /// lost store is in the history too, but not here.
+    pub fn changed_since_backup(&self) -> Result<BTreeSet<String>> {
+        let mut changed = BTreeSet::new();
+        if let Some(last) = self.backup().and_then(|b| b.last.max(b.restored)) {
+            self.history.each(|e| {
+                if e.time > last && e.server.is_empty() && matches!(e.kind, AccessKind::Write | AccessKind::Delete) && !e.secret.starts_with("keyknock/") {
+                    let name = [" (description)", " (metadata)"].iter().find_map(|about| e.secret.strip_suffix(about));
+                    changed.insert(name.unwrap_or(&e.secret).to_owned());
+                }
+            })?;
+        }
+        Ok(changed)
     }
 
     pub(crate) fn set_backup(&self, state: BackupState) -> Result<()> {
@@ -479,7 +497,23 @@ pub(crate) async fn restore(data: &DataFolder, bao: Option<&Path>, file: &Path, 
     let key = tokio::task::spawn_blocking(move || phrase::open(&opened, &words)).await??.0;
     let content = BackupFile::read(&bytes, &key)?;
     let part = |name: &str| content.keys.get(name).ok_or(Error::Damaged("The backup lacks a key."));
-    let (seal, tray_password) = (part("seal")?.clone(), part("tray")?);
+    part("seal").and(part("tray"))?;
+    if !data.is_lost() {
+        return fill(data, bao, file, phrase, lock, key, &content).await;
+    }
+    let aside = data.set_aside()?;
+    log::info(&format!("The lost store: what is left of it is in {}", aside.display()));
+    let filled = fill(data, bao, file, phrase, lock, key, &content).await;
+    if let Err(x) = &filled
+        && let Err(also) = data.put_back(&aside)
+    {
+        return Err(Error::State(format!("{x}\nAnd not all files of the old store could be put back ({also}). They are in {}", aside.display())));
+    }
+    filled
+}
+
+async fn fill(data: &DataFolder, bao: Option<&Path>, file: PathBuf, phrase: &str, lock: KeyLock, key: Zeroizing<[u8; 32]>, content: &BackupContent) -> Result<()> {
+    let (seal, tray_password) = (content.keys["seal"].clone(), &content.keys["tray"]);
     if data.is_set_up() || data.bao_data().exists() {
         return Err(Error::State(format!("There is a store in {} already. Move that folder away first.", data.root().display())));
     }
@@ -493,7 +527,7 @@ pub(crate) async fn restore(data: &DataFolder, bao: Option<&Path>, file: &Path, 
 
     let host = Host::start(data, &settings, StoreKey { key, seal }, Arc::new(setup::Silent)).await?;
     let filled = async {
-        load_snapshot(&mut BaoClient::new(settings.address()), &content).await?;
+        load_snapshot(&mut BaoClient::new(settings.address()), content).await?;
         host.write_new_owner(phrase).await
     };
     let filled = filled.await;
@@ -504,7 +538,7 @@ pub(crate) async fn restore(data: &DataFolder, bao: Option<&Path>, file: &Path, 
     }
     setup::save_clients(data, &serde_json::from_str(&content.clients).map_err(|_| Error::Damaged("The backup file is damaged."))?)?;
     let state = BackupState::new(file.parent().unwrap_or(&file).to_owned());
-    BackupState { last: Some(content.time), last_file: Some(file), checked: Some(now()), ..state }.save(data)?;
+    BackupState { last: Some(content.time), last_file: Some(file), checked: Some(now()), restored: Some(now()), ..state }.save(data)?;
     data.save_secret("tray", tray_password) // last: it marks a finished setup
 }
 
