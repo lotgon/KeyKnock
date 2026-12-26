@@ -166,7 +166,7 @@ The page "Backups" of the settings: a folder.
 - **Written** as `.part`, read again, then renamed. Kept: the newest of each of 14 days and of 8 weeks, only files with the same `<id>`.
 - **Check:** once a week, and at the next backup after a failed check, the file is restored into `restore-check\` with an OpenBao on a free
   port, and all record and field names from before the snapshot must be there. The copy holds every secret, so it reports to the
-  live hook with a secret of its own, and the hook lets only names through (`MayCopy`). About 14 seconds, most of it OpenBao waiting.
+  live hook with a secret of its own, and the hook lets only names through (`audit` in `host.rs`). About 14 seconds, most of it OpenBao waiting.
 - **Readable copy** (`readable_copy.rs`, off until the owner switches it on with the phrase): `keyknock-<id>-readable-<date>-<time>.kdbx`,
   a KeePass file; its password is the recovery phrase (as `phrase::normalize` writes it). `acme/jira-viewer` is the entry `jira-viewer` in the group `acme`;
   `user`, `password` (or `value`) and `url` are in KeePass's own fields, the notes say which field went where.

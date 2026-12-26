@@ -65,7 +65,7 @@ const
   PathKey = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment';
 
 var
-  Moved: Boolean;
+  WasRunning, IsDone: Boolean;
   OldNames: array [0..2] of String;
 
 function InUse(Name: String): Boolean;
@@ -91,6 +91,7 @@ begin
   begin
     if FindWindowByWindowName(MainWindow) <> 0 then
     begin
+      WasRunning := True;
       if I mod 10 = 0 then
         PostMessage(FindWindowByWindowName(MainWindow), WM_CLOSE, 0, 0);
     end
@@ -135,8 +136,8 @@ begin
     begin
       DeleteFile(ProgramFile(I));
       RenameFile(OldNames[I], ProgramFile(I));
+      OldNames[I] := '';
     end;
-  Moved := False;
 end;
 
 { All of the three programs are replaced or none. }
@@ -150,7 +151,6 @@ begin
     Result := 'KeyKnock is still running. Close its windows, choose "Exit" in the menu of its key icon near the clock, and start this again. Nothing was changed.';
     exit;
   end;
-  Moved := True;
   for I := 0 to 2 do
     if FileExists(ProgramFile(I)) then
     begin
@@ -206,21 +206,21 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
   begin
-    Moved := False; // from here on the new files count
+    IsDone := True; // from here on the new files count
     DeleteOld();
     SetPath(True);
   end;
 end;
 
-{ Stopped halfway: the programs of before come back and run again. }
+{ Stopped halfway or not possible: the programs of before come back, and KeyKnock runs again if it did. }
 procedure DeinitializeSetup();
 var
   Code: Integer;
 begin
-  if not Moved then
+  if IsDone then
     exit;
   PutBack();
-  if FileExists(ProgramFile(0)) then
+  if WasRunning and (FindWindowByWindowName(MainWindow) = 0) and FileExists(ProgramFile(0)) then
     ExecAsOriginalUser(ExpandConstant('{win}\explorer.exe'), '"' + ProgramFile(0) + '"', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
