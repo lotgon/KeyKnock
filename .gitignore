@@ -1,9 +1,4 @@
-bin/
-obj/
 target/
-publish/
-*.user
-.vs/
 # never commit anything a running KeyKnock creates
 data/
 *.key

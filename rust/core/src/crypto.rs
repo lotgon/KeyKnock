@@ -33,7 +33,7 @@ pub fn decrypt(key: &[u8; 32], data: &[u8], bound: &[u8]) -> Option<Zeroizing<Ve
     Some(plain)
 }
 
-/// Bytes as base64 in JSON, like the C# version writes them.
+/// Bytes as base64 in JSON, as the first version (C#) wrote them.
 pub mod base64_json {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use serde::{Deserialize, Deserializer, Serializer, de::Error};

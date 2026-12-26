@@ -1,4 +1,4 @@
-//! The same checks as AccessEventTests and CallerTests of the C# version, on made-up data.
+//! What KeyKnock makes of an audit record, who asks, and the history, on made-up data.
 
 use chrono::{Duration, Local};
 use keyknock_core::*;
@@ -140,12 +140,12 @@ fn a_permission_holds_for_one_program_one_account_and_one_record() {
 }
 
 #[test]
-fn the_history_reads_what_the_csharp_version_wrote_and_skips_what_is_broken() {
+fn the_history_reads_what_older_versions_wrote_and_skips_what_is_broken() {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("history.jsonl");
     let history = History::new(&file);
     assert!(history.last(5).unwrap().is_empty(), "no file yet");
-    // the first line as an older version wrote it, the second as the C# version of 2026-12-23 does
+    // the first line as the version before 2026-12-23 wrote it, the second as that of this day did
     std::fs::write(&file, concat!(
         r#"{"Time":"2026-12-21T12:16:12.9532483+01:00","Kind":"Read","Who":"default","Secret":"acme/jira","Program":"node","Why":"a test","Folder":"C:\\work"}"#, "\n",
         r#"{"Time":"2026-12-23T13:56:14.4879714+01:00","Kind":"Allowed","Who":"default","Secret":"acme/jira","Program":"node","Why":"","Folder":"","App":"claude.exe (signed by Example)","Chain":"kk < bash < claude","RequestId":"id-1","Until":"2026-12-23T14:56:14.4879714+01:00"}"#, "\n",

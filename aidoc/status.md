@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-24. Update this file in the same commit as the work.
+Last updated: 2026-12-26. Update this file in the same commit as the work.
 
 ## Works
 
@@ -10,7 +10,7 @@ Last updated: 2026-12-24. Update this file in the same commit as the work.
 | `keyknock.log`; a second start says "already running"; a store from `KEYKNOCK_DATA` is announced in a balloon; failing rule reads retried from 2 s up to a minute and reported once | tests for the history part; manual run of the second start |
 | Changes with a click (`kk set`, `import`, `ask`, `client`): one window for an order, Deny and no answer change nothing, weakening lines marked and first | test against real OpenBao (answers injected); used by the owner on the real store, Allow only |
 | No way around it: writes by `default`, by KeyKnock's own account, by an account with a loose policy, unknown paths, other spellings of a path | test; two copies of the code with the protection broken made it fail |
-| Update of a store made by an older KeyKnock: works as before until it gets a phrase, then no file opens it by itself | test on a store put back into the older form; the window driven by a test program. The owner made the phrase for the real store on 2026-12-23: `seal.bin` is gone, reads go on |
+| Update of a store without a phrase (made before 2026-12-22). **Only the C# version could do it**: such a store has to be opened once with 948f53b first | test on a store put back into the older form; the window driven by a test program. The owner made the phrase for the real store on 2026-12-23: `seal.bin` is gone, reads go on |
 | Giving up the owner password: typed once more at the start, or removed with the phrase, while KeyKnock runs and while it is locked; wrong words change nothing; the account of the phrase is refused outside a recovery | tests against a real OpenBao 2.7.4; the windows driven by a test program and seen as pictures; `KeyKnock.exe` itself in Windows Sandbox: password typed, gone, the next start asks nothing; the same on the owner's store (2026-12-23) |
 | A clean computer: `kk restore` from the file and the phrase alone, then KeyKnock starts by itself after a restart of Windows and gives secrets, without network and without .NET | Windows Sandbox, a self-contained build (2026-12-23) |
 | Readable copy: every value in a KeePass file with every backup, opened with the phrase; wrong words, another folder, a new phrase, a changed byte, texts that XML can not hold, a failure of the copy alone | tests against a real OpenBao, read back by our own code; a file with difficult values opened by KeePassLib, the library of KeePass itself (2026-12-23). The windows driven by a test program and seen as pictures, and the copy made there opened by KeePassLib too. **Not checked:** KeePassXC and the phone apps. Not used by the owner yet |
@@ -46,9 +46,7 @@ Last updated: 2026-12-24. Update this file in the same commit as the work.
 | Corner window | seen by the owner on 2026-12-21 (demo on made-up data); at the owner's wish it is now semi-transparent (opacity 0.75) |
 | Nightly backup, the phrase, the weekly restore check, `kk backup`, `kk restore` (issues 4, 5) | tests against a real OpenBao: only the phrase opens the file; a changed file, a missing folder and a backup that does not open are noticed; a restore from file and phrase alone gives back values, ask rules and clients, with a new owner password; a program that reads from the copy during the check gets no value. The windows and the `kk` commands: driven on a temporary store and seen as pictures. The schedule itself (03:00, after a night off) only as a calculation. Not used by the owner yet |
 
-`dotnet test` with `KEYKNOCK_BAO` set: 107 tests pass (2026-12-23, with files written by the Rust version).
-
-**The Rust version** (`rust/`, in use on the owner's PC since 2026-12-23, see [rust.md](rust.md); the table above was mostly checked with the C# version): the core, 45 tests pass with `KEYKNOCK_BAO` set (Windows, 2026-12-23), 13 of them with a real OpenBao: first read
+**The program is the Rust version** (`rust/`, in use on the owner's PC since 2026-12-23, see [rust.md](rust.md)). The first version, in C#, was removed on 2026-12-26; lines of the table above from 2026-12-23 and before were mostly checked with it. The Rust version: the core, 45 tests pass with `KEYKNOCK_BAO` set (Windows, 2026-12-23), 13 of them with a real OpenBao: first read
 and permissions, the door, changes, attacks around it, a frozen OpenBao, backups and their check, the KeePass copy (read by the `keepass` crate too), the phrase,
 closing in the middle of the work. One store was used by both versions in turn: made by C#, opened and changed by Rust, opened again by C#, and each restored a backup
 of the other. `kk`: 9 more tests, three of them run it as a program of its own against a real KeyKnock and OpenBao (every command, exit codes, masked output, import, setup and
@@ -121,4 +119,4 @@ independent of the backup work; 10 needs 9.
 | [39](https://github.com/lotgon/KeyKnock/issues/39) | MCP server | the door of 37, which is built |
 | [52](https://github.com/lotgon/KeyKnock/issues/52) | `kk new`: a new token into the store and a GitHub secret | done 2026-12-24 (Rust), tested with scripts in place of Claude Code and GitHub CLI, and on the same day once for real on Windows: the owner made a Claude token, it went into the store and a GitHub secret, and Claude took it. Not tried: a pasted token of a real service; macOS |
 | [60](https://github.com/lotgon/KeyKnock/issues/60) | A description for every record | done 2026-12-24 (Rust), on the owner's PC since then |
-| [41](https://github.com/lotgon/KeyKnock/issues/41) | Rewrite in Rust | stages 1 to 5 of 6 done 2026-12-23 (`src/` is still there), see `rust.md` |
+| [41](https://github.com/lotgon/KeyKnock/issues/41) | Rewrite in Rust | stages 1 to 5 of 6 done; the C# code was removed on 2026-12-26. Left: Linux and macOS as places to use it, see `rust.md` |

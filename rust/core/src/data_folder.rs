@@ -13,7 +13,7 @@ pub struct Settings {
     /// Where KeyKnock itself listens: OpenBao's audit reports and the door for programs.
     pub hook_port: u16,
     pub bao_path: PathBuf,
-    /// How long a question waits for the owner. 0: until there is an answer. Not the name of the C# version, which always
+    /// How long a question waits for the owner. 0: until there is an answer. Not the name of the first version (C#), which always
     /// had a limit and wrote it into every store.
     #[serde(rename = "QuestionSeconds")]
     pub answer_seconds: u64,
@@ -177,7 +177,7 @@ impl DataFolder {
         self.save_secret("open", &Zeroizing::new(format!("{} {owner_password}", STANDARD.encode(key))))
     }
 
-    /// The password KeyKnock made for the owner's account. `None`: the owner has one of their own (a store of the C# version).
+    /// The password KeyKnock made for the owner's account. `None`: the owner has one of their own (a store of the first version, C#).
     pub(crate) fn owner_password(&self) -> Result<Option<Zeroizing<String>>> {
         if !self.has_secret("open") {
             return Ok(None);

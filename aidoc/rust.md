@@ -5,10 +5,10 @@ Why: KeyKnock is to run on Windows, Linux and macOS, and those parts change the 
 
 ## Rules
 
-- **The files stay the same.** The store, the locks, the backups and `keyknock.env` of the C# version open in the Rust version and the other way round, until
-  the switch is done. Each side has test files the other one wrote (`rust/core/tests/exchange`, made-up values).
-- **The Rust version is in use on the owner's PC since 2026-12-23.** The C# version (`src/`) stays only as the way back for the first days and gets nothing new.
-- Every C# test gets its Rust counterpart. A defect found on the way is fixed in both.
+- **Older files stay readable.** The store, the locks, the backups and `keyknock.env` are still in the formats of the C# version. Test files of older versions are in
+  `rust/core/tests/exchange` (made-up values) and stay there: a backup may be opened after years. The other files of a store (`open.bin`, `backup.json`, `clients.json`) have no such test: the owner's
+  store was made by the C# version and opens every day.
+- **The C# version was removed on 2026-12-26**; the last commit with it is 948f53b. Below, "the C# version" only says where a difference comes from.
 - `unsafe` code only in the small modules that talk to the operating system.
 
 ## Stages
@@ -19,7 +19,7 @@ Why: KeyKnock is to run on Windows, Linux and macOS, and those parts change the 
 | 2 | Core: data folder and the protection of the saved key per system, OpenBao as a child process, audit hook, who asks, permissions, changes, backups, KeePass copy, recovery. The door of issue 37 (`kk` → KeyKnock → OpenBao) is part of it from the start | done 2026-12-23, see below |
 | 3 | `kk` (`rust/kk`) | done 2026-12-23, see below |
 | 4 | Tray and windows (`rust/tray`, the program is `KeyKnock.exe`) | done for Windows 2026-12-23, see below |
-| 5 | The switch on the owner's PC; then `src/` is removed | switched 2026-12-23, see below; `src/` goes when it has run some days without trouble |
+| 5 | The switch on the owner's PC; then the C# code is removed | switched 2026-12-23, see below; removed 2026-12-26 |
 | 6 | Linux and macOS as places to use it; an external OpenBao, MCP, the installer | |
 
 ## Per system
@@ -161,4 +161,4 @@ Why egui: MIT/Apache, no browser engine in a program that shows secrets' names a
 
 2026-12-23, on the owner's store, the same data folder and ports: a backup by the C# version, a copy of its program folder beside it, KeyKnock stopped, all files but
 `bao.exe` replaced by `KeyKnock.exe` and `kk.exe`, started. It took about a second. Records, ask rules, accounts and the variables of a project are listed the same as
-before, a backup was written. Back: stop KeyKnock, put the files of the copy back, start it; the store fits both versions.
+before, a backup was written. For three days the way back was the copy of the program folder; no trouble came up that needed it.

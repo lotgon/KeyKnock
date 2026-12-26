@@ -76,7 +76,7 @@ impl Host {
         Ok(())
     }
 
-    /// The store does not open by itself (the saved key is gone, or the C# version left it with an owner password): OpenBao
+    /// The store does not open by itself (the saved key is gone, or the first version left it with an owner password): OpenBao
     /// runs for a moment, and after that it does.
     pub async fn recover_locked(data: &DataFolder, settings: &Settings, phrase: &str) -> Result<()> {
         let locks = data.load_locks()?;

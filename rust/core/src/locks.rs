@@ -90,7 +90,7 @@ pub mod phrase {
     pub const LENGTH: usize = 5;
 
     static WORDS: LazyLock<Vec<&str>> =
-        LazyLock::new(|| include_str!("../../../src/KeyKnock.Core/words.txt").split_whitespace().collect());
+        LazyLock::new(|| include_str!("words.txt").split_whitespace().collect());
 
     pub fn words() -> &'static [&'static str] {
         &WORDS
