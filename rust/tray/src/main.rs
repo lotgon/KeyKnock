@@ -88,7 +88,7 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     // eframe wants a main window. It lies outside the screen and hides itself with its first frame.
     let main_window = ViewportBuilder::default().with_title(MAIN_WINDOW).with_visible(false).with_active(false).with_taskbar(false).with_decorations(false);
     let main_window = main_window.with_transparent(true).with_inner_size([1.0, 1.0]).with_position([-32000.0, -32000.0]);
-    let options = eframe::NativeOptions { viewport: main_window, ..Default::default() };
+    let options = eframe::NativeOptions { viewport: main_window, renderer: eframe::Renderer::Glow, ..Default::default() };
     let has_begun = std::cell::Cell::new(false);
     let start = |options| {
         let (handle, data) = (handle.clone(), data.clone());
