@@ -5,7 +5,7 @@ use crate::access_event::all_in_one_line;
 use crate::data_folder::new_password;
 pub use crate::gate::{OWNER_USER, PERMISSIONS_PATH, RULES_PATH};
 use crate::gate::{RULES_MOUNT, SERVERS_DATA, SERVERS_META, TRAY_USER};
-use crate::{BaoClient, DataFolder, Error, Host, KeyLock, Permission, Result, SecretRef, Settings, StoreKey, StoreLocks, Ui, crypto, phrase};
+use crate::{BaoClient, DataFolder, Error, Host, KeyLock, Permission, Result, SecretRef, Settings, StoreKey, StoreLocks, Ui, crypto, log, phrase};
 use chrono::DateTime;
 use regex::Regex;
 use reqwest::Method;
@@ -35,6 +35,30 @@ pub fn find_bao(given: Option<&Path>) -> Result<PathBuf> {
     match places.iter().find(|p| p.is_file()) {
         Some(found) => Ok(std::path::absolute(found)?),
         None => Err(Error::State(format!("{name} not found. Download OpenBao from {DOWNLOAD_PAGE}, check its signature and put {name} next to KeyKnock."))),
+    }
+}
+
+/// OpenBao's program for a store that is there: the one beside this program, when the saved one is gone or came with another copy of
+/// KeyKnock (it moved, for example into Program Files). One that the owner chose elsewhere stays.
+pub fn current_bao(saved: &Path) -> PathBuf {
+    let exe = std::env::current_exe().unwrap_or_default();
+    bao_beside(&exe, saved).unwrap_or_else(|| saved.to_owned())
+}
+
+fn bao_beside(program: &Path, saved: &Path) -> Option<PathBuf> {
+    let own = program.with_file_name(if cfg!(windows) { "bao.exe" } else { "bao" });
+    let is_of_a_copy = || saved.with_file_name(program.file_name().unwrap_or_default()).is_file();
+    (own.is_file() && (!saved.is_file() || is_of_a_copy())).then_some(own)
+}
+
+/// Another port when another program has the usual one. Only for a new store: afterwards it stays in the settings.
+pub fn choose_ports(settings: &mut Settings) {
+    let at = |port| Settings { port, hook_port: port + 2, ..settings.clone() };
+    if check_ports(settings).is_err()
+        && let Some(free) = (1..100).map(|i| at(8200 + 10 * i)).find(|s| check_ports(s).is_ok())
+    {
+        log::info(&format!("Port {} is in use, the new store gets {}", settings.port, free.port));
+        *settings = free;
     }
 }
 
@@ -465,5 +489,41 @@ pub fn check_ports(settings: &Settings) -> Result<()> {
     match [settings.port, settings.port + 1, settings.hook_port].into_iter().find(|&p| !is_free(p)) {
         Some(port) => Err(Error::State(format!("Port {port} is in use: KeyKnock or another OpenBao is running. Nothing was changed."))),
         None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fs_err as fs;
+
+    #[test]
+    fn a_moved_keyknock_takes_its_own_openbao() {
+        let folder = tempfile::tempdir().unwrap();
+        let make = |name: &str| {
+            let file = folder.path().join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, "").unwrap();
+            file
+        };
+        let bao = if cfg!(windows) { "bao.exe" } else { "bao" };
+        let new = make("new/KeyKnock");
+        let chosen = make(&format!("chosen/{bao}"));
+        assert_eq!(None, bao_beside(&new, Path::new("gone")), "there is none beside it");
+        let own = make(&format!("new/{bao}"));
+        assert_eq!(Some(own.clone()), bao_beside(&new, Path::new("gone")));
+        assert_eq!(None, bao_beside(&new, &chosen), "the owner's choice stays");
+        make("old/KeyKnock");
+        assert_eq!(Some(own), bao_beside(&new, &make(&format!("old/{bao}"))));
+    }
+
+    #[test]
+    fn a_new_store_goes_around_a_port_in_use() {
+        let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = taken.local_addr().unwrap().port();
+        let mut settings = Settings { port, hook_port: port.wrapping_add(2), ..Settings::default() };
+        choose_ports(&mut settings);
+        assert_ne!(port, settings.port);
+        assert_eq!(settings.port + 2, settings.hook_port);
     }
 }

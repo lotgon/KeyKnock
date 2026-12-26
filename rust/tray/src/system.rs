@@ -71,6 +71,22 @@ pub fn set_autostart(on: bool) {
     }
 }
 
+/// Put there by the installer, not a copy in some folder.
+#[cfg(windows)]
+pub fn is_installed() -> bool {
+    std::env::current_exe().is_ok_and(|me| me.with_file_name("unins000.exe").is_file())
+}
+
+/// An older copy started with Windows, and now this one is installed.
+#[cfg(windows)]
+pub fn take_over_autostart() {
+    let started = windows_registry::CURRENT_USER.open(RUN_KEY).and_then(|key| key.get_string("KeyKnock"));
+    let is_me = |line: &String| std::env::current_exe().is_ok_and(|me| line.trim_matches('"').eq_ignore_ascii_case(&me.to_string_lossy()));
+    if started.is_ok_and(|line| !is_me(&line)) {
+        set_autostart(true);
+    }
+}
+
 #[cfg(windows)]
 pub fn open_taskbar_settings() {
     if let Err(x) = std::process::Command::new("explorer.exe").arg("ms-settings:taskbar").spawn() {
@@ -111,6 +127,10 @@ mod other {
         false
     }
     pub fn set_autostart(_: bool) {}
+    pub fn is_installed() -> bool {
+        false
+    }
+    pub fn take_over_autostart() {}
     pub fn is_full_screen() -> bool {
         false
     }

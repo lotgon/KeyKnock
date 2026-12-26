@@ -1,0 +1,72 @@
+# Builds the installer from the sources and tries it on this throwaway computer. For a tag v<version> it also makes a draft of a
+# release: nobody sees it until the owner publishes it.
+name: Installer
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [installer/**, rust/**, .cargo/**, .github/workflows/installer.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: installer-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        id: version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' rust/Cargo.toml | head -1)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then echo "the tag is $GITHUB_REF_NAME, the program $version"; exit 1; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      # the sum is that of the file in OpenBao's release 2.7.4, the same as in rust.yml
+      - name: OpenBao
+        run: |
+          mkdir files bao && cd bao
+          curl -fsSL --retry 5 --retry-all-errors -o bao.zip https://github.com/openbao/openbao/releases/download/v2.7.4/openbao_2.7.4_windows_amd64.zip
+          echo "4d3b5085cc53e2323ff665d2146ed2920957abaec5150a7e641ca5153e768b96  bao.zip" | sha256sum -c
+          7z x -bd bao.zip && ls
+          cp bao.exe ../files/ && cp LICENSE ../files/OpenBao-LICENSE.txt
+          echo "bao.exe is OpenBao 2.7.4, unmodified. Its source: https://github.com/openbao/openbao/tree/v2.7.4" > ../files/OpenBao-SOURCE.txt
+      - name: Build
+        run: |
+          cargo build --release --locked --manifest-path rust/Cargo.toml
+          cp rust/target/release/KeyKnock.exe rust/target/release/kk.exe files/
+          if grep -aqi vcruntime140 files/kk.exe files/KeyKnock.exe; then echo "needs a library that a new Windows does not have"; exit 1; fi
+      - name: Installer
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DVersion=${{ steps.version.outputs.version }}" "/DFiles=$PWD\files" installer\keyknock.iss
+          if ($LASTEXITCODE) { exit 1 }
+          cd installer\output
+          $file = Get-Item KeyKnock-Setup-*.exe
+          "$((Get-FileHash $file).Hash.ToLower())  $($file.Name)" | Set-Content "$($file.Name).sha256"
+          Get-Content *.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: installer/output/
+      - name: Try it
+        shell: pwsh
+        run: installer\test.ps1 -Setup (Get-Item installer\output\*.exe) -Files "$PWD\files"
+  release:
+    if: github.ref_type == 'tag'
+    needs: installer
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer
+      - run: gh release create "$GITHUB_REF_NAME" KeyKnock-Setup-* --draft --verify-tag --title "KeyKnock ${GITHUB_REF_NAME#v}" --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}

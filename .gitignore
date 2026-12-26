@@ -5,3 +5,4 @@ data/
 *.snap
 *.env
 *.log
+installer/output/

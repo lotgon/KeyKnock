@@ -617,6 +617,8 @@ async fn first_setup(o: Options) -> Result<i32> {
     if let Some(port) = o.get("--port") {
         settings.port = port.parse().ok().filter(|p| (1024..=65000).contains(p)).ok_or_else(|| usage(format!("--port {port}: use a number from 1024 to 65000")))?;
         settings.hook_port = settings.port + 2;
+    } else {
+        setup::choose_ports(&mut settings);
     }
     say(format!("Data folder: {}\nOpenBao:     {}\n", data.root().display(), settings.bao_path.display()));
     let phrase = match given_phrase() {
@@ -673,7 +675,7 @@ async fn status(o: Options) -> Result<i32> {
     let data = DataFolder::usual()?;
     say(format!("Data folder: {}", data.root().display()));
     if !data.is_set_up() {
-        say("Not set up: run 'kk setup'");
+        say("Not set up: the owner starts KeyKnock and finishes its setup window (or runs 'kk setup' in a terminal of their own)");
         return Ok(1);
     }
     let rules = match Door::new(&data) {
