@@ -97,7 +97,7 @@ The README says so in its status note; keep that note true.
 
 ## Issues
 
-[90](https://github.com/lotgon/KeyKnock/issues/90), the SSH agent, is built (2026-12-27); a release and the owner's own keys come next. Pageant only when somebody needs it.
+[90](https://github.com/lotgon/KeyKnock/issues/90), the SSH agent, is built and in `main` (2026-12-27); a release and the owner's own keys come next. Pageant only when somebody needs it.
 
 Suggested order: 1, then 2 (resume the live check: question window, history, tray menu; the
 corner window is done) and 3, then 4 → 5 → 6, then 11 when the owner says go. 7, 8, 9, 10 are

@@ -127,7 +127,7 @@ written, by hand: list, sign, and the extension `session-bind@openssh.com`.
 
 - **Ways in.** Windows ssh: the pipe `//./pipe/keyknock-ssh-<port>`, for this Windows user only. Git Bash: a "socket file" of Cygwin, `ssh/agent.sock` in the data
   folder, with a port of 127.0.0.1 and a secret that the program has to send first. Elsewhere: a Unix socket at the same path. Pageant (PuTTY, WinSCP, FileZilla) is not built.
-- **`kk ssh config`** puts lines at the beginning of `~/.ssh/config`, after a click, and keeps the file of before as `config.before-keyknock`. Every ssh of the computer reads
+- **`kk ssh config`** puts lines at the beginning of `~/.ssh/config`, after a click, and copies the file of before to `config.before-keyknock`, the first time only. Every ssh of the computer reads
   that file and the first value counts. So the first line is an `Include` of `/c/Users/.../ssh/git|bash.conf`, which only Git Bash finds; it names the socket file. The `|` is what protects it: ssh of Windows looks for
   `C:\c\Users\...`, where every account of the computer could put a file, but Windows allows no such name. Cygwin writes U+F07C for it. Then comes the pipe.
   With them ssh asks no other agent any more.
@@ -142,7 +142,8 @@ written, by hand: list, sign, and the extension `session-bind@openssh.com`.
 - A host certificate is taken for the key in it.
 - A signature counts as a read in the secrets window: there is a `Read` line with `Signs`.
 - Lasting permissions for signatures are a list of their own, `ssh_permissions`, in the record of the others. An older KeyKnock does not know it, so it can not take one for a permission to read.
-- RSA signatures are made with the crate `rsa`, blinded: `ssh-key` 0.6.7 mixes up the two primes.
+- RSA signatures are made with the crate `rsa`, blinded: `ssh-key` 0.6.7 mixes up the two primes. All versions 0.9 of `rsa` have the advisory RUSTSEC-2023-0071: the time a signature takes
+  may tell something about the key. Blinding makes that much harder, the advisory does not call it a fix. A program with "Always" could measure as often as it wants. Ed25519 and ECDSA do not have this.
 
 ## The phrase, and no owner password (`locks.rs`, `recovery.rs`)
 

@@ -176,6 +176,12 @@ async fn ssh_logs_in_with_a_key_that_no_program_gets() {
     }
     assert_eq!(1, host.permissions().len());
 
+    // a login that names another server than the one that has proven itself
+    let to_db = [text("one"), vec![50], text("deploy"), text("ssh-connection"), text("publickey-hostbound-v00@openssh.com"), vec![1], text("ssh-ed25519"), text(blob(public)), text(blob(db.public_key()))].concat();
+    assert_eq!(SUCCESS, ssh.bind("one", &web, false).await);
+    assert!(ssh.sign(&to_db, public).await.is_none());
+    owner.no_question();
+
     // a server that shows its key in a certificate is known by the key
     let maker = new_key();
     let mut certificate = ssh_key::certificate::Builder::new_with_random_nonce(&mut OsRng, web.public_key(), 0, u32::MAX.into()).unwrap();
