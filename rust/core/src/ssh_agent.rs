@@ -68,7 +68,8 @@ pub(crate) fn with_lines(config: &str, lines: &[String]) -> String {
 
 /// Beside the file, for the owner. The first one stays: it is the one without KeyKnock.
 pub(crate) fn old_config(file: &Path) -> PathBuf {
-    file.with_file_name("config.before-keyknock")
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    file.with_file_name(format!("{name}.before-keyknock"))
 }
 
 pub(crate) fn read_config(file: &Path) -> Result<String> {

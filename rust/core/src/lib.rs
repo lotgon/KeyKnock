@@ -114,10 +114,10 @@ fn last_cause(x: &dyn std::error::Error) -> String {
     cause.to_string()
 }
 
-/// A task beside the caller failed, which is a mistake in KeyKnock.
+/// A task beside the caller failed, which is a mistake in KeyKnock, or KeyKnock ends just now.
 impl From<tokio::task::JoinError> for Error {
     fn from(x: tokio::task::JoinError) -> Error {
-        Error::State(x.to_string())
+        Error::State(if x.is_cancelled() { "KeyKnock stopped answering, its history says what was done (it was closed)".into() } else { x.to_string() })
     }
 }
 

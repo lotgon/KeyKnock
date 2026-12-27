@@ -702,6 +702,9 @@ async fn an_ssh_key_is_stored_and_ssh_is_led_to_keyknock() {
     assert!(text.starts_with("# KeyKnock") && text.contains(&agent) && text.ends_with("\n\nHost web\n  User deploy\n"), "{text}");
     assert_eq!("Host web\n  User deploy\n", read("config.before-keyknock"));
     has(&kk.run(&["ssh", "config", "--file", "config"]).await, 0, &["nothing to do"]);
+    kk.file("other", "Host db\n");
+    has(&kk.run(&["ssh", "config", "--file", "other"]).await, 0, &["leads ssh to KeyKnock now"]);
+    assert_eq!("Host db\n", read("other.before-keyknock"));
     has(&kk.run(&["ssh", "config", "--file", "new/config"]).await, 0, &["leads ssh to KeyKnock now"]);
     assert!(read("new/config").contains(&agent));
     host.stop().await;
