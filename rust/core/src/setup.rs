@@ -417,7 +417,7 @@ pub(crate) struct Look {
     pub fields: Fields,
     /// Its description, or empty.
     pub about: String,
-    /// The public part of an SSH key, or empty.
+    /// The public part of an SSH key, or empty. It stays when the key itself is deleted.
     pub ssh_key: String,
 }
 
@@ -429,13 +429,13 @@ impl Look {
 
 pub(crate) async fn look(bao: &BaoClient, record: &str) -> Result<Look> {
     let (status, body) = bao.send(Method::GET, &format!("secrets/subkeys/{record}"), None).await?;
+    let metadata = &body["data"]["metadata"]["custom_metadata"];
     match status {
         403 => Ok(Look::nothing(Fields::NotAllowed)),
-        404 => Ok(Look::nothing(Fields::Missing)),
+        404 => Ok(Look { ssh_key: ssh::from_metadata(metadata), ..Look::nothing(Fields::Missing) }),
         300.. => Err(Error::Bao { status, message: format!("fields of {record}: {status}") }),
         _ => {
             let names = body["data"]["subkeys"].as_object().map(|f| f.keys().cloned().collect()).unwrap_or_default();
-            let metadata = &body["data"]["metadata"]["custom_metadata"];
             let about = all_in_one_line(metadata[DESCRIPTION].as_str().unwrap_or_default());
             Ok(Look { fields: Fields::Names(names), about, ssh_key: ssh::from_metadata(metadata) })
         }

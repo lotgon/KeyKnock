@@ -424,13 +424,16 @@ impl Host {
     }
 
     /// Its private key is not even read by a program that goes around the door. When nobody can say what it is, it may be one.
+    /// A deleted key is still one: OpenBao gives older versions to who asks for them.
     pub(crate) async fn may_be_ssh_key(&self, record: &str) -> bool {
         let look = self.tray(|bao| async move { setup::look(&bao, record).await }).await;
-        match look.map(|look| look.fields) {
-            Ok(Fields::Names(names)) => names.iter().any(|name| name == SSH_FIELD),
-            Ok(Fields::Missing) => false,
-            Ok(Fields::NotAllowed) | Err(_) => true,
-        }
+        let Ok(look) = look else { return true };
+        !look.ssh_key.is_empty()
+            || match look.fields {
+                Fields::Names(names) => names.iter().any(|name| name == SSH_FIELD),
+                Fields::Missing => false,
+                Fields::NotAllowed => true,
+            }
     }
 }
 

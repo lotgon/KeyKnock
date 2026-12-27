@@ -255,6 +255,15 @@ async fn ssh_logs_in_with_a_key_that_no_program_gets() {
     assert!(ssh.sign(&data, public).await.is_none());
     owner.no_question();
     assert!(ssh.sign(&login("one", "deploy", new.public_key()), new.public_key()).await.is_some());
+    owner.question();
+
+    // deleted on the OpenBao page: ssh does not see it any more, and its older versions are still for nobody
+    store.page(&host).await.must(reqwest::Method::DELETE, "secrets/data/acme/web-ssh", None).await.unwrap();
+    assert!(!ssh.keys().await.windows(12).any(|part| part == b"acme/web-ssh"));
+    owner.say(Answer::Always);
+    let (status, _) = store.login("default").await.send(reqwest::Method::GET, "secrets/data/acme/web-ssh?version=1", None).await.unwrap();
+    assert_eq!(500, status);
+    owner.no_question();
     host.stop().await;
 }
 

@@ -686,6 +686,10 @@ async fn an_ssh_key_is_stored_and_ssh_is_led_to_keyknock() {
     kk.file("keyknock.env", "KEY=kk:acme/web-ssh#ssh-private-key\n");
     has(&kk.show("KEY", &[]).await, 2, &["which no program gets"]);
 
+    // an import compares its values with all others, but not with a key
+    kk.file(".env", "ONE_TOKEN=fake-import-1\n");
+    has(&kk.run(&["import", ".env", "--to", "web", "--out", "new.env"]).await, 0, &["ONE_TOKEN: stored as web/one-token"]);
+
     // the lines come before those of the owner, who keeps the file as it was
     kk.file("config", "Host web\n  User deploy\n");
     store.owner.changes.lock().unwrap().clear();
