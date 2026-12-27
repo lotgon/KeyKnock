@@ -18,7 +18,8 @@ administrator prompt; print a value or a `.env` file; go around a refusal.
 1. Download the installer and its checksum from the newest [release](https://github.com/lotgon/KeyKnock/releases) into a new empty folder, and compare them:
 
    ```powershell
-   gh release download --repo lotgon/KeyKnock --pattern "KeyKnock-Setup-*"     # or the two files from the page
+   $release = Invoke-RestMethod https://api.github.com/repos/lotgon/KeyKnock/releases/latest
+   $release.assets | ForEach-Object { Invoke-WebRequest $_.browser_download_url -OutFile $_.name -UseBasicParsing }
    $setup = Get-Item KeyKnock-Setup-*.exe
    (Get-FileHash $setup).Hash -eq (Get-Content "$setup.sha256").Split()[0]      # has to be True, otherwise stop
    ```
@@ -32,11 +33,22 @@ administrator prompt; print a value or a `.env` file; go around a refusal.
 
    0: installed, and KeyKnock starts. 7: nothing was changed, `setup.log` says why. When the user clicked No, stop.
 3. KeyKnock shows its setup window. Tell the user: "Write down the five words of the recovery phrase on paper and type them in that window, not here."
-   Wait until `& "$env:ProgramFiles\KeyKnock\kk.exe" status` ends with 0. Your own terminal does not know `kk` yet, so use the whole path; a new one does.
-4. Move the project, in its folder. `kk import .env --to <company or person>` writes `keyknock.env` with the names of the records, and stores the values without
-   showing them; the user allows it in a window. Commands that start the project's programs become `kk run -- <program>`. Put the text below into the project's
-   `CLAUDE.md` or `AGENTS.md`. More about it: [from-env-files.md](from-env-files.md).
-5. `kk vars` has to show every variable as set up, and the project has to work through `kk run`. The old `.env` is deleted only when the user says so.
+   Ask whether they see it: from the terminal you can not know. Then wait for them, as long as it takes; this ends when the setup is done:
+
+   ```powershell
+   do { Start-Sleep 5; & "$env:ProgramFiles\KeyKnock\kk.exe" status } until ($LASTEXITCODE -eq 0)     # 1: not set up yet, or not running
+   ```
+
+   No window? `status` says whether KeyKnock runs and where its log is; tell the user what the log says. `Start-Process "$env:ProgramFiles\KeyKnock\KeyKnock.exe"`
+   starts it again. Your own terminal does not know `kk` yet, so use the whole path; a new one does.
+4. Move the project, in its folder. Ask the user for the company or person that its accounts belong to. `kk import .env --to <company or person>` writes
+   `keyknock.env` with the names of the records, and stores the values without showing them; the user allows it in a window.
+   Commands that start the project's programs become `kk run -- <program>`. A script that reads `.env` itself (a loop with `set` in a `.bat`,
+   `source .env`) would put the old values over those of KeyKnock: take that part out. Write into the project's `CLAUDE.md` or `AGENTS.md` that its secrets are
+   in KeyKnock and that `kk help` says how to use them; make `AGENTS.md` when there is neither. The longer text below is for projects in which agents work
+   with secrets a lot. More about it: [from-env-files.md](from-env-files.md).
+5. `kk vars` has to show every variable as set up, and the project has to work through `kk run`, also while `.env` has another name for a moment: only then do the
+   values come from KeyKnock. Give it its name back. The old `.env` is deleted only when the user says so.
 6. Remind the user of the backups: "Settings..." in the menu of the key icon, page Backups.
 
 ## A new token, for example for reviews on GitHub
@@ -88,6 +100,7 @@ ever seeing them.
   quote it so that the program's own shell expands it: `kk run -- sh -c 'curl -u "$JIRA_USER:$JIRA_TOKEN" "$JIRA_URL/..."'`.
 - Never try to read, print, copy or save a secret value, and do not look for KeyKnock's or OpenBao's
   files. The program's output shows `***` in place of the values; leave it that way.
+- When `kk run` stops because `keyknock.env` sets a variable such as `PATH` or `NODE_OPTIONS`, tell the user. Add `--allow-env` only when they agree.
 - `kk set <company/service#field> --from-env NAME --why "<reason>"` and `kk import` store secrets, `kk ask`
   and `kk client` change rules. The owner sees a window with the changes and allows or denies them; the
   command waits for the answer. Make related changes with one command, not with many windows.

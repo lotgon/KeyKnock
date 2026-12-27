@@ -24,8 +24,9 @@ const PROJECT_FILE: &str = "keyknock.env";
 const HELP: &str = r#"kk: the command line of KeyKnock
 
 In a project folder (keyknock.env lists the variables the project may use):
-  kk run [--why "<text>"] [--only NAME,NAME] [--as <client>] [--file keyknock.env] [--no-mask] -- <program> [args]
-         Starts the program with the variables of keyknock.env. Secret values in its output become ***.
+  kk run [--why "<text>"] [--only NAME,NAME] [--as <client>] [--file keyknock.env] [--no-mask] [--allow-env NAME,NAME] -- <program> [args]
+         Starts the program with the variables of keyknock.env. Secret values in its output become ***, also as base64, hex, in a URL and in JSON.
+         A variable that decides which code runs (PATH, NODE_OPTIONS, LD_PRELOAD...) stops it: --allow-env lets those through that you name.
   kk vars [--as <client>] [--file keyknock.env]
          Every variable: the record it comes from, set up here, on a server or missing, asks every time or not, its comment. No values.
 
@@ -63,10 +64,11 @@ Accounts: kk uses the account "default", which may read every record. A restrict
 
   kk backup                             A backup now. They run every night once they are switched on in KeyKnock's settings.
   kk restore <file.kkbackup> [--bao <path to OpenBao's program>]
-         Makes the store of this computer from a backup. Asks for the recovery phrase. Never over an existing store.
+         Makes the store of this computer from a backup. Asks for the recovery phrase. Never over an existing store, only over one whose
+         secrets are gone; the history stays.
 
   kk setup [--bao <path to OpenBao's program>] [--port 8200]    First setup. KeyKnock itself must not be running.
-  kk status
+  kk status                             Ends with 0 when KeyKnock is ready, and with 1 when it is not set up or does not run.
 
 Exit codes: 2 wrong use, 3 KeyKnock, OpenBao or a server can not do it now, 4 a variable or record has no value here or on its server, 5 refused or no answer.
 "kk run" gives back the exit code of the program.
@@ -264,7 +266,7 @@ async fn run(mut args: Vec<OsString>) -> Result<i32> {
         Some(split) if split + 1 < args.len() => args.split_off(split).split_off(1),
         _ => return Err(usage(USAGE)),
     };
-    let o = Options::parse(&args, &["--as", "--why", "--only", "--file"], &["--no-mask"])?;
+    let o = Options::parse(&args, &["--as", "--why", "--only", "--file", "--allow-env"], &["--no-mask"])?;
     o.only(0, USAGE)?;
     let (file, variables) = project_file(o.get("--file"))?;
     let only = o.get("--only").map(split_list);
@@ -272,6 +274,16 @@ async fn run(mut args: Vec<OsString>) -> Result<i32> {
         return Err(usage(format!("no {unknown} in {}", file.display())));
     }
     let wanted: Vec<Variable> = variables.into_iter().filter(|(line, secret)| secret.is_none() || only.as_ref().is_none_or(|only| only.contains(&&*line.key))).collect();
+    let allowed = o.get("--allow-env").map(split_list).unwrap_or_default();
+    let dangerous: Vec<_> = wanted.iter().map(|(line, _)| &*line.key).filter(|key| changes_what_runs(key) && !allowed.contains(key)).collect();
+    if !dangerous.is_empty() {
+        return Err(usage(format!(
+            "{} sets {}, which can make a program run other code than its own. Nothing was started and nothing was read.\nTake it out of the file, or, when the owner agrees, add:  --allow-env {}",
+            file.display(),
+            dangerous.join(", "),
+            dangerous.join(",")
+        )));
+    }
 
     let program = Path::new(&command[0]).file_name().unwrap_or(&command[0]).to_string_lossy().into_owned();
     let secrets: Vec<_> = wanted.iter().filter_map(|(_, secret)| secret.as_ref().map(SecretRef::full)).collect();
@@ -651,7 +663,7 @@ async fn new_phrase() -> Result<Zeroizing<String>> {
 async fn restore(o: Options) -> Result<i32> {
     o.only(1, "usage: kk restore <file.kkbackup> [--bao <path to OpenBao's program>]")?;
     let data = DataFolder::usual()?;
-    if data.is_set_up() {
+    if data.is_set_up() && !data.is_lost() {
         return Err(usage(format!("there is a store in {} already: close KeyKnock and move that folder away first", data.root().display())));
     }
     let phrase = match given_phrase() {
@@ -675,7 +687,11 @@ async fn status(o: Options) -> Result<i32> {
     let data = DataFolder::usual()?;
     say(format!("Data folder: {}", data.root().display()));
     if !data.is_set_up() {
-        say("Not set up: the owner starts KeyKnock and finishes its setup window (or runs 'kk setup' in a terminal of their own)");
+        say(match data.is_in_use() {
+            true => "Not set up. KeyKnock is running: its setup window waits for the owner.",
+            false => "Not set up, and KeyKnock is not running: the owner starts it and finishes its setup window (or runs 'kk setup' in a terminal of their own).",
+        });
+        say(format!("No window on the screen? KeyKnock's log says why: {}", data.app_log_file().display()));
         return Ok(1);
     }
     let rules = match Door::new(&data) {

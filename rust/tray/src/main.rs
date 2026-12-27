@@ -28,12 +28,16 @@ use quiet::Quiet;
 use settings::{Page, SettingsWindow, Wanted};
 use setup::{Message, SetupWindow, UnlockWindow};
 use std::fs::TryLockError;
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}, mpsc};
 use std::time::Duration;
 use windows::{Kind, Windows};
 
 /// The installer finds a running KeyKnock by it and asks it to close, see `installer/keyknock.iss`.
 const MAIN_WINDOW: &str = "KeyKnock in the background";
+/// "directx" on Windows: do not even try OpenGL. KeyKnock sets it for itself; also for a computer whose OpenGL draws nonsense.
+const DRAW_VARIABLE: &str = "KEYKNOCK_DRAW";
+const DIRECTX: &str = "directx";
 
 fn main() {
     // a mistake must not look like a silent exit; the log has it already
@@ -69,8 +73,16 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     std::panic::set_hook(Box::new(|x| log::warn(&format!("A mistake in KeyKnock: {x}"))));
 
     // the system gives the lock back however KeyKnock ends
-    let lock = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(data.root().join("running.lock"))?;
-    match lock.try_lock() {
+    let lock = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(data.running_lock_file())?;
+    let mut result = lock.try_lock();
+    for _ in 0..5 {
+        // "kk status" holds it for a moment when it looks whether KeyKnock runs
+        if matches!(result, Err(TryLockError::WouldBlock)) {
+            std::thread::sleep(Duration::from_millis(100));
+            result = lock.try_lock();
+        }
+    }
+    match result {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) => {
             log::info("Another KeyKnock already runs with this data folder; this one exits");
@@ -85,10 +97,40 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     // eframe wants a main window. It lies outside the screen and hides itself with its first frame.
     let main_window = ViewportBuilder::default().with_title(MAIN_WINDOW).with_visible(false).with_active(false).with_taskbar(false).with_decorations(false);
     let main_window = main_window.with_transparent(true).with_inner_size([1.0, 1.0]).with_position([-32000.0, -32000.0]);
-    let options = eframe::NativeOptions { viewport: main_window, ..Default::default() };
-    eframe::run_native("KeyKnock", options, Box::new(move |cc| Ok(Box::new(App::new(cc.egui_ctx.clone(), handle, data, from_variable)))))?;
+    let options = eframe::NativeOptions { viewport: main_window, renderer: eframe::Renderer::Glow, ..Default::default() };
+    let is_second_way = std::env::var(DRAW_VARIABLE).is_ok_and(|way| way == DIRECTX);
+    #[cfg(windows)]
+    let options = if is_second_way { with_directx(options) } else { options };
+    let has_begun = std::cell::Cell::new(false);
+    let app = |cc: &eframe::CreationContext| {
+        has_begun.set(true);
+        Ok(Box::new(App::new(cc.egui_ctx.clone(), handle, data, from_variable)) as Box<dyn eframe::App>)
+    };
+    // some of what can go wrong with OpenGL is an error of eframe, and some a panic in it
+    let result = std::panic::catch_unwind(AssertUnwindSafe(|| eframe::run_native("KeyKnock", options, Box::new(app))));
+    if cfg!(windows) && !matches!(result, Ok(Ok(()))) && !has_begun.get() && !is_second_way {
+        log::warn(&format!("OpenGL does not work here, KeyKnock starts again with DirectX{}", if let Ok(Err(x)) = &result { format!(": {x}") } else { String::new() }));
+        drop(lock);
+        std::process::Command::new(program).env(DRAW_VARIABLE, DIRECTX).spawn()?;
+        return Ok(());
+    }
+    result.unwrap_or_else(|x| std::panic::resume_unwind(x))?;
     log::info("KeyKnock exits");
     Ok(())
+}
+
+/// For a Windows without a driver for OpenGL, or where it is not ready yet, as in a virtual machine that has just started. Windows brings a DirectX that
+/// needs no graphics card. It is not the usual way, because it takes more memory.
+#[cfg(windows)]
+fn with_directx(mut options: eframe::NativeOptions) -> eframe::NativeOptions {
+    log::info("Windows are drawn with DirectX");
+    let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    setup.instance_descriptor.backend_options.dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual; // or nothing is transparent
+    setup.power_preference = wgpu::PowerPreference::LowPower;
+    options.wgpu_options.wgpu_setup = setup.into();
+    options.renderer = eframe::Renderer::Wgpu;
+    options
 }
 
 struct App {

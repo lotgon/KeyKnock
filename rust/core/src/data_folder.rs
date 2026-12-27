@@ -87,6 +87,17 @@ impl DataFolder {
         self.root.join("keyknock.log")
     }
 
+    /// A running KeyKnock holds a lock on it.
+    pub fn running_lock_file(&self) -> PathBuf {
+        self.root.join("running.lock")
+    }
+
+    /// Does KeyKnock run with this folder?
+    pub fn is_in_use(&self) -> bool {
+        let lock = std::fs::File::open(self.running_lock_file());
+        lock.is_ok_and(|file| matches!(file.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock)))
+    }
+
     pub fn is_set_up(&self) -> bool {
         self.has_secret("tray")
     }

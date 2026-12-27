@@ -195,7 +195,8 @@ impl Host {
         let health = bao.health().await;
         log::info(&format!("OpenBao is ready, health {health}"));
         if health == 501 && self.data.is_set_up() {
-            return Err(self.lost());
+            let folder = self.data.bao_data();
+            return Err(Error::State(format!("OpenBao's store in {} is empty. Move this folder away and start KeyKnock again: then it offers to restore a backup.", folder.display())));
         }
         if health == 200 && self.data.is_set_up() {
             let mut attempt = 1;
