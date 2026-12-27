@@ -86,6 +86,12 @@ KeyKnock starts `bao.exe` itself, listens on `127.0.0.1` only, and keeps everyth
 - Output masking is a courtesy, not a guarantee. It hides the value, also as base64, hex, in a URL and in JSON, but not a part of it, not one that is turned
   round or encrypted, and not what the program writes into files or sends away.
 
+## Privacy
+
+KeyKnock sends nothing about you or your secrets to anybody, and does not look for updates. It has no telemetry. It uses the network only for what you ask of it:
+the servers that you add in the settings, `kk new` (Claude's or ChatGPT's page in your browser, and GitHub when you name a repository), and links that you open.
+Everything else goes through `127.0.0.1`, to the OpenBao on this computer. What a cloud drive does with a backup in its folder is up to that drive.
+
 ## Install
 
 Needs Windows 10 or 11 (64 bit).
