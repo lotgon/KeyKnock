@@ -185,6 +185,9 @@ fn the_words_are_clear() {
     assert_eq!(phrase::LENGTH, phrase::generate().split(' ').count());
     assert_ne!(phrase::generate(), phrase::generate());
     assert_eq!("one two three", *phrase::normalize(" One,two\r\n  THREE "));
+    assert_eq!("sheriff vendor skate", *phrase::normalize("ырукшаа Мутвщк ылфеу"), "the keyboard is still in Russian");
+    let all: String = ('a'..='z').collect();
+    assert_eq!(all, *phrase::normalize("фисвуапршолдьтщзйкыегмцчня"));
 }
 
 const KEY: [u8; 32] = {
