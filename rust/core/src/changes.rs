@@ -394,8 +394,11 @@ impl Host {
         }
         let mut lines: Vec<_> = added.into_iter().map(|l| line(format!("at the beginning of {}", file.display()), l)).collect();
         lines.push(line("so ssh asks no other agent", "a key that is only in another one has to be stored in KeyKnock too"));
-        if !before.is_empty() {
-            lines.push(line("the file as it was stays in", ssh_agent::old_config(&file).display().to_string()));
+        let old = ssh_agent::old_config(&file);
+        if old.exists() {
+            lines.push(line("the file without KeyKnock, from the first time, is in", old.display().to_string()));
+        } else if !before.is_empty() {
+            lines.push(line("the file as it was stays in", old.display().to_string()));
         }
         Ok(Some(Step { name: "settings of ssh".into(), lines, paths: vec![], act: Act::SshConfig { file, before, text } }))
     }

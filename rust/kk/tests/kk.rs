@@ -703,6 +703,11 @@ async fn an_ssh_key_is_stored_and_ssh_is_led_to_keyknock() {
     assert_eq!(cfg!(windows), text.contains("/ssh/git|bash.conf\""), "{text}");
     assert_eq!("Host web\n  User deploy\n", read("config.before-keyknock"));
     has(&kk.run(&["ssh", "config", "--file", "config"]).await, 0, &["nothing to do"]);
+    kk.file("config", "Host db\n");
+    has(&kk.run(&["ssh", "config", "--file", "config"]).await, 0, &["leads ssh to KeyKnock now"]);
+    let asked = store.owner.change_question().join("\n");
+    assert!(asked.contains("from the first time") && !asked.contains("as it was"), "{asked}");
+    assert_eq!("Host web\n  User deploy\n", read("config.before-keyknock"));
     kk.file("other", "Host db\n");
     has(&kk.run(&["ssh", "config", "--file", "other"]).await, 0, &["leads ssh to KeyKnock now"]);
     assert_eq!("Host db\n", read("other.before-keyknock"));

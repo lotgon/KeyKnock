@@ -178,6 +178,7 @@ ssh deploy@web.example.com                           # KeyKnock asks: log in to 
 
 - KeyKnock signs the login itself, so the key never leaves it. "Always" is for this program, this key, this user and this server.
 - When a login has worked, delete the file with the private key and keep the `.pub` file beside it: `IdentityFile` finds the key by it. With `ssh -i`, name the `.pub` file.
+- For a new key take Ed25519 (`ssh-keygen -t ed25519`). RSA keys work too, but the library for them has a known weakness: a program that may sign very often could learn something from the time it takes.
 - After `kk ssh config`, ssh asks no other agent. The file as it was stays beside it as `config.before-keyknock`.
 - It works for the `ssh` of Windows and of Git Bash, and for commits that git signs with an SSH key. PuTTY, WinSCP and FileZilla can not use it yet.
 - A server usually waits two minutes for a login, so an answer after that comes too late: start `ssh` again.

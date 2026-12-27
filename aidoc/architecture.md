@@ -142,7 +142,8 @@ written, by hand: list, sign, and the extension `session-bind@openssh.com`.
 - A host certificate is taken for the key in it.
 - A signature counts as a read in the secrets window: there is a `Read` line with `Signs`.
 - Lasting permissions for signatures are a list of their own, `ssh_permissions`, in the record of the others. An older KeyKnock does not know it, so it can not take one for a permission to read.
-- RSA signatures are made with the crate `rsa`, blinded: `ssh-key` 0.6.7 mixes up the two primes.
+- RSA signatures are made with the crate `rsa`, blinded: `ssh-key` 0.6.7 mixes up the two primes. All versions 0.9 of `rsa` have the advisory RUSTSEC-2023-0071: the time a signature takes
+  may tell something about the key. Blinding makes that much harder, the advisory does not call it a fix. A program with "Always" could measure as often as it wants. Ed25519 and ECDSA do not have this.
 
 ## The phrase, and no owner password (`locks.rs`, `recovery.rs`)
 

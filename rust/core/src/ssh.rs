@@ -127,7 +127,7 @@ fn sign_rsa(key: &RsaKeypair, data: &[u8], flags: u32) -> Result<Signature> {
         rsa::RsaPrivateKey::from_components(number(&key.public.n).ok()?, number(&key.public.e).ok()?, number(&key.private.d).ok()?, primes).ok()
     };
     let private = private().ok_or(Error::Damaged("The SSH key is damaged."))?;
-    // with random numbers: then the time it takes tells nothing about the key
+    // with random numbers: then the time it takes tells little about the key. The crate does not promise more (RUSTSEC-2023-0071)
     let random = &mut ssh_key::rand_core::OsRng;
     let (hash, signed) = match flags {
         f if f & SHA_512 != 0 => (HashAlg::Sha512, SigningKey::<Sha512>::new(private).try_sign_with_rng(random, data)),
