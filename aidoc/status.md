@@ -92,12 +92,12 @@ The README says so in its status note; keep that note true.
 
 ## Repository state
 
-- Releases, unsigned, each with the owner's OK: `v0.2.0` (2026-12-26), `v0.2.1` (2026-12-27, on the owner's PC since then). No topics.
+- Releases, unsigned, each with the owner's OK: `v0.2.0` (2026-12-26), `v0.2.1` (2026-12-27, on the owner's PC since then), `v0.3.0` (2026-12-27, SSH agent). No topics.
 - CI: `rust.yml` (Windows, Linux, macOS), `installer.yml`, `claude-review.yml`.
 
 ## Issues
 
-[90](https://github.com/lotgon/KeyKnock/issues/90), the SSH agent, is built and in `main` (2026-12-27); a release and the owner's own keys come next. Pageant only when somebody needs it.
+[90](https://github.com/lotgon/KeyKnock/issues/90), the SSH agent, is built and released in `v0.3.0` (2026-12-27); the owner's own keys come next. Pageant only when somebody needs it.
 
 Suggested order: 1, then 2 (resume the live check: question window, history, tray menu; the
 corner window is done) and 3, then 4 → 5 → 6, then 11 when the owner says go. 7, 8, 9, 10 are
