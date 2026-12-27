@@ -4,7 +4,7 @@ use crate::gate::{PERMISSIONS_PATH, RULES_MOUNT, SERVERS_DATA, SERVERS_META, TRA
 use crate::questions::{Questions, ReadQuestion, Saved};
 use crate::recovery::RECOVERY_PHRASE;
 use crate::{AccessEvent, AccessKind, BackupState, BaoClient, BaoServer, Caller, DataFolder, Error, History, Reported, Result, Settings, StoreKey};
-use crate::{Verdict, door, log, new_token::{Pasted, TokenQuestion}, record::has_rule, server::Login, setup};
+use crate::{Verdict, door, log, new_token::{Pasted, TokenQuestion}, record::has_rule, server::Login, setup, ssh_agent::KnownKeys};
 use axum::{Extension, Router, routing::post};
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::StatusCode;
@@ -90,6 +90,7 @@ pub struct Host {
     pub(crate) saved: tokio::sync::Mutex<Saved>,
     pub(crate) may_remember: AtomicBool,
     pub(crate) questions: Questions,
+    pub(crate) ssh_keys: Mutex<KnownKeys>,
 
     /// The number of a request KeyKnock makes for somebody → who asked for it and what it may touch.
     pub(crate) running: Mutex<HashMap<String, Running>>,
@@ -140,6 +141,7 @@ impl Host {
             saved: Default::default(),
             may_remember: AtomicBool::new(false),
             questions: Questions::default(),
+            ssh_keys: Mutex::default(),
             running: Mutex::default(),
             changing: Default::default(),
             pasting: Default::default(),
@@ -212,6 +214,9 @@ impl Host {
         }
         self.watch(Self::watch_rules);
         self.watch(Self::run_backups);
+        if self.data.is_set_up() {
+            self.start_ssh_agent();
+        }
         Ok(())
     }
 
@@ -220,7 +225,7 @@ impl Host {
     }
 
     /// Runs something beside the rest until KeyKnock stops.
-    fn watch<F: Future<Output = ()> + Send + 'static>(self: &Arc<Self>, what: impl FnOnce(Arc<Self>) -> F) {
+    pub(crate) fn watch<F: Future<Output = ()> + Send + 'static>(self: &Arc<Self>, what: impl FnOnce(Arc<Self>) -> F) {
         let (stop, what) = (self.stop.clone(), what(self.clone()));
         tokio::spawn(async move {
             tokio::select! {
@@ -364,6 +369,9 @@ impl Host {
         // what KeyKnock does for somebody is shown under the name of who asked for it
         let order = self.running.lock().unwrap().get(&change).map(|r| r.order.clone());
         let writes = matches!(e.kind, AccessKind::Write | AccessKind::Delete);
+        if writes {
+            self.ssh_keys.lock().unwrap().forget();
+        }
         if let Some(order) = order {
             if path == PERMISSIONS_PATH && writes || [SERVERS_DATA, SERVERS_META].iter().any(|servers| path.starts_with(servers)) {
                 return Ok(StatusCode::OK); // KeyKnock writes a line of its own about it
@@ -407,7 +415,7 @@ impl Host {
         let refuse = match verdict {
             Verdict::Pass => return Ok(true),
             Verdict::Read if own => return Ok(true), // decided at the door already
-            Verdict::Read => !is_plain_name(&request.event.secret),
+            Verdict::Read => !is_plain_name(&request.event.secret) || self.is_ssh_key(&request.event.secret).await,
             Verdict::OwnerOnly => !own && !self.is_recovery(&request.path, request.client),
             Verdict::Root => self.data.is_set_up(),
         };

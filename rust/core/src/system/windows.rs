@@ -8,6 +8,7 @@ use std::os::windows::{
 };
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::{Path, PathBuf};
+use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
 use std::{collections::HashMap, io, mem, ptr, slice, sync::Mutex, time::SystemTime};
 use windows_sys::{
     Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation},
@@ -24,6 +25,7 @@ use windows_sys::{
         Storage::FileSystem::CreateDirectoryW,
         System::{
             JobObjects::*,
+            Pipes::GetNamedPipeClientProcessId,
             Threading::{
                 GetCurrentProcess, GetProcessTimes, OpenProcess, OpenProcessToken, PROCESS_BASIC_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
                 QueryFullProcessImageNameW,
@@ -71,16 +73,37 @@ pub fn unprotect(_folder: &Path, protected: &[u8]) -> io::Result<Vec<u8>> {
 
 /// A new folder for this user, SYSTEM and Administrators only; what is made in it inherits that.
 pub fn create_private_folder(folder: &Path) -> io::Result<()> {
-    let rights = wide(OsStr::new(&format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{})", user_sid()?)));
+    // SAFETY: the name ends with 0
+    with_rights("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;USER)", |rights| check(unsafe { CreateDirectoryW(wide(folder.as_os_str()).as_ptr(), rights) }))
+}
+
+/// `rights`: with USER for this user. `make` gets a pointer that is good until it returns.
+fn with_rights<T>(rights: &str, make: impl FnOnce(*const SECURITY_ATTRIBUTES) -> io::Result<T>) -> io::Result<T> {
+    let rights = wide(OsStr::new(&rights.replace("USER", &user_sid()?)));
     let mut descriptor = ptr::null_mut();
-    // SAFETY: the texts end with 0 and the descriptor lives until LocalFree
+    // SAFETY: the text ends with 0 and the descriptor lives until LocalFree
     unsafe {
         check(ConvertStringSecurityDescriptorToSecurityDescriptorW(rights.as_ptr(), SDDL_REVISION_1, &mut descriptor, ptr::null_mut()))?;
         let attributes = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: descriptor, bInheritHandle: 0 };
-        let made = check(CreateDirectoryW(wide(folder.as_os_str()).as_ptr(), &attributes));
+        let made = make(&attributes);
         LocalFree(descriptor);
         made
     }
+}
+
+/// An end of a pipe that programs of this user may open. `is_first`: nobody has a pipe of this name yet.
+pub fn agent_pipe(name: &str, is_first: bool) -> io::Result<NamedPipeServer> {
+    // SAFETY: the rights are good through the call
+    with_rights("D:P(A;;FA;;;SY)(A;;FA;;;USER)", |rights| unsafe {
+        ServerOptions::new().first_pipe_instance(is_first).create_with_security_attributes_raw(name, rights.cast_mut().cast())
+    })
+}
+
+/// The process at the other end.
+pub fn pid_of_pipe(pipe: &NamedPipeServer) -> Option<u32> {
+    let mut pid = 0;
+    // SAFETY: the handle is open as long as `pipe` is borrowed
+    check(unsafe { GetNamedPipeClientProcessId(pipe.as_raw_handle(), &mut pid) }).ok().map(|()| pid)
 }
 
 fn user_sid() -> io::Result<String> {

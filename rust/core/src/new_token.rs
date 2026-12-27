@@ -315,7 +315,7 @@ impl Host {
         }
         let about = Change::Describe { record: secret.written(), text: text.into(), only_new: true };
         self.carry(e, self.plan(vec![about]).await?).await?;
-        let (_, now) = self.tray(|bao| async move { setup::look(&bao, &secret.name).await }).await?;
+        let now = self.tray(|bao| async move { setup::look(&bao, &secret.name).await }).await?.about;
         Ok((now != text).then(|| "the record had a description already, and it stays".into()))
     }
 

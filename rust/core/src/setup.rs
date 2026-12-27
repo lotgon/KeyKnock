@@ -5,7 +5,7 @@ use crate::access_event::all_in_one_line;
 use crate::data_folder::new_password;
 pub use crate::gate::{OWNER_USER, PERMISSIONS_PATH, RULES_PATH};
 use crate::gate::{RULES_MOUNT, SERVERS_DATA, SERVERS_META, TRAY_USER};
-use crate::{BaoClient, DataFolder, Error, Host, KeyLock, Permission, Result, SecretRef, Settings, StoreKey, StoreLocks, Ui, crypto, log, phrase};
+use crate::{BaoClient, DataFolder, Error, Host, KeyLock, Permission, Result, SecretRef, Settings, StoreKey, StoreLocks, Ui, crypto, log, phrase, ssh};
 use chrono::DateTime;
 use regex::Regex;
 use reqwest::Method;
@@ -344,26 +344,35 @@ pub async fn read_permissions(bao: &BaoClient) -> Result<Vec<Permission>> {
     let permission = |p: &Value, server: String| {
         let since = p["since"].as_str().and_then(|s| DateTime::parse_from_rfc3339(s).ok());
         let since = since.unwrap_or_default();
-        Some(Permission { who: text(p, "account")?, app: text(p, "program")?, server, record: text(p, "record")?, since, until: None })
+        Some(Permission { who: text(p, "account")?, app: text(p, "program")?, server, record: text(p, "record")?, signs: None, since, until: None })
     };
+    let signs = |p: &Value| Some(Permission { signs: Some(serde_json::from_value(p["signs"].clone()).ok()?), ..permission(p, String::new())? });
     let all = |key: &str| saved[key].as_array().into_iter().flatten();
     let here = all("permissions").filter_map(|p| permission(p, String::new()));
-    Ok(here.chain(all(ON_SERVERS).filter_map(|p| permission(p, text(p, "server")?))).collect())
+    Ok(here.chain(all(ON_SERVERS).filter_map(|p| permission(p, text(p, "server")?))).chain(all(SSH).filter_map(signs)).collect())
 }
 
 /// Permissions for records on servers. A list of its own: a KeyKnock that knows no servers would take one for a record of the same name here.
 const ON_SERVERS: &str = "server_permissions";
+/// Permissions to sign with an SSH key. A list of its own for the same reason: they let nobody read the record.
+const SSH: &str = "ssh_permissions";
 
 /// Replaces the lasting permissions; those for an hour are left out.
 pub async fn write_permissions(bao: &BaoClient, all: &[Permission]) -> Result<()> {
     let entry = |p: &Permission| json!({ "account": p.who, "program": p.app, "record": p.record, "since": p.since.to_rfc3339() });
-    let (here, there): (Vec<_>, Vec<_>) = all.iter().filter(|p| p.until.is_none()).partition(|p| p.server.is_empty());
+    let (ssh, others): (Vec<_>, Vec<_>) = all.iter().filter(|p| p.until.is_none()).partition(|p| p.signs.is_some());
+    let (here, there): (Vec<_>, Vec<_>) = others.into_iter().partition(|p| p.server.is_empty());
     let there = there.into_iter().map(|p| {
         let mut entry = entry(p);
         entry["server"] = p.server.as_str().into();
         entry
     });
-    let data = json!({ "permissions": here.into_iter().map(entry).collect::<Vec<_>>(), ON_SERVERS: there.collect::<Vec<_>>() });
+    let ssh = ssh.into_iter().map(|p| {
+        let mut entry = entry(p);
+        entry["signs"] = json!(p.signs);
+        entry
+    });
+    let data = json!({ "permissions": here.into_iter().map(entry).collect::<Vec<_>>(), ON_SERVERS: there.collect::<Vec<_>>(), SSH: ssh.collect::<Vec<_>>() });
     bao.post(PERMISSIONS_PATH, json!({ "data": data })).await.map(drop)
 }
 
@@ -400,20 +409,35 @@ pub enum Fields {
 }
 
 pub async fn fields(bao: &BaoClient, record: &str) -> Result<Fields> {
-    Ok(look(bao, record).await?.0)
+    Ok(look(bao, record).await?.fields)
 }
 
-/// With the description of the record, or an empty text.
-pub(crate) async fn look(bao: &BaoClient, record: &str) -> Result<(Fields, String)> {
+/// What everybody may know of a record.
+pub(crate) struct Look {
+    pub fields: Fields,
+    /// Its description, or empty.
+    pub about: String,
+    /// The public part of an SSH key, or empty.
+    pub ssh_key: String,
+}
+
+impl Look {
+    pub(crate) fn nothing(fields: Fields) -> Look {
+        Look { fields, about: String::new(), ssh_key: String::new() }
+    }
+}
+
+pub(crate) async fn look(bao: &BaoClient, record: &str) -> Result<Look> {
     let (status, body) = bao.send(Method::GET, &format!("secrets/subkeys/{record}"), None).await?;
     match status {
-        403 => Ok((Fields::NotAllowed, String::new())),
-        404 => Ok((Fields::Missing, String::new())),
+        403 => Ok(Look::nothing(Fields::NotAllowed)),
+        404 => Ok(Look::nothing(Fields::Missing)),
         300.. => Err(Error::Bao { status, message: format!("fields of {record}: {status}") }),
         _ => {
             let names = body["data"]["subkeys"].as_object().map(|f| f.keys().cloned().collect()).unwrap_or_default();
-            let description = body["data"]["metadata"]["custom_metadata"][DESCRIPTION].as_str().unwrap_or_default();
-            Ok((Fields::Names(names), all_in_one_line(description)))
+            let metadata = &body["data"]["metadata"]["custom_metadata"];
+            let about = all_in_one_line(metadata[DESCRIPTION].as_str().unwrap_or_default());
+            Ok(Look { fields: Fields::Names(names), about, ssh_key: ssh::from_metadata(metadata) })
         }
     }
 }
@@ -435,6 +459,11 @@ pub(crate) fn check_description(text: &str) -> Result<String> {
 pub(crate) async fn write_description(bao: &BaoClient, record: &str, text: &str) -> Result<()> {
     let text = if text.is_empty() { Value::Null } else { text.into() };
     bao.must(Method::PATCH, &format!("secrets/metadata/{record}"), Some(&json!({ "custom_metadata": { DESCRIPTION: text } }))).await.map(drop)
+}
+
+/// The public part of an SSH key, beside the record with the private one.
+pub(crate) async fn write_ssh_key(bao: &BaoClient, record: &str, public_line: &str) -> Result<()> {
+    bao.must(Method::PATCH, &format!("secrets/metadata/{record}"), Some(&json!({ "custom_metadata": ssh::to_metadata(public_line)? }))).await.map(drop)
 }
 
 /// All fields of one record, or `None` when there is no such record.

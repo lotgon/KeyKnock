@@ -1,7 +1,40 @@
 use crate::{AccessEvent, matches, record::on_server};
+use serde::{Deserialize, Serialize};
 use chrono::{DateTime, FixedOffset, Local};
 
-/// One program may read one record without a question.
+/// What a program wants an SSH key to sign.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Signs {
+    /// `host_key`: "SHA256:...", which the server has proven; empty: the program did not tell. `host`: the names of this key in known_hosts,
+    /// only for the owner, or empty.
+    Login { user: String, host_key: String, host: String },
+    /// A file, or with the namespace "git" a commit or a tag.
+    File { namespace: String },
+}
+
+/// The names of a server decide nothing.
+impl PartialEq for Signs {
+    fn eq(&self, other: &Signs) -> bool {
+        match (self, other) {
+            (Signs::Login { user, host_key, .. }, Signs::Login { user: other_user, host_key: other_key, .. }) => user == other_user && host_key == other_key,
+            (Signs::File { namespace }, Signs::File { namespace: other }) => namespace == other,
+            _ => false,
+        }
+    }
+}
+
+impl Signs {
+    /// "deploy@web.example.com".
+    fn what(&self) -> String {
+        match self {
+            Signs::Login { user, host_key, .. } if host_key.is_empty() => format!("{user}@unknown server"),
+            Signs::Login { user, host_key, host } => format!("{user}@{}", if host.is_empty() { host_key } else { host }),
+            Signs::File { namespace } => format!("signatures for {namespace}"),
+        }
+    }
+}
+
+/// One program may read one record without a question, or sign with an SSH key.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Permission {
     /// The account in OpenBao.
@@ -12,6 +45,8 @@ pub struct Permission {
     pub server: String,
     /// A record, exactly: "acme/jira", on a server "work@acme/jira". Only for an hour also "acme/*".
     pub record: String,
+    /// With an SSH key: only this. `None`: the record may be read.
+    pub signs: Option<Signs>,
     pub since: DateTime<FixedOffset>,
     /// `None`: always, until the owner takes it back. Otherwise kept in memory only.
     pub until: Option<DateTime<FixedOffset>>,
@@ -23,22 +58,25 @@ impl Permission {
             None => self.record == e.secret,
             Some(until) => until > Local::now() && matches(&self.record, &e.secret),
         };
-        record && !self.app.is_empty() && self.who == e.who && self.server == e.server && same_app(&self.app, &e.app)
+        record && !self.app.is_empty() && self.who == e.who && self.server == e.server && self.signs == e.signs && same_app(&self.app, &e.app)
     }
 
-    /// For the owner, see [`with_server`].
+    /// For the owner, see [`what`].
     pub fn what(&self) -> String {
-        with_server(&self.record, &self.server)
+        what(&self.record, &self.server, self.signs.as_ref())
     }
 
     /// The same permission, whenever it was given.
     pub fn is_same(&self, other: &Permission) -> bool {
-        self.who == other.who && same_app(&self.app, &other.app) && self.server == other.server && self.record == other.record && self.until == other.until
+        self.who == other.who && same_app(&self.app, &other.app) && self.server == other.server && self.record == other.record && self.signs == other.signs && self.until == other.until
     }
 }
 
-/// "acme/jira", or "acme/jira on the server work": behind the same name here is another secret.
-pub(crate) fn with_server(record: &str, server: &str) -> String {
+/// "acme/jira", or "acme/jira on the server work": behind the same name here is another secret. Or "acme/web-ssh, deploy@web.example.com".
+pub(crate) fn what(record: &str, server: &str, signs: Option<&Signs>) -> String {
+    if let Some(signs) = signs {
+        return format!("{record}, {}", signs.what());
+    }
     match on_server(record) {
         Some((place, name)) if !server.is_empty() => format!("{name} on the server {place}"),
         _ => record.into(),

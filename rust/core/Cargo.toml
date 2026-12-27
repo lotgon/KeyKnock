@@ -28,9 +28,12 @@ portable-pty = "0.9"
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 roxmltree = "0.21"
+# of the version that ssh-key uses
+rsa = { version = "0.9", features = ["pem"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
+ssh-key = { version = "0.6.7", features = ["crypto", "encryption"] }
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
 tokio-util = "0.7"
@@ -51,6 +54,7 @@ windows-sys = { version = "0.101", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_JobObjects",
     "Win32_System_Kernel",
+    "Win32_System_Pipes",
     "Win32_System_Threading",
 ] }
 

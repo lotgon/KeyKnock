@@ -120,6 +120,8 @@ ever seeing them.
   takes the comments of `keyknock.env` for the records that have none. Never write a secret value there.
 - A new token: `kk new claude-token <record> [--github owner/repository]`, only when the user asked for a new one. Never let
   the user paste a token into the chat.
+- `ssh`, `git` and `scp` may log in with a key that lies in KeyKnock: the owner is asked for a login, and a server waits about two minutes for it. After "Permission denied"
+  or "agent refused operation" tell the user that a KeyKnock window may have waited; do not repeat it at once and do not look for other keys. `kk ssh list` shows the names.
 - `kk:acme/jira` is in the place this user has chosen, usually this computer; `kk:work@acme/jira` is on the server `work`. When
   kk says that a record is in another place, ask the user which one is meant; do not change `keyknock.env` on your own.
 - When kk says a variable is missing, that the owner denied it or did not answer, or that the account

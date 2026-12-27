@@ -343,7 +343,7 @@ impl SettingsWindow {
         let buttons: &[&str] = if self.chosen.is_empty() { &[] } else { &["Take back"] };
         let pressed = look::bottom(ui, &self.work.line, working, buttons);
         look::page(ui, "Permissions", working, |ui| {
-            ui.label("These programs read these records without a question. Choose the ones to take back.");
+            ui.label("These programs read these records, or log in with these SSH keys, without a question. Choose the ones to take back.");
             if all.is_empty() {
                 ui.label(RichText::new("None yet.").weak());
             }
@@ -356,7 +356,7 @@ impl SettingsWindow {
                     row.set_selected(at.is_some());
                     row.col(|ui| _ = ui.horizontal(|ui| {
                         let mut on = at.is_some();
-                        let name = format!("{} may read {}", texts::app_name(&p.app), p.what());
+                        let name = format!("{} may use {}", texts::app_name(&p.app), p.what());
                         let check = ui.checkbox(&mut on, "");
                         check.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, &name));
                         if check.changed() {

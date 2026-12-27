@@ -120,7 +120,7 @@ fn a_text_of_a_program_stays_on_one_line() {
 #[test]
 fn a_permission_holds_for_one_program_one_account_and_one_record() {
     let now = Local::now().fixed_offset();
-    let p = Permission { who: "default".into(), app: r"C:\x\one.exe".into(), server: String::new(), record: "acme/jira".into(), since: now, until: None };
+    let p = Permission { who: "default".into(), app: r"C:\x\one.exe".into(), server: String::new(), record: "acme/jira".into(), signs: None, since: now, until: None };
     let e = AccessEvent { app: r"C:\x\one.exe".into(), ..AccessEvent::new(AccessKind::Ask, "default", "acme/jira") };
     assert!(p.covers(&e));
     assert_eq!(cfg!(windows), p.covers(&AccessEvent { app: r"c:\X\One.exe".into(), ..e.clone() }));

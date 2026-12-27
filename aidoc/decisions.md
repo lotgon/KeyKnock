@@ -56,6 +56,8 @@ Do not reopen these without a new fact. When a decision changes, edit the line a
 | A question waits until it is answered, at the lower right (Rust version) | The owner wants to be able to ignore it for a while (2026-12-23). Refused after a time only in other modes, which may come later. The C# version has 60 s and the middle of the screen |
 | Name KeyKnock, public repository, MIT licence | The owner's choice |
 | Tasks are GitHub issues; knowledge for the AI is in `aidoc/` | The owner starts a new chat with only an issue number |
+| SSH keys: KeyKnock is the agent and signs, it does not hand the key to ssh (issue 90) | Owner, 2026-12-27: "he will rather sign". A key that no program gets can not be copied. The protocol is small and written here, no library for agents |
+| The first signature for a server asks, listing the keys does not | ssh lists them at every login, also when it then uses another way; the public part is no secret |
 
 ## Changed on 2026-12-21 (done in issue 12)
 

@@ -3,7 +3,7 @@
 use crate::texts::{self, Tone};
 use crate::{look, windows::Window};
 use eframe::egui::{self, Button, Grid, Key, RichText, ScrollArea, Ui, ViewportCommand};
-use keyknock_core::{AccessEvent, Answer, ChangeQuestion, ReadQuestion, SecretRef, Stage, TokenAnswer, TokenKind, TokenQuestion, Waits, company};
+use keyknock_core::{AccessEvent, Answer, ChangeQuestion, ReadQuestion, SecretRef, Signs, Stage, TokenAnswer, TokenKind, TokenQuestion, Waits, company};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
@@ -182,7 +182,7 @@ impl Ask {
     pub fn new(question: ReadQuestion, seconds: u64) -> Ask {
         let mut choices = vec![];
         // nobody else could be told apart from an unknown program
-        let is_known = !question.event.app.is_empty();
+        let is_known = question.event.may_be_kept();
         if is_known && !question.every_time && question.may_remember {
             choices.push(("Always allow".to_owned(), Answer::Always));
         }
@@ -190,7 +190,7 @@ impl Ask {
             choices.push(("For 1 hour".into(), Answer::SecretForAnHour));
             let mut companies: Vec<_> = question.records.iter().map(|r| company(r)).collect();
             companies.dedup();
-            if let ([one], true, false) = (&companies[..], question.every_time, question.on_server)
+            if let ([one], true, false) = (&companies[..], question.every_time, question.on_server || question.event.signs.is_some())
                 && one.ends_with('*')
             {
                 choices.push((format!("{one} for 1 hour"), Answer::CompanyForAnHour));
@@ -200,6 +200,9 @@ impl Ask {
     }
 
     pub fn title(question: &ReadQuestion) -> String {
+        if question.event.signs.is_some() {
+            return format!("KeyKnock: {} asks for a signature", texts::app_name(&question.event.app));
+        }
         let what = if question.records.len() == 1 { "a secret".into() } else { format!("{} secrets", question.records.len()) };
         format!("KeyKnock: {} asks for {what}", texts::app_name(&question.event.app))
     }
@@ -219,7 +222,14 @@ impl Window for Ask {
         }
         let (e, records) = (&question.event, &question.records);
         let app = texts::app_name(&e.app);
-        if let [record] = &records[..] {
+        let mut notes = None;
+        if let Some(signs) = &e.signs {
+            let (title, note) = texts::asks_to_sign(signs);
+            head(ui, e, &title);
+            look::hint(ui, format!("With the key {}. The program gets the signature, not the key.", e.secret));
+            question.about.values().for_each(|about| look::hint(ui, about));
+            notes = note;
+        } else if let [record] = &records[..] {
             head(ui, e, &format!("Read {record}?"));
             if let Some(about) = question.about.get(record) {
                 look::hint(ui, about);
@@ -237,7 +247,12 @@ impl Window for Ask {
                 }
             });
         }
-        reason(ui, e);
+        if e.signs.is_none() {
+            reason(ui, e); // ssh can not tell one
+        }
+        if let Some(note) = notes {
+            look::notable(ui, note);
+        }
         if e.app.is_empty() {
             look::notable(ui, "KeyKnock does not know which program this is, so it can be allowed only once.");
         } else if e.go_between {
@@ -246,15 +261,17 @@ impl Window for Ask {
         if self.clock.is_over {
             look::problem(ui, format!("{app} does not wait any more. Only an answer that is kept helps it, when it asks again."));
         }
-        let note = if e.app.is_empty() {
+        let these = if e.signs.is_some() { "this key, this user and this server" } else { these(records) };
+        let these = if matches!(e.signs, Some(Signs::File { .. })) { "this key and such signatures" } else { these };
+        let note = if !e.may_be_kept() {
             "Closing the window means no.".into()
         } else if question.every_time {
-            format!("Your rule asks about {} every time. \"For 1 hour\" is for {app} only and ends when KeyKnock is closed. Closing the window means no.", these(records))
+            format!("Your rule asks about {} every time. \"For 1 hour\" is for {app} only and ends when KeyKnock is closed. Closing the window means no.", if e.signs.is_some() { "this key" } else { these })
         } else {
             format!(
-                "A permission is for {app} and {} only. Take it back in Settings > Permissions; what was read stays known to the program. \
+                "A permission is for {app} and {these} only. Take it back in Settings > Permissions{}. \
                  A program of your account can pretend to be another one. Closing the window means no.",
-                these(records)
+                if e.signs.is_some() { "" } else { "; what was read stays known to the program" }
             )
         };
         self.details.show(ui, e, &[], &note);

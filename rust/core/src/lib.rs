@@ -28,6 +28,8 @@ mod recovery;
 pub mod server;
 mod servers;
 pub mod setup;
+pub mod ssh;
+mod ssh_agent;
 mod system;
 mod terminal;
 
@@ -49,7 +51,7 @@ pub use locks::{KeyLock, StoreKey, StoreLocks, phrase};
 pub use new_token::{GitHubSecret, NewToken, Stage, TokenAnswer, TokenKind, TokenOutcome, TokenQuestion};
 pub use output_mask::OutputMask;
 pub use overview::{Overview, RecordUse, RecordView};
-pub use permission::{Permission, company};
+pub use permission::{Permission, Signs, company};
 pub use questions::{Answer, ReadQuestion, Waits};
 pub use readable_copy::ReadableCopy;
 pub use record::{SecretRef, matches};

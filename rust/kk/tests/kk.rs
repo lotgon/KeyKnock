@@ -656,3 +656,49 @@ async fn a_store_is_made_and_comes_back_from_a_backup() {
     has(&other.with(&given, &["restore", file.to_str().unwrap()]).await, 0, &["Now start KeyKnock"]);
     assert!(!data.is_lost());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ssh_key_is_stored_and_ssh_is_led_to_keyknock() {
+    use ssh_key::{Algorithm, LineEnding, PrivateKey, rand_core::OsRng};
+    if no_bao() {
+        return;
+    }
+    let store = Store::shared(5).await;
+    let host = store.start().await;
+    let kk = Kk::new(store.data.root(), &store.root.join("project"));
+    let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+    let locked = key.encrypt(&mut OsRng, "made up").unwrap();
+    kk.file("web", &key.to_openssh(LineEnding::LF).unwrap());
+    kk.file("web.pub", &key.public_key().to_openssh().unwrap());
+    kk.file("locked", &locked.to_openssh(LineEnding::LF).unwrap());
+
+    has(&kk.run(&["ssh", "list"]).await, 0, &["No SSH keys yet"]);
+    has(&kk.run(&["ssh", "add", "web"]).await, 2, &["usage: kk ssh add"]);
+    has(&kk.run(&["ssh", "add", "web.pub", "--to", "acme/web-ssh"]).await, 2, &["without .pub"]);
+    has(&kk.run(&["ssh", "add", "locked", "--to", "acme/web-ssh"]).await, 2, &["has a passphrase"]);
+    *store.owner.change.lock().unwrap() = Some(false);
+    has(&kk.run(&["ssh", "add", "web", "--to", "acme/web-ssh"]).await, 5, &["the owner denied it"]);
+    *store.owner.change.lock().unwrap() = Some(true);
+    has(&kk.run(&["ssh", "add", "web", "--to", "acme/web-ssh", "--about", "The web server"]).await, 0, &["stored acme/web-ssh", "keep the .pub file"]);
+    assert!(kk.folder.join("web").exists(), "the owner deletes it");
+    let fingerprint = key.public_key().fingerprint(Default::default()).to_string();
+    has(&kk.run(&["ssh", "list"]).await, 0, &["acme/web-ssh", &fingerprint, key.public_key().to_openssh().unwrap().trim()]);
+    kk.file("keyknock.env", "KEY=kk:acme/web-ssh#ssh-private-key\n");
+    has(&kk.show("KEY", &[]).await, 2, &["which no program gets"]);
+
+    // the lines come before those of the owner, who keeps the file as it was
+    kk.file("config", "Host web\n  User deploy\n");
+    store.owner.changes.lock().unwrap().clear();
+    has(&kk.run(&["ssh", "config", "--file", "config"]).await, 0, &["leads ssh to KeyKnock now"]);
+    let asked = store.owner.change_question().join("\n");
+    let agent = store.data.ssh_agent(&store.settings);
+    assert!(asked.contains(&format!("IdentityAgent \"{agent}\"")) && asked.contains("config.before-keyknock"), "{asked}");
+    let read = |name: &str| std::fs::read_to_string(kk.folder.join(name)).unwrap();
+    let text = read("config");
+    assert!(text.starts_with("# KeyKnock") && text.contains(&agent) && text.ends_with("\n\nHost web\n  User deploy\n"), "{text}");
+    assert_eq!("Host web\n  User deploy\n", read("config.before-keyknock"));
+    has(&kk.run(&["ssh", "config", "--file", "config"]).await, 0, &["nothing to do"]);
+    has(&kk.run(&["ssh", "config", "--file", "new/config"]).await, 0, &["leads ssh to KeyKnock now"]);
+    assert!(read("new/config").contains(&agent));
+    host.stop().await;
+}

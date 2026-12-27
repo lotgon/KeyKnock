@@ -11,7 +11,8 @@ use crate::host::{may_pass, same};
 use crate::questions::MOST_RECORDS;
 use crate::record::on_server;
 use crate::server::{Answered, Problem, Session};
-use crate::setup::{self, DEFAULT_CLIENT, Fields, client_secret};
+use crate::setup::{self, DEFAULT_CLIENT, Fields, Look, client_secret};
+use crate::ssh::SSH_FIELD;
 use crate::{AccessEvent, AccessKind, BaoClient, Caller, Change, ChangeOutcome, DataFolder, Error, Host, NewToken, Result, SecretRef, ServerInfo, TokenOutcome, log, one_line};
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::StatusCode;
@@ -125,6 +126,9 @@ pub struct RecordInfo {
     /// Its description, or empty.
     #[serde(default)]
     pub about: String,
+    /// The public part of an SSH key ("ssh-ed25519 AAAA..."), or empty.
+    #[serde(default)]
+    pub ssh_key: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -441,7 +445,7 @@ impl Host {
                 if !known.contains_key(&record) {
                     known.insert(record.clone(), setup::look(bao, &record).await?);
                 }
-                let (fields, about) = &known[&record];
+                let Look { fields, about, .. } = &known[&record];
                 let state = match fields {
                     Fields::NotAllowed => VarState::NotAllowed,
                     Fields::Missing => VarState::MissingRecord,
@@ -476,9 +480,9 @@ impl Host {
         let mut result = vec![];
         for name in setup::list_secrets(bao).await? {
             // the owner can make any name on the OpenBao page, and an odd one would be a path to something else
-            let (fields, about) = if name.parse::<SecretRef>().is_ok() { setup::look(bao, &name).await? } else { (Fields::Missing, String::new()) };
+            let Look { fields, about, ssh_key } = if name.parse::<SecretRef>().is_ok() { setup::look(bao, &name).await? } else { Look::nothing(Fields::Missing) };
             let fields = if let Fields::Names(fields) = fields { fields } else { vec![] };
-            result.push(RecordInfo { asks: self.asks_every_time(&name).await, name, fields, about });
+            result.push(RecordInfo { asks: self.asks_every_time(&name).await, name, fields, about, ssh_key });
         }
         Ok(result)
     }
@@ -488,6 +492,9 @@ impl Host {
         let mut records: BTreeMap<String, Vec<SecretRef>> = BTreeMap::new();
         for secret in secrets {
             let secret: SecretRef = secret.parse()?;
+            if secret.field == SSH_FIELD {
+                return Err(Error::BadInput(format!("{} is an SSH key, which no program gets: ssh logs in with it through KeyKnock, see 'kk help'", secret.written())));
+            }
             records.entry(secret.record(&default_place)).or_default().push(secret);
         }
         let outcome = self.read_records(order, &records, from, gone).await;
@@ -585,13 +592,7 @@ impl Host {
         let decide = async |record: &String| {
             let e = order.event(AccessKind::Ask, record).by(&caller);
             let e = if on_server(record).is_some() { there[server_of(record)].event(e) } else { e };
-            let every_time = self.asks_every_time(record).await;
-            let is_always = !every_time && self.is_always(&e);
-            let kind = if is_always { AccessKind::Allowed } else { self.decide(e.clone(), &asker, every_time, gone.clone()).await? };
-            let by_permission = is_always || kind == AccessKind::AllowedByGrant;
-            let until = if kind == AccessKind::AllowedByGrant { self.for_an_hour(&e) } else { None };
-            let e = AccessEvent { always: by_permission && until.is_none(), until, asked: !by_permission, ..e };
-            Ok::<_, Error>((e, kind, by_permission))
+            self.decide_or_go_by_permission(e, &asker, gone.clone()).await
         };
         let start = Instant::now();
         let mut decided = vec![];

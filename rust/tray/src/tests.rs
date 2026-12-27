@@ -181,6 +181,29 @@ fn a_question_offers_only_what_can_hold() {
     assert!(screen.has("Allow once") && !screen.has("1 hour") && !screen.has("Always allow") && screen.has("can be allowed only once"));
 }
 
+fn ask_to_sign(signs: Signs) -> Screen {
+    let (reply, answer) = Reply::new();
+    let event = AccessEvent { signs: Some(signs), secret: "acme/web-ssh".into(), why: String::new(), ..event("claude.exe") };
+    let question = ReadQuestion { records: vec![event.what()], event, about: [("acme/web-ssh".to_owned(), "The web server".to_owned())].into(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply };
+    std::mem::forget(answer); // it still waits
+    Screen::new(Ask::new(question, 0))
+}
+
+#[test]
+fn a_login_shows_the_user_and_the_server() {
+    let login = |host_key: &str, host: &str| ask_to_sign(Signs::Login { user: "deploy".into(), host_key: host_key.into(), host: host.into() });
+    let mut screen = login("SHA256:made-up", "web.example.com");
+    assert!(screen.has("Log in to web.example.com as deploy?") && screen.has("With the key acme/web-ssh.") && screen.has("The web server") && screen.has("Always allow"));
+    assert!(!screen.has("acme/* for 1 hour") && !screen.has("It gives no reason") && !screen.has("made-up"));
+    screen.press("Details");
+    assert!(screen.has("SHA256:made-up") && screen.has("this key, this user and this server only"));
+    let screen = login("SHA256:made-up", "");
+    assert!(screen.has("Log in as deploy?") && screen.has("Its key is SHA256:made-up") && screen.has("Always allow"));
+    let screen = login("", "");
+    assert!(screen.has("did not say to which server") && screen.has("Allow once") && !screen.has("1 hour") && !screen.has("Always allow"));
+    assert!(ask_to_sign(Signs::File { namespace: "git".into() }).has("Sign a commit or a tag of git?"));
+}
+
 #[test]
 fn a_warning_is_in_sight_without_the_details() {
     let question = |go_between| {
@@ -498,7 +521,7 @@ async fn the_settings_do_what_they_say() {
     let [permission] = &host.permissions()[..] else { panic!("one permission") };
     wanted.page(Page::Permissions);
     screen.wait_for("always");
-    screen.0.get_by_label_contains("may read acme/jira").click();
+    screen.0.get_by_label_contains("may use acme/jira").click();
     screen.steps();
     screen.press("Take back");
     screen.wait_for("None yet.");

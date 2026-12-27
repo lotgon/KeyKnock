@@ -4,11 +4,13 @@
 //! made with KeyKnock's own account.
 
 use crate::gate::{RULES_PATH, TRAY_USER};
-use crate::setup::{self, Fields};
-use crate::{AccessEvent, AccessKind, BaoClient, Caller, Error, Host, Order, Reply, Result, Waits, data_folder::new_password, log, matches};
+use crate::setup::{self, Fields, Look};
+use crate::ssh::{self, SSH_FIELD};
+use crate::{AccessEvent, AccessKind, BaoClient, Caller, Error, Host, Order, Reply, Result, SecretRef, Waits, data_folder::new_password, log, matches, ssh_agent};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
@@ -19,8 +21,12 @@ use zeroize::Zeroizing;
 pub enum Change {
     /// `secret`: such as "acme/jira-viewer#password".
     Set { secret: String, value: Zeroizing<String> },
+    /// An SSH key, see [`crate::ssh::open`]. Its public part gets its place too.
+    SetSshKey { record: String, key: Zeroizing<String> },
     /// What a record is and what for. An empty text removes it. `only_new`: only when the record is there and has none.
     Describe { record: String, text: String, only_new: bool },
+    /// Leads ssh to KeyKnock, with lines in this settings file of ssh.
+    SshConfig(PathBuf),
     AskAdd(String),
     AskRemove(String),
     ClientSet { name: String, read: Vec<String> },
@@ -32,7 +38,9 @@ impl fmt::Debug for Change {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Change::Set { secret, .. } => write!(f, "Set {secret}"),
+            Change::SetSshKey { record, .. } => write!(f, "SetSshKey {record}"),
             Change::Describe { record, .. } => write!(f, "Describe {record}"),
+            Change::SshConfig(file) => write!(f, "SshConfig {}", file.display()),
             Change::AskAdd(pattern) => write!(f, "AskAdd {pattern}"),
             Change::AskRemove(pattern) => write!(f, "AskRemove {pattern}"),
             Change::ClientSet { name, .. } => write!(f, "ClientSet {name}"),
@@ -89,14 +97,16 @@ pub(crate) struct Step {
 }
 
 enum Act {
-    /// `known`: the fields there were when the owner was asked; `None`: a new record.
-    Fields { record: String, fields: BTreeMap<String, Zeroizing<String>>, known: Option<Vec<String>> },
+    /// `known`: the fields there were when the owner was asked; `None`: a new record. `ssh_key`: the public part of the one in the fields.
+    Fields { record: String, fields: BTreeMap<String, Zeroizing<String>>, known: Option<Vec<String>>, ssh_key: Option<String> },
     /// `before`: the text there was when the owner was asked.
     Describe { record: String, text: String, before: String, only_new: bool },
     /// `true`: add. Not the whole list: the owner may change it on the OpenBao page while the question is open.
     Rules(Vec<(bool, String)>),
     SetClient { name: String, read: Vec<String> },
     RemoveClient(String),
+    /// `before`: the text there was when the owner was asked.
+    SshConfig { file: PathBuf, before: String, text: String },
 }
 
 fn line(action: impl Into<String>, what: impl Into<String>) -> ChangeLine {
@@ -196,7 +206,7 @@ impl Host {
     /// `false`: it is not needed any more.
     async fn act(&self, bao: &BaoClient, act: &Act) -> Result<bool> {
         match act {
-            Act::Fields { record, fields, known } => {
+            Act::Fields { record, fields, known, ssh_key } => {
                 // what the window called new must not replace anything
                 let made = match (setup::fields(bao, record).await?, known) {
                     (Fields::Names(_), None) => Some(record.clone()),
@@ -207,9 +217,12 @@ impl Host {
                     return Err(Error::State(format!("somebody made {made} meanwhile, so {record} was not written")));
                 }
                 setup::write_fields(bao, record, fields, known.is_none()).await?;
+                if let Some(ssh_key) = ssh_key {
+                    setup::write_ssh_key(bao, record, ssh_key).await?;
+                }
             }
             Act::Describe { record, text, before, only_new } => {
-                let (_, now) = setup::look(bao, record).await?;
+                let now = setup::look(bao, record).await?.about;
                 if *only_new && !now.is_empty() {
                     return Ok(false);
                 }
@@ -230,6 +243,12 @@ impl Host {
             }
             Act::SetClient { name, read } => setup::write_client(bao, &self.data, name, read).await?,
             Act::RemoveClient(name) => setup::remove_client(bao, &self.data, name).await?,
+            Act::SshConfig { file, before, text } => {
+                if ssh_agent::read_config(file)? != *before {
+                    return Err(Error::State(format!("somebody changed {} meanwhile, so it was not written", file.display())));
+                }
+                ssh_agent::write_config(file, text)?;
+            }
         }
         Ok(true)
     }
@@ -253,11 +272,25 @@ impl Host {
     /// Checks the changes and says what each will do now. Changes that change nothing are left out.
     pub(crate) async fn plan(&self, changes: Vec<Change>) -> Result<Vec<Step>> {
         let mut records: Vec<(String, BTreeMap<String, Zeroizing<String>>)> = vec![];
+        let mut ssh_keys = BTreeMap::new();
         let mut descriptions: Vec<(String, String, bool)> = vec![];
         let mut rules = vec![];
         let mut clients = vec![];
+        let mut config = None;
         for change in changes {
+            let change = match change {
+                Change::SetSshKey { record, key } => {
+                    let record = self.only_here(record.parse()?)?.name;
+                    ssh_keys.insert(record.clone(), ssh::public_line(&ssh::parse(&key)?)?);
+                    Change::Set { secret: format!("{}@{record}#{SSH_FIELD}", SecretRef::HERE), value: key }
+                }
+                Change::Set { secret, .. } if secret.ends_with(&format!("#{SSH_FIELD}")) => {
+                    return Err(Error::BadInput("an SSH key is stored with 'kk ssh add': KeyKnock needs its public part too".into()));
+                }
+                change => change,
+            };
             match change {
+                Change::SetSshKey { .. } => unreachable!("it became a Set"),
                 Change::Set { secret, value } => {
                     let secret = self.only_here(secret.parse()?)?;
                     if value.is_empty() {
@@ -285,6 +318,7 @@ impl Host {
                     }
                     descriptions.push((record, setup::check_description(&text)?, only_new));
                 }
+                Change::SshConfig(file) => config = Some(file),
                 Change::AskAdd(pattern) => rules.push((true, pattern)),
                 Change::AskRemove(pattern) => rules.push((false, pattern)),
                 Change::ClientSet { name, read } => clients.push((name, Some(setup::check_reads(&read)?))),
@@ -315,17 +349,24 @@ impl Host {
                 Fields::Missing => None,
                 Fields::NotAllowed => return Err(Error::State(format!("OpenBao does not let KeyKnock look at {record}"))),
             };
-            let action = |field| match &existing {
+            let action = |field: &String| match &existing {
                 None => "new record",
                 Some(names) if names.contains(field) => "replace",
                 Some(_) => "new field",
             };
-            let lines: Vec<_> = fields.keys().map(|f| line(action(f), format!("{record}#{f}"))).collect();
+            let ssh_key = ssh_keys.remove(&record);
+            let what = |f: &String| match &ssh_key {
+                Some(key) if f == SSH_FIELD => line(format!("{}, SSH key", action(f)), format!("{record} ({})", ssh::fingerprint(key))),
+                _ => line(action(f), format!("{record}#{f}")),
+            };
+            let lines: Vec<_> = fields.keys().map(what).collect();
+            let mut paths = vec![format!("secrets/data/{record}")];
+            paths.extend(ssh_key.iter().map(|_| format!("secrets/metadata/{record}")));
             steps.push(Step {
                 lines,
-                paths: vec![format!("secrets/data/{record}")],
+                paths,
                 name: record.clone(),
-                act: Act::Fields { known: existing.map(|names| names.into_iter().collect()), record, fields },
+                act: Act::Fields { known: existing.map(|names| names.into_iter().collect()), record, fields, ssh_key },
             });
         }
         for (record, text, only_new) in descriptions {
@@ -335,12 +376,33 @@ impl Host {
         for (name, read) in clients {
             steps.push(self.plan_client(name, read).await?);
         }
+        if let Some(file) = config {
+            steps.extend(self.plan_ssh_config(file)?);
+        }
         Ok(steps)
+    }
+
+    fn plan_ssh_config(&self, file: PathBuf) -> Result<Option<Step>> {
+        if !file.is_absolute() {
+            return Err(Error::BadInput("name the settings file of ssh with its whole path".into()));
+        }
+        let before = ssh_agent::read_config(&file)?;
+        let added = self.data.ssh_config(&self.settings);
+        let text = ssh_agent::with_lines(&before, &added);
+        if text == before {
+            return Ok(None);
+        }
+        let mut lines: Vec<_> = added.into_iter().map(|l| line(format!("at the beginning of {}", file.display()), l)).collect();
+        lines.push(line("so ssh asks no other agent", "a key that is only in another one has to be stored in KeyKnock too"));
+        if !before.is_empty() {
+            lines.push(line("the file as it was stays in", ssh_agent::old_config(&file).display().to_string()));
+        }
+        Ok(Some(Step { name: "settings of ssh".into(), lines, paths: vec![], act: Act::SshConfig { file, before, text } }))
     }
 
     /// `made`: the records that the same order writes.
     async fn plan_description(&self, record: String, text: String, only_new: bool, made: &HashSet<String>) -> Result<Option<Step>> {
-        let (fields, before) = self.tray(|bao| { let record = record.clone(); async move { setup::look(&bao, &record).await } }).await?;
+        let Look { fields, about: before, .. } = self.tray(|bao| { let record = record.clone(); async move { setup::look(&bao, &record).await } }).await?;
         let is_there = matches!(fields, Fields::Names(_)) || made.contains(&record);
         if !is_there && !only_new {
             return Err(Error::BadInput(format!("there is no record {record} to describe")));
