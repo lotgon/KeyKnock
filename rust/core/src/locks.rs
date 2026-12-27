@@ -118,7 +118,8 @@ pub mod phrase {
     /// Capital letters, line ends, commas and more than one space do not matter, and neither does a keyboard that is still in Cyrillic.
     pub fn normalize(typed: &str) -> Zeroizing<String> {
         let english = |c| OTHER_KEYBOARD.0.chars().position(|other| other == c).map_or(c, |i| OTHER_KEYBOARD.1.as_bytes()[i] as char);
-        let lower: Zeroizing<String> = Zeroizing::new(typed.chars().flat_map(char::to_lowercase).map(english).collect());
+        let mut lower = Zeroizing::new(String::with_capacity(typed.len() * 2)); // a text that grows leaves copies in the memory
+        lower.extend(typed.chars().flat_map(char::to_lowercase).map(english));
         let words: Vec<_> = lower.split([' ', '\t', '\r', '\n', ',', '-', '.']).filter(|w| !w.is_empty()).collect();
         Zeroizing::new(words.join(" "))
     }
