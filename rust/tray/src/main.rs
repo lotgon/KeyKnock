@@ -74,7 +74,15 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
 
     // the system gives the lock back however KeyKnock ends
     let lock = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(data.running_lock_file())?;
-    match lock.try_lock() {
+    let mut result = lock.try_lock();
+    for _ in 0..5 {
+        // "kk status" holds it for a moment when it looks whether KeyKnock runs
+        if matches!(result, Err(TryLockError::WouldBlock)) {
+            std::thread::sleep(Duration::from_millis(100));
+            result = lock.try_lock();
+        }
+    }
+    match result {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) => {
             log::info("Another KeyKnock already runs with this data folder; this one exits");
@@ -89,13 +97,10 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     // eframe wants a main window. It lies outside the screen and hides itself with its first frame.
     let main_window = ViewportBuilder::default().with_title(MAIN_WINDOW).with_visible(false).with_active(false).with_taskbar(false).with_decorations(false);
     let main_window = main_window.with_transparent(true).with_inner_size([1.0, 1.0]).with_position([-32000.0, -32000.0]);
-    let mut options = eframe::NativeOptions { viewport: main_window, renderer: eframe::Renderer::Glow, ..Default::default() };
+    let options = eframe::NativeOptions { viewport: main_window, renderer: eframe::Renderer::Glow, ..Default::default() };
     let is_second_way = std::env::var(DRAW_VARIABLE).is_ok_and(|way| way == DIRECTX);
     #[cfg(windows)]
-    if is_second_way {
-        log::info("Windows are drawn with DirectX");
-        with_directx(&mut options);
-    }
+    let options = if is_second_way { with_directx(options) } else { options };
     let has_begun = std::cell::Cell::new(false);
     let app = |cc: &eframe::CreationContext| {
         has_begun.set(true);
@@ -117,13 +122,15 @@ fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
 /// For a Windows without a driver for OpenGL, or where it is not ready yet, as in a virtual machine that has just started. Windows brings a DirectX that
 /// needs no graphics card. It is not the usual way, because it takes more memory.
 #[cfg(windows)]
-fn with_directx(options: &mut eframe::NativeOptions) {
+fn with_directx(mut options: eframe::NativeOptions) -> eframe::NativeOptions {
+    log::info("Windows are drawn with DirectX");
     let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = wgpu::Backends::DX12;
     setup.instance_descriptor.backend_options.dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual; // or nothing is transparent
     setup.power_preference = wgpu::PowerPreference::LowPower;
     options.wgpu_options.wgpu_setup = setup.into();
     options.renderer = eframe::Renderer::Wgpu;
+    options
 }
 
 struct App {

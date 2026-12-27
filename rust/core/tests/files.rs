@@ -72,7 +72,7 @@ fn output_mask_is_fast_enough() {
 
 #[test]
 fn variables_that_change_what_runs() {
-    for name in ["PATH", "Path", "node_options", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "GIT_CONFIG_COUNT", "PYTHONPATH", "COR_PROFILER"] {
+    for name in ["PATH", "Path", "node_options", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "GIT_CONFIG_COUNT", "PYTHONPATH", "COR_PROFILER", "HOME", "UserProfile", "npm_config_script_shell"] {
         assert!(changes_what_runs(name), "{name}");
     }
     for name in ["JIRA_TOKEN", "REPORT_PATH", "ENV", "NODE_ENV", "PORT", "GIT_TOKEN", "PATH_TO_DATA", "HOME_URL"] {
