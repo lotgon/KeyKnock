@@ -57,6 +57,14 @@ Records (every change waits for the owner's click in a KeyKnock window; --why "<
   kk ask [add|remove <pattern>]         Records the owner must allow on every read: acme/jira-admin, */prod-*
                                         The rules are kept in OpenBao: the owner allows every change of them.
 
+SSH keys: ssh, git, scp and sftp log in with a key that lies in KeyKnock, and no program gets it. KeyKnock is an SSH agent: it signs the
+login itself, after the owner's rules, and the question shows the user and the server.
+  kk ssh add <file of a private key> --to <company/service> [--about "<text>"] [--why "<text>"]
+         Stores the key, also one with a passphrase (typed hidden). The file stays: the owner deletes it when a login has worked without it.
+         Its .pub file has to stay, ssh finds the key by it.
+  kk ssh config                         Leads ssh to KeyKnock, with lines at the beginning of ~/.ssh/config. Once is enough.
+  kk ssh list                           The keys with their public parts.
+
 Accounts: kk uses the account "default", which may read every record. A restricted client:
   kk client set <name> --read <company/service,company/*>    Creates it or replaces what it may read.
   kk client list | kk client remove <name>
@@ -84,6 +92,8 @@ For AI agents, in any project:
   - A name can say where the record is, before an "@": kk:work@acme/jira is on the server work, kk:my@acme/jira on this computer.
     Without it the record is in the place that this owner has chosen, usually this computer. Write names without a place in a
     keyknock.env that others use too. When kk says that a record is in another place, ask the owner which one is meant.
+  - "ssh" that says "Permission denied" or "agent refused operation" can be a no of the owner too, or a question that waited too long: a server
+    gives about two minutes. Tell the owner, do not try again and do not look for another key.
   - Exit code 5 is a no: stop and tell the owner. Do not try again and do not look for another way.
   - Name a record by service and account, such as claude/personal/oauthToken, and look with "kk list" whether it is there
     already. Use a token that is there: make a new one only when the owner asked for a new one.
@@ -175,6 +185,7 @@ async fn command(mut args: Vec<OsString>) -> Result<i32> {
         "set" => set(options(&["--from-env", "--file", "--about", "--why", "--as"])?).await,
         "describe" => describe(options(&["--file", "--why", "--as"])?).await,
         "list" => list(options(&["--as"])?).await,
+        "ssh" => ssh_keys(options(&["--to", "--file", "--about", "--why", "--as"])?).await,
         "ask" => ask(options(&["--why", "--as"])?).await,
         "client" => client(options(&["--read", "--why", "--as"])?).await,
         "setup" => first_setup(options(&["--bao", "--port"])?).await,
@@ -569,6 +580,48 @@ async fn list(o: Options) -> Result<i32> {
         [] => "\nNo record asks the owner. Add a rule with: kk ask add <pattern>".into(),
         rules => format!("\nAsk the owner for: {}", rules.join(", ")),
     });
+    Ok(0)
+}
+
+async fn ssh_keys(o: Options) -> Result<i32> {
+    match (&o.words()[..], o.get("--to")) {
+        (["add", file], Some(record)) => {
+            let record = record.parse::<SecretRef>()?.written();
+            let text = Zeroizing::new(fs_err::read_to_string(file)?);
+            let passphrase = match ssh::is_locked(&text) {
+                false => Zeroizing::default(),
+                true if !typed::is_possible()? => return Err(usage("this key has a passphrase: the owner runs this command in a terminal and types it there")),
+                true => typed::hidden(&format!("Passphrase of {file}: ")).await?,
+            };
+            let mut changes = vec![Change::SetSshKey { record: record.clone(), key: ssh::open(&text, &passphrase)? }];
+            if let Some(about) = o.get("--about") {
+                changes.push(Change::Describe { record: record.clone(), text: about.into(), only_new: false });
+            }
+            change(&o, "kk ssh add", &changes).await?;
+            say(format!("stored {record}\nThe file {file} is still there. Delete it when a login has worked without it, and keep the .pub file: ssh finds the key by it."));
+        }
+        (["list"], None) => {
+            let here = here()?;
+            let keys: Vec<_> = door()?.list(&order(&o, "kk ssh list")).await?.into_iter().filter(|r| !r.ssh_key.is_empty()).collect();
+            if keys.is_empty() {
+                say("No SSH keys yet: add one with  kk ssh add <file> --to <company/service>");
+            }
+            for key in keys {
+                say(format!("  {here}{}   {}\n      {} {}", key.name, ssh::fingerprint(&key.ssh_key), key.ssh_key, key.name));
+            }
+        }
+        (["config"], None) => {
+            let usual = || std::env::home_dir().map(|home| home.join(".ssh").join("config"));
+            let file = o.get("--file").map(PathBuf::from).or_else(usual).ok_or_else(|| usage("this user has no home folder, name the file with --file"))?;
+            let file = std::path::absolute(file)?;
+            let done = change(&o, "kk ssh config", &[Change::SshConfig(file.clone())]).await?;
+            say(match done.is_empty() {
+                true => format!("nothing to do: {} leads ssh to KeyKnock already", file.display()),
+                false => format!("{} leads ssh to KeyKnock now", file.display()),
+            });
+        }
+        _ => return Err(usage("usage: kk ssh add <file of a private key> --to <company/service> [--about \"<text>\"] | kk ssh config [--file <~/.ssh/config>] | kk ssh list")),
+    }
     Ok(0)
 }
 

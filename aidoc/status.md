@@ -6,6 +6,7 @@ Last updated: 2026-12-27. Update this file in the same commit as the work.
 
 | Feature | How it was verified |
 |---|---|
+| SSH agent (issue 90): keys with `kk ssh add`, logins and signed commits after a question with user and server, permissions per server and user, `kk ssh config` | tests against a real OpenBao through the real pipe and the socket file of Cygwin. By hand on 2026-12-27, made-up keys: ssh of Windows (9.5p2) and of Git Bash (10.2p1) logged in to a test server on the same computer with Ed25519 and RSA, commits signed with both; signatures of all kinds of keys, ECDSA too, checked by `ssh-keygen`. The test server took no ECDSA login. The question was seen by tests only, not yet by the owner |
 | Installer (issue 9): programs in Program Files that only an administrator can replace, `kk` in `PATH`, started as the user through Explorer; an update while KeyKnock runs and while `kk run` runs; an update that can not go through leaves the programs of before; uninstalling leaves the store; a copy from another folder is taken over (its OpenBao, the start with Windows) | `installer/test.ps1` on a computer of GitHub at every pull request (since 2026-12-26). **Not checked:** the pages of the installer, the administrator prompt, a first installation without a store up to the end of the setup window, an AI agent that does it all from `docs/for-ai-agents.md`. **Known gap:** when another account gives the administrator rights, the uninstaller leaves the start with Windows of the user, which then points to nothing |
 | Secrets window (issue 7): names, descriptions, last read, reads in 7 and 30 days, permissions; no value, and no line in the history from looking | a test of the window against a real OpenBao; seen as pictures, dark. The owner looked at the picture and agreed on 2026-12-26 |
 | A store whose OpenBao file is gone (issue 30): said in a window, nothing is begun in its place, a backup brings it back beside the old history, and what goes wrong leaves the folder as it was | tests against a real OpenBao; the window seen as a picture, dark. Not seen with `KeyKnock.exe` itself |
@@ -72,6 +73,7 @@ and dark; the program itself on made-up data. "Do not disturb" is new and only i
   The Keychain was asking a user who was not there; since 2026-12-26 the tests give it a key that is open to every program. With a real user macOS asks: see "For stage 6" in `rust.md`.
 - A long run (days), sleep and wake of the PC, several questions at once from different clients.
 - OpenBao versions other than 2.7.4.
+- The SSH agent with a server that somebody else runs, on Linux or macOS (only the tests), with a login by ECDSA, and with `scp`, `sftp` or a `git push`.
 
 ## Known defects
 
@@ -94,6 +96,8 @@ The README says so in its status note; keep that note true.
 - CI: `rust.yml` (Windows, Linux, macOS), `installer.yml`, `claude-review.yml`.
 
 ## Issues
+
+[90](https://github.com/lotgon/KeyKnock/issues/90), the SSH agent, is built (2026-12-27); a release and the owner's own keys come next. Pageant only when somebody needs it.
 
 Suggested order: 1, then 2 (resume the live check: question window, history, tray menu; the
 corner window is done) and 3, then 4 → 5 → 6, then 11 when the owner says go. 7, 8, 9, 10 are

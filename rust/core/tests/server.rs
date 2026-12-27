@@ -661,7 +661,7 @@ async fn permissions_go_with_the_secrets_behind_the_name() {
     let place = Place { address: "https://bao.example.com".into(), mount: "team".into(), ..Place::default() };
     host.add_server("acme", place.clone(), password("me", PASSWORD)).await.unwrap();
     let id = async || only_server(&host).await.id;
-    let here = |server: &str| Permission { who: "me".into(), app: "/x/tool".into(), server: server.into(), record: if server.is_empty() { "acme/jira" } else { "acme@acme/jira" }.into(), since: Default::default(), until: None };
+    let here = |server: &str| Permission { who: "me".into(), app: "/x/tool".into(), server: server.into(), record: if server.is_empty() { "acme/jira" } else { "acme@acme/jira" }.into(), signs: None, since: Default::default(), until: None };
     let allow = async |server: &str| {
         setup::write_permissions(&page, &[here(""), here(server)]).await.unwrap();
         host.reload_rules().await.unwrap();

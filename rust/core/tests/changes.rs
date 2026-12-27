@@ -76,7 +76,7 @@ async fn the_door_gives_what_the_owner_allows() {
     let looked = door.check(&order(""), &names(&[viewer, admin, "acme/jira-viewer#user", "acme/none"])).await.unwrap();
     let states: Vec<_> = looked.iter().map(|c| (c.state, c.asks)).collect();
     assert_eq!(vec![(VarState::Present, false), (VarState::Present, true), (VarState::MissingField, false), (VarState::MissingRecord, false)], states);
-    let record = |name: &str, fields: &[&str], asks| RecordInfo { name: name.into(), fields: names(fields), asks, about: String::new() };
+    let record = |name: &str, fields: &[&str], asks| RecordInfo { name: name.into(), fields: names(fields), asks, about: String::new(), ssh_key: String::new() };
     let all = [record("acme/gitlab", &["value"], false), record("acme/jira-admin", &["password"], true), record("acme/jira-viewer", &["password", "url"], false), record("acme/prod-db", &["password"], true)];
     assert_eq!(all, *door.list(&order("")).await.unwrap());
     assert_eq!(names(&["acme/jira-admin", "*/prod-*"]), door.rules().await.unwrap());

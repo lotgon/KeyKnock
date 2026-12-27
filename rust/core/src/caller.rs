@@ -26,7 +26,7 @@ struct Seen {
 // They run something for somebody else, so a permission for one of them would be a permission for everybody.
 const GO_BETWEENS: &[&str] = &[
     "kk", "cmd", "powershell", "pwsh", "bash", "sh", "zsh", "dash", "fish", "ksh", "tcsh", "nu", "py", "uv", "uvx", "bun", "deno", "dotnet", "wsl",
-    "git", "git-bash", "git-cmd", "make", "curl", "env", "xargs", "timeout", "sudo", "su", "login", "sshd", "tmux", "screen",
+    "git", "git-bash", "git-cmd", "make", "curl", "env", "xargs", "timeout", "sudo", "su", "login", "ssh", "scp", "sftp", "ssh-keygen", "ssh-add", "rsync", "sshd", "tmux", "screen",
     // terminals, and editors with a terminal and extensions
     "windowsterminal", "wt", "openconsole", "conhost", "mintty", "alacritty", "wezterm", "wezterm-gui", "conemu", "conemu64", "conemuc", "conemuc64",
     "tabby", "hyper", "kitty", "konsole", "xterm", "gnome-terminal-server", "terminal", "iterm2", "ghostty",
@@ -46,6 +46,11 @@ impl Caller {
     /// Who has the client's end of this connection. `server`: a port of this computer. Takes a while: it may read a whole program file.
     pub fn find(client: Option<SocketAddrV4>, server: u16) -> Caller {
         let Some(pid) = pid_of(client, server) else { return Caller::default() };
+        Caller::of(pid)
+    }
+
+    /// The same for a process that is known.
+    pub(crate) fn of(pid: u32) -> Caller {
         Caller { pid: Some(pid), ..describe(&chain(pid)) }
     }
 
@@ -55,7 +60,7 @@ impl Caller {
     }
 }
 
-fn pid_of(client: Option<SocketAddrV4>, server: u16) -> Option<u32> {
+pub(crate) fn pid_of(client: Option<SocketAddrV4>, server: u16) -> Option<u32> {
     system::pid_of_connection(client?, SocketAddrV4::new(Ipv4Addr::LOCALHOST, server))
 }
 

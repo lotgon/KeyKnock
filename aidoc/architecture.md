@@ -120,6 +120,30 @@ an `Order` (account, reason, program, folder) and the changes with their values 
 - A store made before 2026-12-22 lacks these rights. KeyKnock finds out at start
   (`sys/capabilities-self`) and brings it up to date with the owner's account (`setup.rs`, `update`).
 
+## SSH keys (`ssh.rs`, `ssh_agent.rs`, issue 90)
+
+KeyKnock is an SSH agent: ssh, git, scp and sftp ask it for a signature and never get the key. Only what an agent of OpenSSH needs is
+written, by hand: list, sign, and the extension `session-bind@openssh.com`.
+
+- **Ways in.** Windows ssh: the pipe `//./pipe/keyknock-ssh-<port>`, for this Windows user only. Git Bash: a "socket file" of Cygwin, `ssh/agent.sock` in the data
+  folder, with a port of 127.0.0.1 and a secret that the program has to send first. Elsewhere: a Unix socket at the same path. Pageant (PuTTY, WinSCP, FileZilla) is not built.
+- **`kk ssh config`** puts lines at the beginning of `~/.ssh/config`, after a click, and keeps the file of before as `config.before-keyknock`. Every ssh of the computer reads
+  that file and the first value counts. So the first line is an `Include` of `/c/Users/.../ssh/git|bash.conf`, which only Git Bash finds; it names the socket file. The `|` is what protects it: ssh of Windows looks for
+  `C:\c\Users\...`, where every account of the computer could put a file, but Windows allows no such name. Cygwin writes U+F07C for it. Then comes the pipe.
+  With them ssh asks no other agent any more.
+- **Where a key is.** The private key is the field `ssh-private-key`, without its passphrase. The public one is in the metadata as `ssh-public-key`, `ssh-public-key-2`, ... (OpenBao takes 512 bytes a
+  value). The door gives that field to nobody, `kk set` does not write it, and the hook refuses a direct read by any account but the owner's.
+- **Listing asks nobody** and has no line in the history: ssh does it at every login. The list is kept in memory until the next write to OpenBao.
+- **What is signed.** A login, or a file in the format `SSHSIG` (commits and tags of git). Anything else is refused, also RSA with SHA-1.
+- **Which server.** ssh hands over the host key with a signature of the server over this session, and KeyKnock checks it. The question shows the name that `~/.ssh/known_hosts` has
+  for that key, else the fingerprint. The name is only shown: a permission is for program, key, user and host key. Without that proof only "once" is offered.
+- **A forwarded agent** (`ssh -A`) gets no keys and no signature: somebody on another computer would ask. Only OpenSSH 8.9 or newer tells it (`session-bind`). With an older one a
+  forwarded request looks like a login to an unknown server: only "once", with a warning in the window. Other agents can not tell them apart either.
+- A host certificate is taken for the key in it.
+- A signature counts as a read in the secrets window: there is a `Read` line with `Signs`.
+- Lasting permissions for signatures are a list of their own, `ssh_permissions`, in the record of the others. An older KeyKnock does not know it, so it can not take one for a permission to read.
+- RSA signatures are made with the crate `rsa`, blinded: `ssh-key` 0.6.7 mixes up the two primes.
+
 ## The phrase, and no owner password (`locks.rs`, `recovery.rs`)
 
 Five random words on paper bring everything back. In the first version there is no owner password (owner, 2026-12-23): KeyKnock opens
@@ -189,7 +213,8 @@ Administrators, SYSTEM.
 | `clients.json` | client name → list of records it may read (`default` → `*`) |
 | `keys\lock.bin`, `keys\tray.bin`, `keys\client-<name>.bin`, `keys\open.bin` | the locks of the store (see above), password of the tray user, password of each client; encrypted with DPAPI for the Windows user. `door.bin`: the key of the door, new at every start |
 | `backup.json` | backup folder, last backup, last check, last error. No key |
-| `history.jsonl` | one JSON line per event: Time, Kind, Who (account), Secret (the record), App and Chain (seen by KeyKnock), Program, Why, Folder (what the client says), RequestId, Until, Always. Never a value. Lines before 2026-12-23 have no App: their Program may be either |
+| `history.jsonl` | one JSON line per event: Time, Kind, Who (account), Secret (the record), App and Chain (seen by KeyKnock), Program, Why, Folder (what the client says), RequestId, Until, Always, Signs (an SSH signature: user, fingerprint and names of the server, or what a file is for). Never a value. Lines before 2026-12-23 have no App: their Program may be either |
+| `ssh/agent.sock`, `ssh/git<U+F07C>bash.conf` | the way in for the ssh of Git Bash, new at every start; the settings that lead it there |
 | `openbao.hcl`, the raft data folder, `openbao-server.log` | OpenBao's own files. The config has no keys in it. When `vault.db` is gone from a store that was set up (`DataFolder::is_lost`), KeyKnock does not start OpenBao, which would begin an empty store, and offers the restore |
 | `lost-<time>/` | what was left of such a store when a backup was restored in its place. The history and the logs stay where they are |
 
@@ -242,6 +267,7 @@ A copy with `unins000.exe` beside it is an installed one: it starts with Windows
 | `caller.rs` | the process, its parents, and which of them is the program that asks |
 | `questions.rs`, `permission.rs` | questions about reads, what they were answered, lasting permissions in OpenBao |
 | `changes.rs` | changes of records, rules and clients: checking, the question, carrying out |
+| `ssh.rs`, `ssh_agent.rs` | SSH keys: reading, public part, signing; the agent, and the lines in `~/.ssh/config` |
 | `new_token.rs`, `terminal.rs` | `kk new`: makes a token, in a terminal nobody sees |
 | `server.rs`, `servers.rs` | an OpenBao that somebody else runs: its client; the list of servers with their logins ([external.md](external.md), paused) |
 | `locks.rs`, `words.txt`, `crypto.rs` | Argon2id, the phrase and its words, `StoreLocks`, `StoreKey`; AES |
@@ -266,6 +292,7 @@ In a project folder: `run [--why <text>] [--only <NAMES>] [--as <client>] [--fil
 `vars [--as <client>] [--file <file>]`.
 Owner: `set <company/service[#field]> [--from-env NAME]` (hidden input, a pipe, or an environment variable), `new claude-token|codex-token|token <record>
 [--github <owner/repository> [--github-secret NAME]]` (see `rust.md`), `list`, `import <.env> --to <company> [--out <file>]`,
+`ssh add <file> --to <company/service> [--about <text>]`, `ssh config [--file <~/.ssh/config>]`, `ssh list`,
 `ask [add|remove <pattern>]`, `client set <name> --read <records>`, `client list`, `client remove <name>`,
 `setup [--bao <path>] [--port <n>]`, `status`.
 

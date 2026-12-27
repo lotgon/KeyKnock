@@ -380,7 +380,7 @@ impl Host {
             if !records.contains_key(record) {
                 let values = setup::read_secret(&bao, record).await?.unwrap_or_default();
                 records.insert(record.to_owned(), values);
-                about.insert(record.to_owned(), setup::look(&bao, record).await?.1);
+                about.insert(record.to_owned(), setup::look(&bao, record).await?.about);
             }
             if !records[record].contains_key(field) {
                 return Err(Error::State(format!("The restored backup has no value for {name}.")));

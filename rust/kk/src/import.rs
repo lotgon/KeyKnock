@@ -90,8 +90,8 @@ impl Stored {
             }
             stored.names.insert(record.name);
         }
-        // a field with an odd name can not be asked for
-        let fields = compare.iter().flat_map(|r| r.fields.iter().map({
+        // a field with an odd name can not be asked for, and an SSH key is for nobody
+        let fields = compare.iter().flat_map(|r| r.fields.iter().filter(|f| *f != ssh::SSH_FIELD).map({
             let here = &here;
             move |f| format!("{here}{}#{f}", r.name)
         }));

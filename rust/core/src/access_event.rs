@@ -1,4 +1,4 @@
-use crate::permission::with_server;
+use crate::permission::{Signs, what};
 use crate::gate::{RULES_MOUNT, SERVERS_DATA, TRAY_USER};
 use crate::{Caller, SecretRef, Verdict, judge};
 use chrono::{DateTime, FixedOffset, Local};
@@ -45,6 +45,9 @@ pub struct AccessEvent {
     pub server: String,
     /// The record.
     pub secret: String,
+    /// It is not read by the program: KeyKnock signs this with the SSH key in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signs: Option<Signs>,
     /// What the program says it is, or what kk is going to start. Not checked, see `app`.
     #[serde(default)]
     pub program: String,
@@ -101,6 +104,7 @@ impl AccessEvent {
             who: who.into(),
             server: String::new(),
             secret: secret.into(),
+            signs: None,
             program: String::new(),
             why: String::new(),
             folder: String::new(),
@@ -116,7 +120,12 @@ impl AccessEvent {
 
     /// The record as the owner sees it.
     pub fn what(&self) -> String {
-        with_server(&self.secret, &self.server)
+        what(&self.secret, &self.server, self.signs.as_ref())
+    }
+
+    /// A permission can be for longer than once: it is known for whom, and for which server.
+    pub fn may_be_kept(&self) -> bool {
+        !self.app.is_empty() && !matches!(&self.signs, Some(Signs::Login { host_key, .. }) if host_key.is_empty())
     }
 
     pub(crate) fn by(self, caller: &Caller) -> AccessEvent {

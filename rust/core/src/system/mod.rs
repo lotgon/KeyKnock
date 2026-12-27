@@ -13,7 +13,7 @@ pub use this::{identity, listens, pid_of_connection, process};
 #[cfg(unix)]
 pub use unix::{Leash, create_private_folder, protect, unprotect};
 #[cfg(windows)]
-pub use this::{Leash, create_private_folder, protect, unprotect};
+pub use this::{Leash, agent_pipe, create_private_folder, pid_of_pipe, protect, unprotect};
 
 /// A process as the system describes it.
 #[derive(Debug)]

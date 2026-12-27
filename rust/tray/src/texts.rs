@@ -1,11 +1,16 @@
 //! What the windows say about programs and events.
 
-use keyknock_core::{AccessEvent, AccessKind, RECOVERY_PHRASE};
+use keyknock_core::{AccessEvent, AccessKind, RECOVERY_PHRASE, Signs};
 use std::path::Path;
 
 pub fn kind(e: &AccessEvent) -> String {
     let until = |text: &str| e.until.map(|u| format!("{text} until {}", u.with_timezone(&chrono::Local).format("%H:%M")));
+    let is_ssh = e.signs.is_some();
     match e.kind {
+        // the program did not get the key
+        AccessKind::Read if is_ssh && e.always => "signed, always allowed",
+        AccessKind::Read if is_ssh && e.asked => "signed, you allowed it",
+        AccessKind::Read if is_ssh => return until("signed, allowed").unwrap_or("signed".into()),
         // why nobody was asked, or that somebody was
         AccessKind::Read if e.always => "read, always allowed",
         AccessKind::Read if e.asked => "read, you allowed it",
@@ -114,6 +119,9 @@ pub fn head(app: &str) -> Head {
 /// What KeyKnock knows about the program that asks, and apart from that what the program says.
 pub fn who_asks(e: &AccessEvent) -> Vec<(&'static str, String)> {
     let mut rows = vec![("Program", if e.app.is_empty() { "unknown".into() } else { e.app.clone() }), ("Started by", e.chain.clone()), ("Account", e.who.clone())];
+    if let Some(Signs::Login { host_key, .. }) = &e.signs {
+        rows.push(("Server key", host_key.clone()));
+    }
     rows.extend([("It says: for", e.program.clone()), ("It says: in", e.folder.clone())]);
     rows.retain(|(_, text)| !text.is_empty());
     rows
@@ -122,6 +130,21 @@ pub fn who_asks(e: &AccessEvent) -> Vec<(&'static str, String)> {
 /// The last part of the working folder: with one shared account it tells the projects apart.
 pub fn folder_name(e: &AccessEvent) -> &str {
     e.folder.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().filter(|name| !name.is_empty()).unwrap_or(&e.folder)
+}
+
+/// The question about a signature, and what the owner should know about it.
+pub fn asks_to_sign(signs: &Signs) -> (String, Option<String>) {
+    match signs {
+        Signs::Login { user, host_key, .. } if host_key.is_empty() => {
+            (format!("Log in as {user}?"), Some("The program did not say to which server. It is an older ssh, or somebody on another computer asks through 'ssh -A'. Allow it only if you log in right now.".into()))
+        }
+        Signs::Login { user, host_key, host } if host.is_empty() => {
+            (format!("Log in as {user}?"), Some(format!("Your known_hosts has no name for this server. Its key is {host_key}.")))
+        }
+        Signs::Login { user, host, .. } => (format!("Log in to {host} as {user}?"), None),
+        Signs::File { namespace } if namespace == "git" => ("Sign a commit or a tag of git?".into(), Some("KeyKnock can not see which one.".into())),
+        Signs::File { namespace } => (format!("Sign something for \"{namespace}\"?"), Some("KeyKnock can not see what it is.".into())),
+    }
 }
 
 #[cfg(test)]

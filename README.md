@@ -21,6 +21,7 @@ OpenBao keeps the secrets and checks the rights. KeyKnock makes every access vis
   team: each person's KeyKnock gives that person's own credentials.
 - **`kk new claude-token <record> --github owner/repository`** makes a token, stores it and puts it into the secrets of a
   repository. You only authorize in the browser; nobody sees or copies the token.
+- **SSH keys that no program gets:** KeyKnock is an SSH agent. `ssh`, `git` and `scp` log in with a key in the store, and the question shows the user and the server.
 - **`kk run -- <program>`** starts a program with its secrets in the environment and replaces their
   values in its output with `***`.
 
@@ -166,6 +167,22 @@ kk run --why "weekly report" -- python report.py   # the program gets the variab
 - **Secrets** in the tray menu lists all records with their descriptions: who read each one last, how often, and which programs may read it without a question. No values there.
 - There is deliberately no command that prints a secret. You can see values on the OpenBao page (tray
   menu), which opens without a login.
+
+### SSH keys
+
+```powershell
+kk ssh add $HOME\.ssh\id_ed25519 --to acme/web-ssh   # stores the key; one with a passphrase asks for it, hidden
+kk ssh config                                        # once: leads ssh to KeyKnock, with lines at the beginning of ~/.ssh/config
+ssh deploy@web.example.com                           # KeyKnock asks: log in to web.example.com as deploy?
+```
+
+- KeyKnock signs the login itself, so the key never leaves it. "Always" is for this program, this key, this user and this server.
+- When a login has worked, delete the file with the private key and keep the `.pub` file beside it: `IdentityFile` finds the key by it. With `ssh -i`, name the `.pub` file.
+- After `kk ssh config`, ssh asks no other agent. The file as it was stays beside it as `config.before-keyknock`.
+- It works for the `ssh` of Windows and of Git Bash, and for commits that git signs with an SSH key. PuTTY, WinSCP and FileZilla can not use it yet.
+- A server usually waits two minutes for a login, so an answer after that comes too late: start `ssh` again.
+- Through `ssh -A` nobody gets a signature: a program on another computer would be asking. KeyKnock learns this from OpenSSH 8.9 or newer (`ssh -V` shows yours).
+  An older `ssh` tells neither this nor the server, so every login asks, can be allowed only once, and the window says why. Do not use `ssh -A` with one.
 
 **Moving a project from `.env`, and working as a team:** [docs/from-env-files.md](docs/from-env-files.md).
 **Text for an AI agent's instructions** (`CLAUDE.md`, `AGENTS.md`): [docs/for-ai-agents.md](docs/for-ai-agents.md).
