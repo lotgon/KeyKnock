@@ -288,6 +288,9 @@ async fn git_bash_comes_through_a_socket_file() {
     let secret: Vec<u8> = secret.split('-').flat_map(|word| u32::from_str_radix(word, 16).unwrap().to_le_bytes()).collect();
     let connect = async || tokio::net::TcpStream::connect(("127.0.0.1", port.parse::<u16>().unwrap())).await.unwrap();
 
+    // the settings that lead it there, under a name that Windows can not have
+    assert!(std::fs::read_to_string(store.data.ssh_socket().with_file_name("git\u{f07c}bash.conf")).unwrap().contains("agent.sock"));
+
     let mut stranger = connect().await;
     stranger.write_all(&[7; 16]).await.unwrap();
     assert!(stranger.read_u8().await.is_err(), "only who has read the file is let in");

@@ -700,6 +700,7 @@ async fn an_ssh_key_is_stored_and_ssh_is_led_to_keyknock() {
     let read = |name: &str| std::fs::read_to_string(kk.folder.join(name)).unwrap();
     let text = read("config");
     assert!(text.starts_with("# KeyKnock") && text.contains(&agent) && text.ends_with("\n\nHost web\n  User deploy\n"), "{text}");
+    assert_eq!(cfg!(windows), text.contains("/ssh/git|bash.conf\""), "{text}");
     assert_eq!("Host web\n  User deploy\n", read("config.before-keyknock"));
     has(&kk.run(&["ssh", "config", "--file", "config"]).await, 0, &["nothing to do"]);
     kk.file("other", "Host db\n");

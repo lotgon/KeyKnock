@@ -44,7 +44,7 @@ impl DataFolder {
     pub(crate) fn ssh_config(&self, settings: &Settings) -> Vec<String> {
         let mut lines = vec![];
         #[cfg(windows)]
-        lines.extend(cygwin::path(&self.ssh_socket().with_file_name(cygwin::CONFIG)).map(|file| format!("Include \"{file}\"")));
+        lines.extend(cygwin::path(&self.ssh_socket().with_file_name(cygwin::CONFIG_THERE)).map(|file| format!("Include \"{file}\"")));
         lines.push(format!("IdentityAgent \"{}\"", self.ssh_agent(settings)));
         lines
     }
@@ -191,8 +191,8 @@ async fn is_gone(stream: &mut (impl AsyncBufReadExt + Unpin)) {
 /// A record and the public key as it travels.
 type Key = (String, Vec<u8>);
 
-/// ssh asks for the keys at every login, and OpenBao takes some milliseconds for each record. Every write to OpenBao comes by the
-/// audit hook, so the list is never older than the last one.
+/// ssh asks for the keys at every login, and OpenBao takes some milliseconds for each record. Every write to OpenBao, also of
+/// rights, comes by the audit hook, so the list is never older than the last one.
 #[derive(Default)]
 pub(crate) struct KnownKeys {
     keys: Option<Vec<Key>>,
@@ -458,8 +458,10 @@ mod cygwin {
 
     const SYSTEM_FILE: u32 = 4; // Cygwin takes no other one for a socket
 
-    /// Settings that only the ssh of Git Bash finds: nobody else knows a path like /c/Users.
-    pub const CONFIG: &str = "git-bash.conf";
+    /// Settings that only the ssh of Git Bash finds. For the ssh of Windows a path like /c/Users is C:\c\Users, where any account of the
+    /// computer could put a file. But Windows has no names with "|", and Cygwin writes another character for it.
+    pub const CONFIG_THERE: &str = "git|bash.conf";
+    const CONFIG: &str = "git\u{f07c}bash.conf";
 
     /// "/c/Users/me/x" for C:\Users\me\x.
     pub fn path(file: &Path) -> Option<String> {

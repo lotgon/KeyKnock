@@ -369,7 +369,7 @@ impl Host {
         // what KeyKnock does for somebody is shown under the name of who asked for it
         let order = self.running.lock().unwrap().get(&change).map(|r| r.order.clone());
         let writes = matches!(e.kind, AccessKind::Write | AccessKind::Delete);
-        if writes {
+        if writes || e.kind == AccessKind::Admin {
             self.ssh_keys.lock().unwrap().forget();
         }
         if let Some(order) = order {
