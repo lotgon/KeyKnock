@@ -59,7 +59,7 @@ KeyKnock shows a window with all the new records; click Allow. `kk` then prints 
   JIRA_PASSWORD: stored as acme/jira-password
   GITLAB_TOKEN: stored as acme/gitlab-token
 
-Written C:\work\project-a\keyknock.env (no values inside: commit it, it is the project's list of variables).
+Written C:\work\project-a\keyknock.env, without secret values: look through it and commit it, it is the project's list of variables.
 ```
 
 - `keyknock.env` gets the same lines, in the same order, with the same comments. Only the secret

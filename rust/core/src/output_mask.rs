@@ -44,15 +44,19 @@ fn forms(secret: &str) -> Vec<Form> {
     }
     let json = Zeroizing::new(serde_json::to_string(secret).expect("a text is always JSON"));
     let json = &json[1..json.len() - 1];
-    // some writers use an escape for every character that is special in HTML or not ASCII
-    let escape = |special: fn(char) -> bool| {
-        json.chars().map(|c| if special(c) { c.encode_utf16(&mut [0; 2]).iter().map(|u| format!("\\u{u:04x}")).collect() } else { c.to_string() }).collect::<String>()
-    };
     texts.push(json.to_owned().into());
     texts.push(json.replace('/', "\\/").into());
-    texts.push(escape(|c| !c.is_ascii()).into());
-    texts.push(escape(|c| !c.is_ascii() || "<>&'+".contains(c)).into());
-    texts.push(escape(|c| "<>&".contains(c)).into());
+    // some writers use a number for every character that is special in HTML or not ASCII, with small letters or, as .NET, large ones
+    let numbers = |special: fn(char) -> bool, large: bool| {
+        let number = |u: &u16| if large { format!("\\u{u:04X}") } else { format!("\\u{u:04x}") };
+        json.chars().map(|c| if special(c) { c.encode_utf16(&mut [0; 2]).iter().map(number).collect() } else { c.to_string() }).collect::<String>()
+    };
+    texts.push(numbers(|c| "<>&".contains(c), false).into());
+    for large in [false, true] {
+        texts.push(numbers(|c| !c.is_ascii(), large).into());
+        texts.push(numbers(|c| !c.is_ascii() || "<>&'+".contains(c), large).into());
+    }
+    texts.push(Zeroizing::new(numbers(|c| !c.is_ascii() || "<>&'+`".contains(c), true)).replace("\\\"", "\\u0022").into());
     texts.iter().map(|text| text.as_bytes().to_vec().into()).collect()
 }
 

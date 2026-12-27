@@ -147,7 +147,7 @@ kk run --why "weekly report" -- python report.py   # the program gets the variab
   the `kk set` command for each. This is how a new team member learns what to enter.
   When there is a record of that name in another place, it says so instead, with the name to write.
 - A `keyknock.env` that sets a variable which decides what code runs (`PATH`, `NODE_OPTIONS`, `LD_PRELOAD` and the like) starts nothing: the file may come from a
-  stranger. `--allow-env NAME,NAME` lets those through that you name.
+  stranger. `--allow-env NAME,NAME` lets those through that you name. The list has the usual ones and can not be complete: read the file of a stranger before you run it.
 - The first time a program needs these secrets, one window asks about all of them. "Always" is remembered for this program;
   see and take back permissions under Settings > Permissions.
 - Everything that runs through `kk` uses one account, `default`; the corner window and the history
@@ -183,7 +183,7 @@ readable copy: next to every backup KeyKnock then puts a KeePass file with all s
 [KeePassXC](https://keepassxc.org/) or another KeePass app, and the same recovery phrase as its password: small letters, one space between the words.
 Whoever opens it sees everything at once, without a question and without a line in the history. KeyKnock then keeps the phrase, encrypted, to make the file every night.
 
-**On a new computer:** install as above, and in the first window choose **Restore from a backup...** (or `kk restore <file>`).
+**On a new computer:** install as above, and in the first window choose **Restore from a backup...** (or close KeyKnock and run `kk restore <file>`).
 You need the newest `.kkbackup` file and the phrase. `kk backup` makes a backup now, `kk status` shows the last one.
 
 ## Tests

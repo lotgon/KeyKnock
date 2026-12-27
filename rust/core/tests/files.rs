@@ -51,9 +51,11 @@ fn output_mask_of_encoded_forms() {
     for url in ["p%C3%A4%2Fss%2Bw%C3%B6rd%20%3F%3E%27%22%26~~~x", "p%c3%a4%2fss%2bw%c3%b6rd+%3f%3e%27%22%26~~~x", "p%C3%A4%2Fss%2Bw%C3%B6rd%20%3F%3E'%22%26~~~x"] {
         hidden(url);
     }
-    for json in [r#"pä/ss+wörd ?>'\"&~~~x"#, r#"pä\/ss+wörd ?>'\"&~~~x"#, r#"p\u00e4/ss+w\u00f6rd ?>'\"&~~~x"#, r#"pä/ss+wörd ?\u003e'\"\u0026~~~x"#] {
+    for json in [r#"pä/ss+wörd ?>'\"&~~~x"#, r#"pä\/ss+wörd ?>'\"&~~~x"#, r#"p\u00e4/ss+w\u00f6rd ?>'\"&~~~x"#, r#"pä/ss+wörd ?\u003e'\"\u0026~~~x"#,
+        r#"p\u00E4/ss+w\u00F6rd ?>'\"&~~~x"#, r#"p\u00E4/ss\u002Bw\u00F6rd ?\u003E\u0027\u0022\u0026~~~x"#] {
         hidden(json);
     }
+    assert_eq!("***", masked(&["C:\\users\\xä+"], &[r"C:\\users\\x\u00E4\u002B"]), "the letters after a backslash of the value stay");
     assert_eq!("cGFzcw== 6162 abcd", masked(&["wxyz"], &["cGFzcw== 6162 abcd"]), "of another value");
 }
 
@@ -184,6 +186,9 @@ fn the_words_are_clear() {
     assert_eq!(phrase::LENGTH, phrase::generate().split(' ').count());
     assert_ne!(phrase::generate(), phrase::generate());
     assert_eq!("one two three", *phrase::normalize(" One,two\r\n  THREE "));
+    assert_eq!("sheriff vendor skate", *phrase::normalize("ырукшаа Мутвщк ылфеу"), "the keyboard is still in Russian");
+    let all: String = ('a'..='z').collect();
+    assert_eq!(all, *phrase::normalize("фисвуапршолдьтщзйкыегмцчня"));
 }
 
 const KEY: [u8; 32] = {

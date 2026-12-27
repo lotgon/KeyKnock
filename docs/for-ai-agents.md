@@ -18,6 +18,7 @@ administrator prompt; print a value or a `.env` file; go around a refusal.
 1. Download the installer and its checksum from the newest [release](https://github.com/lotgon/KeyKnock/releases) into a new empty folder, and compare them:
 
    ```powershell
+   $ProgressPreference = "SilentlyContinue"     # its progress bar makes the download many times slower
    $release = Invoke-RestMethod https://api.github.com/repos/lotgon/KeyKnock/releases/latest
    $release.assets | ForEach-Object { Invoke-WebRequest $_.browser_download_url -OutFile $_.name -UseBasicParsing }
    $setup = Get-Item KeyKnock-Setup-*.exe
@@ -33,22 +34,33 @@ administrator prompt; print a value or a `.env` file; go around a refusal.
 
    0: installed, and KeyKnock starts. 7: nothing was changed, `setup.log` says why. When the user clicked No, stop.
 3. KeyKnock shows its setup window. Tell the user: "Write down the five words of the recovery phrase on paper and type them in that window, not here."
-   Ask whether they see it: from the terminal you can not know. Then wait for them, as long as it takes; this ends when the setup is done:
+   Ask whether they see it: from the terminal you can not know. Then wait for them, as long as it takes, in the background when your terminal has a time limit.
+   No answer? Nothing is lost: stop, say what is still to do, and go on when they are back. This ends when the setup is done:
 
    ```powershell
-   do { Start-Sleep 5; & "$env:ProgramFiles\KeyKnock\kk.exe" status } until ($LASTEXITCODE -eq 0)     # 1: not set up yet, or not running
+   do { Start-Sleep 5; & "$env:ProgramFiles\KeyKnock\kk.exe" status | Out-Null } until ($LASTEXITCODE -eq 0)     # 1: not set up yet, or not running
    ```
 
    No window? `status` says whether KeyKnock runs and where its log is; tell the user what the log says. `Start-Process "$env:ProgramFiles\KeyKnock\KeyKnock.exe"`
-   starts it again. Your own terminal does not know `kk` yet, so use the whole path; a new one does.
-4. Move the project, in its folder. Ask the user for the company or person that its accounts belong to. `kk import .env --to <company or person>` writes
+   starts it again.
+
+   A program that was open during the installation, your own app and its terminals too, does not know the command `kk` until it is started again. In PowerShell this
+   line gives it to you at once, needed in each new shell of yours; tell the user to restart what they start the project from:
+
+   ```powershell
+   $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
+   ```
+
+   While `kk` waits for the user it says so on the error output, which Windows PowerShell shows in red as `NativeCommandError`. That is no failure: the exit code counts.
+4. Move the project, in its folder. Ask the user for the company or person that its accounts belong to. `kk import .env --to <company or person> --why "<reason>"` writes
    `keyknock.env` with the names of the records, and stores the values without showing them; the user allows it in a window.
-   Commands that start the project's programs become `kk run -- <program>`. A script that reads `.env` itself (a loop with `set` in a `.bat`,
+   Commands that start the project's programs become `kk run -- <program>`; in a start script put it before the program inside, so that people start the script as
+   before. Write `kk` there, not the whole path. A script that reads `.env` itself (a loop with `set` in a `.bat`,
    `source .env`) would put the old values over those of KeyKnock: take that part out. Write into the project's `CLAUDE.md` or `AGENTS.md` that its secrets are
    in KeyKnock and that `kk help` says how to use them; make `AGENTS.md` when there is neither. The longer text below is for projects in which agents work
    with secrets a lot. More about it: [from-env-files.md](from-env-files.md).
-5. `kk vars` has to show every variable as set up, and the project has to work through `kk run`, also while `.env` has another name for a moment: only then do the
-   values come from KeyKnock. Give it its name back. The old `.env` is deleted only when the user says so.
+5. `kk vars` has to show every variable as set up, and the project has to work through `kk run`. The first run asks the user in a window. Then run it once more while
+   `.env` has another name (tell the user that this check may ask again): only then do the values surely come from KeyKnock. Give the file its name back whatever happens. It is deleted only when the user says so.
 6. Remind the user of the backups: "Settings..." in the menu of the key icon, page Backups.
 
 ## A new token, for example for reviews on GitHub
