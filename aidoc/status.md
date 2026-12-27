@@ -92,7 +92,7 @@ The README says so in its status note; keep that note true.
 
 ## Repository state
 
-- Releases, unsigned, each with the owner's OK: `v0.2.0` (2026-12-26), `v0.2.1` (2026-12-27, on the owner's PC since then), `v0.3.0` (2026-12-27, SSH agent). No topics.
+- Releases, unsigned, each with the owner's OK: `v0.2.0` (2026-12-26), `v0.2.1` (2026-12-27), `v0.3.0` (2026-12-27, SSH agent; on the owner's PC since then). No topics.
 - CI: `rust.yml` (Windows, Linux, macOS), `installer.yml`, `claude-review.yml`.
 
 ## Issues
