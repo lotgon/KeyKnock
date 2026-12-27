@@ -599,7 +599,7 @@ async fn ssh_keys(o: Options) -> Result<i32> {
                 changes.push(Change::Describe { record: record.clone(), text: about.into(), only_new: false });
             }
             change(&o, "kk ssh add", &changes).await?;
-            say(format!("stored {record}\nThe file {file} is still there. Delete it when a login has worked without it, and keep the .pub file: ssh finds the key by it."));
+            say(format!("stored {record}\nThe file {file} is still there. Delete it when a login has worked without it, and keep the .pub file: ssh finds the key by it.\nIf an ssh-agent has this key too, take it out there: every program can use it there without a question.  ssh-add -d {file}.pub"));
         }
         (["list"], None) => {
             let here = here()?;

@@ -133,7 +133,8 @@ written, by hand: list, sign, and the extension `session-bind@openssh.com`.
   With them ssh asks no other agent any more, so KeyKnock does.
 - **The agent of before** (`OtherAgent`): the pipe `openssh-ssh-agent` on Windows, `SSH_AUTH_SOCK` as KeyKnock got it elsewhere, or `OtherSshAgent` in `settings.json` (empty: none). It gets every message
   that KeyKnock has no key for, word for word, with one connection per connection of the program, and `session-bind` too, so that its own limits hold. No question and no line in the history: any
-  program can ask that agent directly anyway. Its keys are listed after those of KeyKnock; a key in both is KeyKnock's. When that connection breaks it is not made again: the new one
+  program can ask that agent directly anyway. Its keys are listed after those of KeyKnock; a key in both is KeyKnock's, but a program that asks that agent directly gets its signature, so `kk ssh add` says to take it out there.
+  When KeyKnock can not read its own list, nothing is signed: the key may be in both. When that connection breaks it is not made again: the new one
   would not know that the request is a forwarded one.
 - **Where a key is.** The private key is the field `ssh-private-key`, without its passphrase. The public one is in the metadata as `ssh-public-key`, `ssh-public-key-2`, ... (OpenBao takes 512 bytes a
   value). The door gives that field to nobody, `kk set` does not write it, and the hook refuses a direct read by any account but the owner's.

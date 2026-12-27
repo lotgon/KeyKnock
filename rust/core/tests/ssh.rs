@@ -281,7 +281,10 @@ fn other_agent(name: std::path::PathBuf, key: PrivateKey) -> tokio::sync::mpsc::
     #[cfg(unix)]
     let listener = tokio::net::UnixListener::bind(&name).unwrap();
     tokio::spawn(async move {
-        for connection in 0.. {
+        let mut connections = 0;
+        loop {
+            let connection = connections;
+            connections += 1;
             #[cfg(windows)]
             let mut stream = {
                 next.connect().await.unwrap();
@@ -372,8 +375,16 @@ async fn keys_of_the_other_agent_work_on() {
     let listed = ssh.keys().await;
     assert_eq!(2, listed[4]);
     assert!(!listed.windows(6).any(|part| part == b"me@old"));
+    while asked.try_recv().is_ok() {}
     assert!(ssh.sign(&data, theirs.public_key()).await.is_none());
     store.owner.question();
+
+    // nobody can say which keys are here: the other one does not get to sign with a key that may be
+    store.data.save_secret(&setup::client_secret("default"), "wrong").unwrap();
+    store.page(&host).await.must(reqwest::Method::DELETE, "secrets/data/acme/nothing", None).await.unwrap();
+    assert!(ssh.sign(&data, theirs.public_key()).await.is_none());
+    assert!(asked.try_recv().is_err());
+    store.owner.no_question();
     host.stop().await;
 }
 

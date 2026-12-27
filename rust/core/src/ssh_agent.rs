@@ -30,6 +30,8 @@ const EXTENSION: u8 = 27;
 const SESSION_BIND: &[u8] = b"session-bind@openssh.com";
 /// OpenSSH's own agent takes no more either.
 const LONGEST: usize = 256 * 1024;
+/// An agent of before that hangs must not keep the keys of KeyKnock from working.
+const OTHER_LISTS: Duration = Duration::from_secs(10);
 
 impl DataFolder {
     /// Where ssh finds KeyKnock, for `IdentityAgent` in its settings. The names stay the same as long as the store does.
@@ -47,7 +49,10 @@ impl DataFolder {
         let usual = || if cfg!(windows) { Some(r"\\.\pipe\openssh-ssh-agent".into()) } else { std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from) };
         let other = settings.other_ssh_agent.clone().or_else(usual).filter(|other| !other.as_os_str().is_empty())?;
         // never itself. On Windows nothing is looked up: that would already open the pipe
-        let real = |file: &Path| if cfg!(unix) { file.canonicalize().unwrap_or(file.into()) } else { file.into() };
+        let real = |file: &Path| match cfg!(unix) {
+            true => file.canonicalize().unwrap_or(file.into()),
+            false => file.to_string_lossy().replace('/', r"\").to_lowercase().into(),
+        };
         let own = PathBuf::from(self.ssh_agent(settings));
         (real(&other) != real(&own)).then_some(other)
     }
@@ -390,13 +395,10 @@ impl Host {
             let mut wire = Wire(&message[1..]);
             let answer = match message[0] {
                 LIST => {
-                    let others = tokio::select! {
-                        answer = other.call(&message) => answer,
-                        () = is_gone(&mut stream) => return Ok(()),
-                    };
+                    let others = tokio::time::timeout(OTHER_LISTS, other.call(&message)).await.ok().flatten();
                     self.list_keys(&bound, others.and_then(|answer| keys_in(&answer))).await
                 }
-                SIGN if self.has_key(wire.text()).await => {
+                SIGN if self.may_have_key(wire.text()).await => {
                     let gone = CancellationToken::new();
                     let _here = gone.clone().drop_guard();
                     // a task of its own: when the program ends meanwhile, the question and its line in the history still come to an end
@@ -407,7 +409,8 @@ impl Host {
                     }
                 }
                 EXTENSION if wire.text() == Some(SESSION_BIND) => {
-                    other.call(&message).await; // it may let a key be used for some servers only
+                    // it may let a key be used for some servers only
+                    _ = tokio::time::timeout(OTHER_LISTS, other.call(&message)).await;
                     bind(wire.0).and_then(|new| {
                         bound = Bound { is_forwarded: bound.is_forwarded || new.is_forwarded, ..new };
                         (!bound.host_key.is_empty()).then_some(vec![SUCCESS])
@@ -440,9 +443,9 @@ impl Host {
         Ok(keys)
     }
 
-    /// When nobody can say it: ssh was not told of any key here, so it means one of the other agent.
-    async fn has_key(&self, key: Option<&[u8]>) -> bool {
-        self.known_keys().await.is_ok_and(|keys| keys.iter().any(|(_, one)| Some(&**one) == key))
+    /// When nobody can say it, it may: the other agent could have the same key, and would sign without a question.
+    async fn may_have_key(&self, key: Option<&[u8]>) -> bool {
+        self.known_keys().await.map_or(true, |keys| keys.iter().any(|(_, one)| Some(&**one) == key))
     }
 
     /// The public keys, with the names of their records, and then those of the other agent. Nobody is asked: they are no secret.
