@@ -67,7 +67,7 @@ and dark; the program itself on made-up data. "Do not disturb" is new and only i
 - The question window, the history window, the tray menu items, "Start with Windows" (issue 2
   was paused by the owner after the corner window; issue 12 is done, so it can resume). The folder
   in the corner, question and history windows was added in issue 12 and nobody has seen it yet.
-- A question that waits longer than two minutes, for example over a night.
+- A question that waits longer than eleven minutes, for example over a night.
 - **`kk` on macOS.** The tests ran on a Mac of GitHub for the first time on 2026-12-24: core, tray and windows pass, three tests of `kk` (`rust/kk/tests/kk.rs`) never ended.
   The Keychain was asking a user who was not there; since 2026-12-26 the tests give it a key that is open to every program. With a real user macOS asks: see "For stage 6" in `rust.md`.
 - A long run (days), sleep and wake of the PC, several questions at once from different clients.
@@ -75,13 +75,11 @@ and dark; the program itself on made-up data. "Do not disturb" is new and only i
 
 ## Known defects
 
-- `kk set` of a new record writes a `NotFound` line by `owner` before the `Write` line (issue 3).
 - OpenBao can hang when its database file grows (see `openbao-notes.md`); avoided up to 64 MB.
 - A program that runs inside a go-between only, such as an agent that is a Node script started from a terminal, is taken for the terminal.
 - A restore stops with a clear message when a port is taken; a new store takes another port by itself.
 - If OpenBao does not start again after a recovery that set the new password, the window says "It failed" although the
   password is new (seen in the code, never happened).
-- `kk` may crash with an unhandled exception when OpenBao does not answer.
 - Output masking hides the value and its usual encodings (base64, hex, URL, JSON), not parts of it and nothing else that a program makes of it.
 - `kk run --allow-env`: the list of refused variables is in `env_file.rs`, `changes_what_runs`. A program can have others that KeyKnock does not know.
 
@@ -105,7 +103,7 @@ independent of the backup work; 10 needs 9.
 |---|---|---|
 | [1](https://github.com/lotgon/KeyKnock/issues/1) | Make the project findable: topics and README opening | code pushed |
 | [2](https://github.com/lotgon/KeyKnock/issues/2) | Live check of the windows by the owner | |
-| [3](https://github.com/lotgon/KeyKnock/issues/3) | Small defects: `kk set` history line, `kk` timeouts, how long a question may wait | |
+| [3](https://github.com/lotgon/KeyKnock/issues/3) | Small defects: `kk set` history line, `kk` timeouts, how long a question may wait | done 2026-12-27: gone with the Rust version, tests added. `kk` does not say how long is left: a question has no time limit now. Not tested: what `kk` says while OpenBao hangs (KeyKnock starts it again) |
 | [4](https://github.com/lotgon/KeyKnock/issues/4) | Nightly backup with status in the tray | done 2026-12-22, on the owner's store since 2026-12-23 |
 | [5](https://github.com/lotgon/KeyKnock/issues/5) | Restore command and weekly restore check | done 2026-12-22, on the owner's store since 2026-12-23 |
 | [6](https://github.com/lotgon/KeyKnock/issues/6) | Copy of the history outside the PC, heartbeat, alerts | 4 for the backup alerts |

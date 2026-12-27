@@ -99,7 +99,7 @@ windows and back (a window never waits), one file for every window. `system.rs` 
   for them and for the tests.
   - When the program gives up or ends, its question stays and says so: an answer that is kept (1 hour, always) helps the next read, an allowed change is still made.
   - It gives way when the program asks for the same record again, when there are too many questions, and a change also when any other change waits.
-  - OpenBao ends a request after 90 seconds by itself; `default_max_request_duration` in its configuration is a year for this. A read held for 115 seconds gave the value.
+  - OpenBao ends a request after 90 seconds by itself; `default_max_request_duration` in its configuration is a year for this. A read held for 11 minutes gave the value.
   - `kk` has no time limit of its own; an AI agent usually has one for its commands. Not checked: an agent that ends only its shell leaves `kk` waiting, and then
     every new try opens one more window, up to 5.
   - A read of several records: permissions that cover some of them are looked at again after the owner has answered about the others.

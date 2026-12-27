@@ -20,6 +20,7 @@ unless a line says otherwise. Check again when the OpenBao version changes.
 - **The hook may hold the `request` record.** Held for 70 seconds: the read then returned 200 with
   the value. A second read by another client during the hold took 6 ms: nothing else is blocked.
   Held for 115 seconds with `default_max_request_duration` set (its default is 90 seconds): the value too (2026-12-23).
+  Held for 11 minutes: the value too (2026-12-27). The client must be as patient: the one in `bao_client.rs` gives up after 300 seconds; `kk` has no limit.
 - Hook answers 403 at the `request` stage: the client gets 500 `internal error`, no value. After
   that OpenBao sends the request and response records of that request once more, so decisions
   must be cached by `request.id`.

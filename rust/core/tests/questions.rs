@@ -432,7 +432,7 @@ async fn a_question_stays_when_the_program_gives_up() {
 
 /// OpenBao itself gives up after 90 seconds when nobody tells it not to.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "takes two minutes"]
+#[ignore = "takes eleven minutes"]
 async fn an_answer_may_take_long() {
     if no_bao() {
         return;
@@ -444,13 +444,17 @@ async fn an_answer_may_take_long() {
     let door = Door::new(&store.data).unwrap();
     let order = Order { client: "default".into(), folder: "C:/elsewhere".into(), ..Default::default() };
     let secrets = ["acme/jira#value".to_owned()];
+    // a client without a time limit of its own; ours has 300 seconds
+    let (port, token) = (store.settings.port, client.token.clone().unwrap());
+    let direct = tokio::task::spawn_blocking(move || raw(port, "GET", "/v1/secrets/data/acme/jira", &[("X-Vault-Token", &token)], ""));
     let answered = async {
         open_questions(&store.owner, 1).await; // both reads are of one process
-        tokio::time::sleep(Duration::from_secs(115)).await;
+        tokio::time::sleep(Duration::from_secs(660)).await;
         store.owner.open.lock().unwrap().drain(..).for_each(|q| q.reply.send(Answer::Once));
     };
-    let (direct, through_door, ()) = tokio::join!(read(&client, "acme/jira"), door.read(&order, &secrets), answered);
-    assert_eq!("fake-1", direct);
+    let (direct, through_door, ()) = tokio::join!(direct, door.read(&order, &secrets), answered);
+    let (status, body) = direct.unwrap();
+    assert!(status == 200 && body.contains("fake-1"), "{status} {body}");
     assert!(matches!(through_door, Ok(ReadOutcome::Values(_))));
     host.stop().await;
 }
