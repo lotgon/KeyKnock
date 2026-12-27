@@ -88,7 +88,7 @@ KeyKnock starts `bao.exe` itself, listens on `127.0.0.1` only, and keeps everyth
 
 ## Privacy
 
-KeyKnock sends nothing about you or your secrets to anybody, and does not look for updates. It has no telemetry. It uses the network only for what you ask of it:
+KeyKnock sends nothing to anybody unless you ask it to. It has no telemetry and does not look for updates. It uses the network only for these:
 the servers that you add in the settings, `kk new` (Claude's or ChatGPT's page in your browser, and GitHub when you name a repository), and links that you open.
 Everything else goes through `127.0.0.1`, to the OpenBao on this computer. What a cloud drive does with a backup in its folder is up to that drive.
 

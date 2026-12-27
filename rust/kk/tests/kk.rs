@@ -430,6 +430,43 @@ async fn says_what_is_on_a_server() {
     host.stop().await;
 }
 
+/// KeyKnock is closed while a program waits for the owner's answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_keyknock_ends_the_wait() {
+    if no_bao() {
+        return;
+    }
+    let store = Store::new(0).await; // the owner does not answer
+    // a runtime of its own: when it ends, the connections end, as with the process
+    let keyknock = tokio::runtime::Runtime::new().unwrap();
+    let host = {
+        let _inside = keyknock.enter();
+        store.start().await
+    };
+    let page = store.page(&host).await;
+    fill(&page).await;
+    let kk = projects(&store).await;
+    let value = [("KK_TEST_VALUE", "fake-set-1")];
+    *store.owner.keep_changes.lock().unwrap() = true;
+    let set = ["set", "made/never", "--from-env", "KK_TEST_VALUE"];
+    let closed = async {
+        let end = std::time::Instant::now() + Duration::from_secs(30);
+        while store.owner.open.lock().unwrap().is_empty() || store.owner.open_changes.lock().unwrap().is_empty() {
+            assert!(std::time::Instant::now() < end, "no questions");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await; // kk says that it waits
+        host.stop().await;
+        keyknock.shutdown_background();
+    };
+    let (read, changed, ()) = tokio::join!(kk.show("JIRA_TOKEN", &["--file", "a.env"]), kk.with(&value, &set), closed);
+    for output in [&read, &changed] {
+        println!("{} {}", output.code, output.text);
+        assert!(!output.text.contains("panicked"), "{}", output.text);
+        has(output, 3, &["waiting for the owner's answer", "KeyKnock"]);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn changes_go_through_the_owner() {
     if no_bao() {
@@ -450,6 +487,10 @@ async fn changes_go_through_the_owner() {
     assert_eq!(vec!["new record: made/by-click#password"], owner.change_question());
     has(&Kk::output(kk.command(&["set", "made/by-click#user"]), "\u{feff}fake-set-2\r\n").await, 0, &["stored made/by-click#user"]);
     assert_eq!(vec!["new field: made/by-click#user"], owner.change_question());
+    // the history has the changes and no reads that were only made for them
+    let kinds: Vec<_> = host.history.last(100).unwrap().into_iter().filter(|e| e.secret == "made/by-click").map(|e| e.kind).collect();
+    assert_eq!(2, kinds.iter().filter(|k| **k == AccessKind::Write).count(), "{kinds:?}");
+    assert!(!kinds.iter().any(|k| matches!(k, AccessKind::Read | AccessKind::NotFound)), "{kinds:?}");
     assert_eq!(("fake-set-1", "fake-set-2"), (&*read(&page, "made/by-click#password").await, &*read(&page, "made/by-click#user").await));
     has(&kk.run(&["set", "made/empty"]).await, 2, &["empty value"]);
     has(&kk.run(&["set", "made/empty", "--from-env", "KK_TEST_NONE"]).await, 2, &["no environment variable KK_TEST_NONE"]);
