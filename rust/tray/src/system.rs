@@ -94,6 +94,16 @@ pub fn open_taskbar_settings() {
     }
 }
 
+/// Windows lists a program of Program Files as "{6D809377-6AF0-444B-8957-A3773F02200E}\KeyKnock\KeyKnock.exe": the number stands for the folder.
+#[cfg(any(windows, test))]
+pub fn is_path_of(listed: &str, program: &str) -> bool {
+    let (listed, program) = (listed.to_lowercase(), program.to_lowercase());
+    match listed.strip_prefix('{').and_then(|rest| rest.split_once('}')) {
+        Some((_, inside)) => inside.len() > 1 && program.ends_with(inside),
+        None => listed == program,
+    }
+}
+
 /// Windows 11 puts a new icon under the ^ arrow. The first time it lists KeyKnock's icon, KeyKnock marks it as one to show;
 /// Explorer goes by that after its next start only, the sure way is the page of the Settings. When the owner hides the icon
 /// later, Windows writes 0, and that stays.
@@ -105,7 +115,7 @@ pub async fn show_icon_near_clock() {
         let Ok(all) = windows_registry::CURRENT_USER.open(r"Control Panel\NotifyIconSettings") else { return }; // Windows 10
         for name in all.keys().into_iter().flatten() {
             let Ok(icon) = all.options().read().write().open(&name) else { continue };
-            if !icon.get_string("ExecutablePath").is_ok_and(|path| path.eq_ignore_ascii_case(&me.to_string_lossy())) {
+            if !icon.get_string("ExecutablePath").is_ok_and(|path| is_path_of(&path, &me.to_string_lossy())) {
                 continue;
             }
             if icon.get_u32("IsPromoted").is_err() {

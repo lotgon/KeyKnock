@@ -183,7 +183,7 @@ readable copy: next to every backup KeyKnock then puts a KeePass file with all s
 [KeePassXC](https://keepassxc.org/) or another KeePass app, and the same recovery phrase as its password: small letters, one space between the words.
 Whoever opens it sees everything at once, without a question and without a line in the history. KeyKnock then keeps the phrase, encrypted, to make the file every night.
 
-**On a new computer:** install as above, and in the first window choose **Restore from a backup...** (or `kk restore <file>`).
+**On a new computer:** install as above, and in the first window choose **Restore from a backup...** (or close KeyKnock and run `kk restore <file>`).
 You need the newest `.kkbackup` file and the phrase. `kk backup` makes a backup now, `kk status` shows the last one.
 
 ## Tests

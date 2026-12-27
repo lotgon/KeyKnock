@@ -10,7 +10,7 @@ use crate::question::{Ask, AskChange, AskToken};
 use crate::secrets::SecretsWindow;
 use crate::settings::{Page, SettingsWindow, Wanted};
 use crate::setup::{SetupWindow, UnlockWindow};
-use crate::{look, windows::Window};
+use crate::{look, system, windows::Window};
 use common::*;
 use eframe::egui::{self, Key};
 use egui_kittest::{Harness, kittest::{NodeT, Queryable}};
@@ -118,6 +118,16 @@ fn ask(app: &str, records: &[&str], every_time: bool, seconds: u64) -> (Screen, 
 }
 
 const A_WHILE: Duration = Duration::from_millis(750);
+
+#[test]
+fn finds_its_icon_in_the_list_of_windows() {
+    let me = r"C:\Program Files\KeyKnock\KeyKnock.exe";
+    assert!(system::is_path_of(r"{6D809377-6AF0-444B-8957-A3773F02200E}\KeyKnock\KeyKnock.exe", me));
+    assert!(system::is_path_of(r"c:\program files\KeyKnock\keyknock.exe", me));
+    for other in [r"C:\tools\KeyKnock\KeyKnock.exe", r"{6D809377-6AF0-444B-8957-A3773F02200E}\Other\KeyKnock.exe", "{}", r"{x}\", ""] {
+        assert!(!system::is_path_of(other, me), "{other}");
+    }
+}
 
 #[test]
 fn a_question_takes_one_answer() {

@@ -65,7 +65,7 @@ Accounts: kk uses the account "default", which may read every record. A restrict
   kk backup                             A backup now. They run every night once they are switched on in KeyKnock's settings.
   kk restore <file.kkbackup> [--bao <path to OpenBao's program>]
          Makes the store of this computer from a backup. Asks for the recovery phrase. Never over an existing store, only over one whose
-         secrets are gone; the history stays.
+         secrets are gone; the history stays. KeyKnock itself must not be running.
 
   kk setup [--bao <path to OpenBao's program>] [--port 8200]    First setup. KeyKnock itself must not be running.
   kk status                             Ends with 0 when KeyKnock is ready, and with 1 when it is not set up or does not run.
