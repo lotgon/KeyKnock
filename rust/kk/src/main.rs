@@ -63,6 +63,7 @@ login itself, after the owner's rules, and the question shows the user and the s
          Stores the key, also one with a passphrase (typed hidden). The file stays: the owner deletes it when a login has worked without it.
          Its .pub file has to stay, ssh finds the key by it.
   kk ssh config                         Leads ssh to KeyKnock, with lines at the beginning of ~/.ssh/config. Once is enough.
+         Keys that are only in the agent ssh asked before (ssh-agent of Windows, SSH_AUTH_SOCK) work on, without a question here.
   kk ssh list                           The keys with their public parts.
 
 Accounts: kk uses the account "default", which may read every record. A restricted client:
@@ -598,7 +599,7 @@ async fn ssh_keys(o: Options) -> Result<i32> {
                 changes.push(Change::Describe { record: record.clone(), text: about.into(), only_new: false });
             }
             change(&o, "kk ssh add", &changes).await?;
-            say(format!("stored {record}\nThe file {file} is still there. Delete it when a login has worked without it, and keep the .pub file: ssh finds the key by it."));
+            say(format!("stored {record}\nThe file {file} is still there. Delete it when a login has worked without it, and keep the .pub file: ssh finds the key by it.\nIf an ssh-agent has this key too, take it out there: every program can use it there without a question.  ssh-add -d {file}.pub"));
         }
         (["list"], None) => {
             let here = here()?;

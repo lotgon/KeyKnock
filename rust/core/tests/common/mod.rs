@@ -178,7 +178,7 @@ impl Store {
         // on macOS the temporary folder is reached through a link, and programs are known by their real path
         let root = if cfg!(unix) { folder.path().canonicalize().unwrap() } else { folder.path().to_owned() };
         let port = setup::free_port();
-        let settings = Settings { port, hook_port: port + 2, answer_seconds, ..Settings::default() };
+        let settings = Settings { port, hook_port: port + 2, answer_seconds, other_ssh_agent: Some("".into()), ..Settings::default() };
         let data = DataFolder::new(root.join("store")).unwrap();
         before(data.root());
         let phrase = phrase::generate();

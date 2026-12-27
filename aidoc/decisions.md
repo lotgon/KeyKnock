@@ -58,6 +58,7 @@ Do not reopen these without a new fact. When a decision changes, edit the line a
 | Tasks are GitHub issues; knowledge for the AI is in `aidoc/` | The owner starts a new chat with only an issue number |
 | SSH keys: KeyKnock is the agent and signs, it does not hand the key to ssh (issue 90) | Owner, 2026-12-27: "he will rather sign". A key that no program gets can not be copied. The protocol is small and written here, no library for agents |
 | The first signature for a server asks, listing the keys does not | ssh lists them at every login, also when it then uses another way; the public part is no secret |
+| KeyKnock passes on to the agent of before what it has no key for; it does not take the place of that agent | 2026-12-27, the first trial on the owner's PC: his RSA key was open only in the ssh-agent of Windows, and after `kk ssh config` GitHub and other servers refused him. Taking over the standard pipe would lose the same keys, needs an administrator, and Git Bash does not use it; perhaps later as an option, for programs that do not read `~/.ssh/config` |
 
 ## Changed on 2026-12-21 (done in issue 12)
 

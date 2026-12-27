@@ -27,11 +27,14 @@ pub struct Settings {
     pub claude_path: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gh_path: Option<PathBuf>,
+    /// The SSH agent that gets what KeyKnock has no key for. `None`: the usual one of this system. Empty: nobody.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other_ssh_agent: Option<PathBuf>,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { port: 8200, hook_port: 8202, bao_path: PathBuf::new(), answer_seconds: 0, quiet_in_full_screen: true, default_place: String::new(), claude_path: None, gh_path: None }
+        Settings { port: 8200, hook_port: 8202, bao_path: PathBuf::new(), answer_seconds: 0, quiet_in_full_screen: true, default_place: String::new(), claude_path: None, gh_path: None, other_ssh_agent: None }
     }
 }
 

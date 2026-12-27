@@ -393,7 +393,10 @@ impl Host {
             return Ok(None);
         }
         let mut lines: Vec<_> = added.into_iter().map(|l| line(format!("at the beginning of {}", file.display()), l)).collect();
-        lines.push(line("so ssh asks no other agent", "a key that is only in another one has to be stored in KeyKnock too"));
+        lines.push(match self.data.other_ssh_agent(&self.settings) {
+            Some(other) => line("a key that is not in KeyKnock, without a question here", format!("KeyKnock asks {}", other.display())),
+            None => line("so ssh asks no other agent", "a key that is only in another one has to be stored in KeyKnock too"),
+        });
         let old = ssh_agent::old_config(&file);
         if old.exists() {
             lines.push(line("the file without KeyKnock, from the first time, is in", old.display().to_string()));
