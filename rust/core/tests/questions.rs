@@ -239,7 +239,8 @@ async fn the_first_read_asks_and_the_answer_is_remembered() {
     // OpenBao does not take the list: the answer holds once and the owner is told
     let policy = async |permissions: &str| {
         let text = format!(r#"path "keyknock/data/ask" {{ capabilities = ["create", "read", "update"] }}
-            path "keyknock/data/permissions" {{ capabilities = [{permissions}] }}"#);
+            path "keyknock/data/permissions" {{ capabilities = [{permissions}] }}
+            path "secrets/subkeys/*" {{ capabilities = ["read"] }}"#);
         page.must(Method::PUT, "sys/policies/acl/keyknock-tray", Some(&json!({ "policy": text }))).await.unwrap();
     };
     policy(r#""read""#).await;

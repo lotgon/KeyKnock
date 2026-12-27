@@ -136,7 +136,10 @@ written, by hand: list, sign, and the extension `session-bind@openssh.com`.
 - **What is signed.** A login, or a file in the format `SSHSIG` (commits and tags of git). Anything else is refused, also RSA with SHA-1.
 - **Which server.** ssh hands over the host key with a signature of the server over this session, and KeyKnock checks it. The question shows the name that `~/.ssh/known_hosts` has
   for that key, else the fingerprint. The name is only shown: a permission is for program, key, user and host key. Without that proof only "once" is offered.
-- **A forwarded agent** (`ssh -A`) gets no keys and no signature: somebody on another computer would ask.
+- **A forwarded agent** (`ssh -A`) gets no keys and no signature: somebody on another computer would ask. Only OpenSSH 8.9 or newer tells it (`session-bind`). With an older one a
+  forwarded request looks like a login to an unknown server: only "once", with a warning in the window. Other agents can not tell them apart either.
+- A host certificate is taken for the key in it.
+- A signature counts as a read in the secrets window: there is a `Read` line with `Signs`.
 - Lasting permissions for signatures are a list of their own, `ssh_permissions`, in the record of the others. An older KeyKnock does not know it, so it can not take one for a permission to read.
 - RSA signatures are made with the crate `rsa`, blinded: `ssh-key` 0.6.7 mixes up the two primes.
 
@@ -209,7 +212,7 @@ Administrators, SYSTEM.
 | `clients.json` | client name → list of records it may read (`default` → `*`) |
 | `keys\lock.bin`, `keys\tray.bin`, `keys\client-<name>.bin`, `keys\open.bin` | the locks of the store (see above), password of the tray user, password of each client; encrypted with DPAPI for the Windows user. `door.bin`: the key of the door, new at every start |
 | `backup.json` | backup folder, last backup, last check, last error. No key |
-| `history.jsonl` | one JSON line per event: Time, Kind, Who (account), Secret (the record), App and Chain (seen by KeyKnock), Program, Why, Folder (what the client says), RequestId, Until, Always. Never a value. Lines before 2026-12-23 have no App: their Program may be either |
+| `history.jsonl` | one JSON line per event: Time, Kind, Who (account), Secret (the record), App and Chain (seen by KeyKnock), Program, Why, Folder (what the client says), RequestId, Until, Always, Signs (an SSH signature: user, fingerprint and names of the server, or what a file is for). Never a value. Lines before 2026-12-23 have no App: their Program may be either |
 | `ssh/agent.sock`, `ssh/git-bash.conf` | the way in for the ssh of Git Bash, new at every start; the settings that lead it there |
 | `openbao.hcl`, the raft data folder, `openbao-server.log` | OpenBao's own files. The config has no keys in it. When `vault.db` is gone from a store that was set up (`DataFolder::is_lost`), KeyKnock does not start OpenBao, which would begin an empty store, and offers the restore |
 | `lost-<time>/` | what was left of such a store when a backup was restored in its place. The history and the logs stay where they are |

@@ -181,7 +181,8 @@ ssh deploy@web.example.com                           # KeyKnock asks: log in to 
 - After `kk ssh config`, ssh asks no other agent. The file as it was stays beside it as `config.before-keyknock`.
 - It works for the `ssh` of Windows and of Git Bash, and for commits that git signs with an SSH key. PuTTY, WinSCP and FileZilla can not use it yet.
 - A server usually waits two minutes for a login, so an answer after that comes too late: start `ssh` again.
-- Through `ssh -A` nobody gets a signature: a program on another computer would be asking.
+- Through `ssh -A` nobody gets a signature: a program on another computer would be asking. KeyKnock learns this from OpenSSH 8.9 or newer (`ssh -V` shows yours).
+  An older `ssh` tells neither this nor the server, so every login asks, can be allowed only once, and the window says why. Do not use `ssh -A` with one.
 
 **Moving a project from `.env`, and working as a team:** [docs/from-env-files.md](docs/from-env-files.md).
 **Text for an AI agent's instructions** (`CLAUDE.md`, `AGENTS.md`): [docs/for-ai-agents.md](docs/for-ai-agents.md).

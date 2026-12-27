@@ -415,7 +415,7 @@ impl Host {
         let refuse = match verdict {
             Verdict::Pass => return Ok(true),
             Verdict::Read if own => return Ok(true), // decided at the door already
-            Verdict::Read => !is_plain_name(&request.event.secret) || self.is_ssh_key(&request.event.secret).await,
+            Verdict::Read => !is_plain_name(&request.event.secret) || self.may_be_ssh_key(&request.event.secret).await,
             Verdict::OwnerOnly => !own && !self.is_recovery(&request.path, request.client),
             Verdict::Root => self.data.is_set_up(),
         };

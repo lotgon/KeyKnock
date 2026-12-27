@@ -136,7 +136,7 @@ pub fn folder_name(e: &AccessEvent) -> &str {
 pub fn asks_to_sign(signs: &Signs) -> (String, Option<String>) {
     match signs {
         Signs::Login { user, host_key, .. } if host_key.is_empty() => {
-            (format!("Log in as {user}?"), Some("The program did not say to which server, so it can be allowed only once.".into()))
+            (format!("Log in as {user}?"), Some("The program did not say to which server. It is an older ssh, or somebody on another computer asks through 'ssh -A'. Allow it only if you log in right now.".into()))
         }
         Signs::Login { user, host_key, host } if host.is_empty() => {
             (format!("Log in as {user}?"), Some(format!("Your known_hosts has no name for this server. Its key is {host_key}.")))

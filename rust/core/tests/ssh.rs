@@ -176,6 +176,18 @@ async fn ssh_logs_in_with_a_key_that_no_program_gets() {
     }
     assert_eq!(1, host.permissions().len());
 
+    // a server that shows its key in a certificate is known by the key
+    let maker = new_key();
+    let mut certificate = ssh_key::certificate::Builder::new_with_random_nonce(&mut OsRng, web.public_key(), 0, u32::MAX.into()).unwrap();
+    certificate.cert_type(ssh_key::certificate::CertType::Host).unwrap().valid_principal("web").unwrap();
+    let certificate = certificate.sign(&maker).unwrap().to_bytes().unwrap();
+    let proof: Vec<u8> = web.try_sign(b"cert").unwrap().try_into().unwrap();
+    let message = [vec![27], text("session-bind@openssh.com"), text(&certificate), text("cert"), text(proof), vec![0]].concat();
+    assert_eq!([SUCCESS], *ssh.call(&message).await);
+    let hostbound = [text("cert"), vec![50], text("deploy"), text("ssh-connection"), text("publickey-hostbound-v00@openssh.com"), vec![1], text("ssh-ed25519"), text(blob(public)), text(&certificate)].concat();
+    assert!(ssh.sign(&hostbound, public).await.is_some());
+    owner.no_question();
+
     // neither a login nor a file, another key in the login, a key that is not here
     let other = new_key();
     let mut longer = data.clone();
@@ -226,6 +238,15 @@ async fn ssh_logs_in_with_a_key_that_no_program_gets() {
     host.take_back(&host.permissions()[0]).await.unwrap();
     assert!(ssh.sign(&data, public).await.is_none());
     owner.question();
+
+    // SHA-1: nobody is asked, and no line says that it was signed
+    let old = PrivateKey::random(&mut OsRng, Algorithm::Rsa { hash: None }).unwrap();
+    add(&store, "acme/old-ssh", &old).await;
+    let before = all_lines(&host).len();
+    let old_login = [text("one"), vec![50], text("deploy"), text("ssh-connection"), text("publickey"), vec![1], text("ssh-rsa"), text(blob(old.public_key()))].concat();
+    assert_eq!([FAILURE], *ssh.call(&ask(&old_login, old.public_key())).await);
+    owner.no_question();
+    assert_eq!(before, all_lines(&host).len());
 
     // another key in its place
     let new = new_key();

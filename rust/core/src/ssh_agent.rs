@@ -131,9 +131,9 @@ struct Bound {
 fn bind(message: &[u8]) -> Option<Bound> {
     let mut wire = Wire(message);
     let (host_key, session, signature, forwarded) = (wire.text()?, wire.text()?, wire.text()?, wire.byte()?);
-    let key = PublicKey::from_bytes(host_key);
-    let is_proven = key.is_ok_and(|key| Signature::try_from(signature).is_ok_and(|signature| rsa::signature::Verifier::verify(&key, session, &signature).is_ok()));
-    Some(Bound { session: session.into(), host_key: if is_proven { host_key.into() } else { vec![] }, is_forwarded: forwarded != 0 })
+    let is_proof = |key: &PublicKey| Signature::try_from(signature).is_ok_and(|signature| rsa::signature::Verifier::verify(key, session, &signature).is_ok());
+    let proven = ssh::plain_host_key(host_key).filter(is_proof).and_then(|key| key.to_bytes().ok());
+    Some(Bound { session: session.into(), host_key: proven.unwrap_or_default(), is_forwarded: forwarded != 0 })
 }
 
 /// What this is that a program wants signed. `None`: neither a login with this key nor a signature of a file. That is never signed.
@@ -158,8 +158,8 @@ fn meaning(data: &[u8], key: &[u8], bound: &Bound, known_hosts: impl Fn() -> Str
         b"publickey" => {}
         // the signature holds for a server with this key only
         b"publickey-hostbound-v00@openssh.com" => {
-            let host_key = wire.text()?;
-            if is_bound && host_key != bound.host_key {
+            let host_key = ssh::plain_host_key(wire.text()?).and_then(|key| key.to_bytes().ok());
+            if is_bound && host_key.as_ref() != Some(&bound.host_key) {
                 return None;
             }
         }
@@ -388,6 +388,9 @@ impl Host {
             log::warn(&format!("A program wants {record} to sign something that is neither a login nor a file: refused"));
             return Ok(None);
         };
+        if ssh::is_sha_1(key, flags) {
+            return Err(Error::BadInput(format!("the program or the server wants {record} to sign with SHA-1, which is not safe any more")));
+        }
         let caller = match pid {
             Some(pid) => tokio::task::spawn_blocking(move || Caller::of(pid)).await?,
             None => Caller::default(),
@@ -420,10 +423,14 @@ impl Host {
         read?.and_then(|mut fields| fields.remove(SSH_FIELD)).ok_or_else(|| Error::State(format!("{} has no SSH key any more", e.secret)))
     }
 
-    /// Its private key is not even read by a program that goes around the door.
-    pub(crate) async fn is_ssh_key(&self, record: &str) -> bool {
+    /// Its private key is not even read by a program that goes around the door. When nobody can say what it is, it may be one.
+    pub(crate) async fn may_be_ssh_key(&self, record: &str) -> bool {
         let look = self.tray(|bao| async move { setup::look(&bao, record).await }).await;
-        look.is_ok_and(|look| matches!(look.fields, Fields::Names(names) if names.iter().any(|name| name == SSH_FIELD)))
+        match look.map(|look| look.fields) {
+            Ok(Fields::Names(names)) => names.iter().any(|name| name == SSH_FIELD),
+            Ok(Fields::Missing) => false,
+            Ok(Fields::NotAllowed) | Err(_) => true,
+        }
     }
 }
 

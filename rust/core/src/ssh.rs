@@ -84,10 +84,25 @@ pub(crate) fn to_metadata(public_line: &str) -> Result<Value> {
     Ok(Value::Object((0..PIECES).map(|i| (piece_name(i), pieces.next().unwrap_or_default())).collect::<Map<_, _>>()))
 }
 
+// how an RSA key may sign
+const SHA_256: u32 = 2;
+const SHA_512: u32 = 4;
+
 /// Empty: this record is no SSH key.
 pub(crate) fn from_metadata(metadata: &Value) -> String {
     let line: String = (0..PIECES).map_while(|i| metadata[piece_name(i)].as_str()).collect();
     if PublicKey::from_openssh(&line).is_ok() { line } else { String::new() }
+}
+
+/// The key of a server as it travels, also when the server shows it in a certificate.
+pub(crate) fn plain_host_key(blob: &[u8]) -> Option<PublicKey> {
+    let of_certificate = || Some(ssh_key::Certificate::from_bytes(blob).ok()?.public_key().clone().into());
+    PublicKey::from_bytes(blob).ok().or_else(of_certificate)
+}
+
+/// The program wants a signature with SHA-1, which is not safe any more.
+pub(crate) fn is_sha_1(key: &[u8], flags: u32) -> bool {
+    flags & (SHA_256 | SHA_512) == 0 && PublicKey::from_bytes(key).is_ok_and(|key| key.algorithm().is_rsa())
 }
 
 /// The signature as it travels. `flags`: how the program wants an RSA key to sign.
@@ -106,8 +121,6 @@ fn sign_rsa(key: &RsaKeypair, data: &[u8], flags: u32) -> Result<Signature> {
     use rsa::pkcs1v15::SigningKey;
     use rsa::signature::{RandomizedSigner, SignatureEncoding};
     use ssh_key::sha2::{Sha256, Sha512};
-    const SHA_256: u32 = 2;
-    const SHA_512: u32 = 4;
     let number = |n: &ssh_key::Mpint| rsa::BigUint::try_from(n);
     let private = || {
         let primes = vec![number(&key.private.p).ok()?, number(&key.private.q).ok()?];
