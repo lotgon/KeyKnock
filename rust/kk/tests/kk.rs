@@ -461,9 +461,7 @@ async fn a_closed_keyknock_ends_the_wait() {
     };
     let (read, changed, ()) = tokio::join!(kk.show("JIRA_TOKEN", &["--file", "a.env"]), kk.with(&value, &set), closed);
     for output in [&read, &changed] {
-        println!("{} {}", output.code, output.text);
-        assert!(!output.text.contains("panicked"), "{}", output.text);
-        has(output, 3, &["waiting for the owner's answer", "KeyKnock"]);
+        has(output, 3, &["waiting for the owner's answer", "KeyKnock stopped answering"]);
     }
 }
 

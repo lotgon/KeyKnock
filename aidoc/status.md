@@ -103,7 +103,7 @@ independent of the backup work; 10 needs 9.
 |---|---|---|
 | [1](https://github.com/lotgon/KeyKnock/issues/1) | Make the project findable: topics and README opening | code pushed |
 | [2](https://github.com/lotgon/KeyKnock/issues/2) | Live check of the windows by the owner | |
-| [3](https://github.com/lotgon/KeyKnock/issues/3) | Small defects: `kk set` history line, `kk` timeouts, how long a question may wait | done 2026-12-27: gone with the Rust version, tests added |
+| [3](https://github.com/lotgon/KeyKnock/issues/3) | Small defects: `kk set` history line, `kk` timeouts, how long a question may wait | done 2026-12-27: gone with the Rust version, tests added. `kk` does not say how long is left: a question has no time limit now. Not tested: what `kk` says while OpenBao hangs (KeyKnock starts it again) |
 | [4](https://github.com/lotgon/KeyKnock/issues/4) | Nightly backup with status in the tray | done 2026-12-22, on the owner's store since 2026-12-23 |
 | [5](https://github.com/lotgon/KeyKnock/issues/5) | Restore command and weekly restore check | done 2026-12-22, on the owner's store since 2026-12-23 |
 | [6](https://github.com/lotgon/KeyKnock/issues/6) | Copy of the history outside the PC, heartbeat, alerts | 4 for the backup alerts |
