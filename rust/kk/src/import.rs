@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use zeroize::Zeroizing;
 
-const HEADER: &str = "# keyknock.env: the variables this project may use. No values: each person's KeyKnock gives their own.
+const HEADER: &str = "# keyknock.env: the variables this project may use. No secret values: each person's KeyKnock gives their own.
 # Run programs with: kk run -- <program>. See every variable and whether it is set up here: kk vars
 
 ";
@@ -59,9 +59,9 @@ pub async fn command(o: Options) -> Result<i32> {
         let names: Vec<_> = stored.not_compared.iter().map(String::as_str).collect();
         say(format!("Not compared with these records, because reading them was not allowed or asks every time: {}", names.join(", ")));
     }
-    say(format!("\nWritten {} (no values inside: commit it, it is the project's list of variables).", target.display()));
+    say(format!("\nWritten {}, without secret values: look through it and commit it, it is the project's list of variables.", target.display()));
     say("Rename records to company/service#field where you like (kk set, then edit the file).");
-    say(format!("Check the project with 'kk vars' and 'kk run -- <program>', then delete {} yourself.", source.display()));
+    say(format!("Check the project with 'kk vars' and 'kk run -- <program>', then the owner deletes {}.", source.display()));
     Ok(0)
 }
 

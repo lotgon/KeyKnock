@@ -175,7 +175,7 @@ The page "Backups" of the settings: a folder.
   `keepass_file.rs` writes the format KDBX 4.0 (AES-256, Argon2id with the numbers of `KeyLock`) in memory, reads it back and compares every
   value before the file goes to the folder. The file needs the words themselves, so while the copy is on, the phrase lies in `backup.json`, encrypted with the store key; a new phrase
   replaces it, a restore on another computer does not bring it back. When only this copy fails, the backup itself counts, and the icon turns orange.
-- **Restore** (`kk restore`, or the button in the setup window): only where there is no store, or a lost one (see `is_lost`): what is left of it goes into `lost-<time>/` and comes back when the restore fails, the history stays; takes the phrase, and the same ports as before.
+- **Restore** (`kk restore`, or the button in the setup window): only where there is no store, or a lost one (see `is_lost`): what is left of it goes into `lost-<time>/` and comes back when the restore fails, the history stays; takes the phrase (also typed with a keyboard that is switched to Russian or Ukrainian), and the same ports as before. `kk restore` refuses while KeyKnock runs.
 
 ## Data folder
 

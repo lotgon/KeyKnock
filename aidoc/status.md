@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-26. Update this file in the same commit as the work.
+Last updated: 2026-12-27. Update this file in the same commit as the work.
 
 ## Works
 
@@ -17,6 +17,7 @@ Last updated: 2026-12-26. Update this file in the same commit as the work.
 | No way around it: writes by `default`, by KeyKnock's own account, by an account with a loose policy, unknown paths, other spellings of a path | test; two copies of the code with the protection broken made it fail |
 | Update of a store without a phrase (made before 2026-12-22). **Only the C# version could do it**: such a store has to be opened once with 948f53b first | test on a store put back into the older form; the window driven by a test program. The owner made the phrase for the real store on 2026-12-23: `seal.bin` is gone, reads go on |
 | Giving up the owner password: typed once more at the start, or removed with the phrase, while KeyKnock runs and while it is locked; wrong words change nothing; the account of the phrase is refused outside a recovery | tests against a real OpenBao 2.7.4; the windows driven by a test program and seen as pictures; `KeyKnock.exe` itself in Windows Sandbox: password typed, gone, the next start asks nothing; the same on the owner's store (2026-12-23) |
+| An AI agent that knows only `docs/for-ai-agents.md` installs KeyKnock on a clean Windows, moves a project with a `.env` to it, and the project runs without its `.env` | Windows Sandbox, 2026-12-27, made-up secrets: 0.2.0 from the release page, then a build of 0.2.1 because 0.2.0 could not open its windows. The administrator prompt was not seen: the Sandbox has none |
 | A clean computer: `kk restore` from the file and the phrase alone, then KeyKnock starts by itself after a restart of Windows and gives secrets, without network and without .NET | Windows Sandbox, a self-contained build (2026-12-23) |
 | Readable copy: every value in a KeePass file with every backup, opened with the phrase; wrong words, another folder, a new phrase, a changed byte, texts that XML can not hold, a failure of the copy alone | tests against a real OpenBao, read back by our own code; a file with difficult values opened by KeePassLib, the library of KeePass itself (2026-12-23). The windows driven by a test program and seen as pictures, and the copy made there opened by KeePassLib too. **Not checked:** KeePassXC and the phone apps. Not used by the owner yet |
 | Settings window: the three pages, switching on backups, back up now, another folder, a new phrase for an older store, a question window that stays enabled meanwhile | driven by a test program on temporary stores and seen as pictures (2026-12-23); "Start KeyKnock with Windows" was not clicked, and only 100% display scaling was looked at |
@@ -110,7 +111,7 @@ independent of the backup work; 10 needs 9.
 | [6](https://github.com/lotgon/KeyKnock/issues/6) | Copy of the history outside the PC, heartbeat, alerts | 4 for the backup alerts |
 | [7](https://github.com/lotgon/KeyKnock/issues/7) | Secrets overview window | done 2026-12-26; closed |
 | [8](https://github.com/lotgon/KeyKnock/issues/8) | `kk run`: mask encoded forms, refuse dangerous variables | done 2026-12-27 |
-| [9](https://github.com/lotgon/KeyKnock/issues/9) | First release: an installer into Program Files that an AI agent can run, and the agent moves the project to it | the installer and its texts are built 2026-12-26. First release `v0.2.0` with the owner's OK of 2026-12-26 (push a tag `v<version>`, `installer.yml` makes a draft, publish it only with the owner's OK). Left: an agent tries it on a clean Windows, then signing |
+| [9](https://github.com/lotgon/KeyKnock/issues/9) | First release: an installer into Program Files that an AI agent can run, and the agent moves the project to it | the installer and its texts are built 2026-12-26. First release `v0.2.0` with the owner's OK of 2026-12-26 (push a tag `v<version>`, `installer.yml` makes a draft, publish it only with the owner's OK). An agent installed it on a clean Windows by the page and moved a project 2026-12-27; what it stumbled over is corrected in 0.2.1. Left: signing |
 | [10](https://github.com/lotgon/KeyKnock/issues/10) | Announcement drafts for the owner to publish | 9 |
 | [11](https://github.com/lotgon/KeyKnock/issues/11) | First real use: setup by the owner, moving projects from `.env` | 2, 4, 5, 12 and the owner's "go" |
 | [12](https://github.com/lotgon/KeyKnock/issues/12) | Secrets by company and service, shared project file, one default account | done 2026-12-21; closed |

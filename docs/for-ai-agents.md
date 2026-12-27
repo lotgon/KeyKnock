@@ -42,8 +42,17 @@ administrator prompt; print a value or a `.env` file; go around a refusal.
    ```
 
    No window? `status` says whether KeyKnock runs and where its log is; tell the user what the log says. `Start-Process "$env:ProgramFiles\KeyKnock\KeyKnock.exe"`
-   starts it again. Your own terminal does not know `kk` yet, so use the whole path; a new one does.
-4. Move the project, in its folder. Ask the user for the company or person that its accounts belong to. `kk import .env --to <company or person>` writes
+   starts it again.
+
+   A program that was open during the installation, your own app and its terminals too, does not know the command `kk` until it is started again. In PowerShell this
+   line gives it to you at once, needed in each new shell of yours; tell the user to restart what they start the project from:
+
+   ```powershell
+   $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
+   ```
+
+   While `kk` waits for the user it says so on the error output, which Windows PowerShell shows in red as `NativeCommandError`. That is no failure: the exit code counts.
+4. Move the project, in its folder. Ask the user for the company or person that its accounts belong to. `kk import .env --to <company or person> --why "<reason>"` writes
    `keyknock.env` with the names of the records, and stores the values without showing them; the user allows it in a window.
    Commands that start the project's programs become `kk run -- <program>`; in a start script put it before the program inside, so that people start the script as
    before. Write `kk` there, not the whole path. A script that reads `.env` itself (a loop with `set` in a `.bat`,
@@ -51,7 +60,7 @@ administrator prompt; print a value or a `.env` file; go around a refusal.
    in KeyKnock and that `kk help` says how to use them; make `AGENTS.md` when there is neither. The longer text below is for projects in which agents work
    with secrets a lot. More about it: [from-env-files.md](from-env-files.md).
 5. `kk vars` has to show every variable as set up, and the project has to work through `kk run`. The first run asks the user in a window. Then run it once more while
-   `.env` has another name: only then do the values surely come from KeyKnock. Give the file its name back whatever happens. It is deleted only when the user says so.
+   `.env` has another name (tell the user that this check may ask again): only then do the values surely come from KeyKnock. Give the file its name back whatever happens. It is deleted only when the user says so.
 6. Remind the user of the backups: "Settings..." in the menu of the key icon, page Backups.
 
 ## A new token, for example for reviews on GitHub

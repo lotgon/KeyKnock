@@ -612,7 +612,7 @@ async fn a_store_is_made_and_comes_back_from_a_backup() {
     std::fs::remove_dir_all(data.bao_data()).unwrap();
     let running = std::fs::File::create(data.running_lock_file()).unwrap();
     running.lock().unwrap();
-    has(&other.with(&given, &["restore", file.to_str().unwrap()]).await, 2, &["KeyKnock is running"]);
+    has(&other.with(&given, &["restore", file.to_str().unwrap()]).await, 3, &["KeyKnock is running"]);
     drop(running);
     has(&other.with(&given, &["restore", file.to_str().unwrap()]).await, 0, &["Now start KeyKnock"]);
     assert!(!data.is_lost());

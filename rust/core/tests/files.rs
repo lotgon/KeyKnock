@@ -55,6 +55,7 @@ fn output_mask_of_encoded_forms() {
         r#"p\u00E4/ss+w\u00F6rd ?>'\"&~~~x"#, r#"p\u00E4/ss\u002Bw\u00F6rd ?\u003E\u0027\u0022\u0026~~~x"#] {
         hidden(json);
     }
+    assert_eq!("***", masked(&["C:\\users\\xä+"], &[r"C:\\users\\x\u00E4\u002B"]), "the letters after a backslash of the value stay");
     assert_eq!("cGFzcw== 6162 abcd", masked(&["wxyz"], &["cGFzcw== 6162 abcd"]), "of another value");
 }
 

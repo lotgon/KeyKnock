@@ -666,14 +666,17 @@ async fn restore(o: Options) -> Result<i32> {
     if data.is_set_up() && !data.is_lost() {
         return Err(usage(format!("there is a store in {} already: close KeyKnock and move that folder away first", data.root().display())));
     }
-    if data.is_in_use() {
-        return Err(usage("KeyKnock is running: restore the backup in its window, or close KeyKnock first"));
-    }
+    let not_now = || match data.is_in_use() {
+        true => Err(Error::State("KeyKnock is running: restore the backup in its window, or close KeyKnock first".into())),
+        false => Ok(()),
+    };
+    not_now()?;
     let phrase = match given_phrase() {
         Some(phrase) => phrase,
         None if !typed::is_possible()? => return Err(usage("no console to ask for the recovery phrase")),
         None => typed::hidden("Recovery phrase: ").await?,
     };
+    not_now()?; // typing takes a while
     setup::restore(&data, o.get("--bao").map(Path::new), Path::new(&o.positional[0]), &phrase).await?;
     say(format!("Restored into {}. Now start KeyKnock.", data.root().display()));
     Ok(0)
