@@ -1,6 +1,8 @@
 //! KeyKnock as an SSH agent: ssh, git and scp log in with a key that they never get. The program asks for a signature, KeyKnock
 //! decides like at the door, and the owner sees for which user and which server it is.
 //!
+//! Keys that are only in the agent of before work on: KeyKnock passes on to it what it has no key for.
+//!
 //! The programs come through a pipe (ssh of Windows), a "socket file" of Cygwin (ssh of Git Bash) or a real socket (elsewhere).
 
 use crate::host::may_pass;
@@ -38,6 +40,16 @@ impl DataFolder {
     /// The same for the ssh of Git Bash on Windows, which knows no pipes.
     pub fn ssh_socket(&self) -> PathBuf {
         self.root().join("ssh").join("agent.sock")
+    }
+
+    /// The agent that ssh would ask without KeyKnock.
+    pub(crate) fn other_ssh_agent(&self, settings: &Settings) -> Option<PathBuf> {
+        let usual = || if cfg!(windows) { Some(r"\\.\pipe\openssh-ssh-agent".into()) } else { std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from) };
+        let other = settings.other_ssh_agent.clone().or_else(usual).filter(|other| !other.as_os_str().is_empty())?;
+        // never itself. On Windows nothing is looked up: that would already open the pipe
+        let real = |file: &Path| if cfg!(unix) { file.canonicalize().unwrap_or(file.into()) } else { file.into() };
+        let own = PathBuf::from(self.ssh_agent(settings));
+        (real(&other) != real(&own)).then_some(other)
     }
 
     /// The lines for ~/.ssh/config. Every ssh of this computer reads the same file, and the first value counts.
@@ -135,6 +147,72 @@ fn bind(message: &[u8]) -> Option<Bound> {
     let is_proof = |key: &PublicKey| Signature::try_from(signature).is_ok_and(|signature| rsa::signature::Verifier::verify(key, session, &signature).is_ok());
     let proven = ssh::plain_host_key(host_key).filter(is_proof).and_then(|key| key.to_bytes().ok());
     Some(Bound { session: session.into(), host_key: proven.unwrap_or_default(), is_forwarded: forwarded != 0 })
+}
+
+#[cfg(windows)]
+type OtherStream = tokio::net::windows::named_pipe::NamedPipeClient;
+#[cfg(unix)]
+type OtherStream = tokio::net::UnixStream;
+
+/// The agent of before, for one connection of a program: it hears the same as if the program had come to it.
+#[derive(Default)]
+struct OtherAgent {
+    /// `None` after the first try: a second connection would not know what was said on the first, as that somebody on another computer asks.
+    name: Option<PathBuf>,
+    stream: Option<OtherStream>,
+}
+
+impl OtherAgent {
+    /// `None`: there is none, or it does not answer.
+    async fn call(&mut self, message: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+        let mut stream = match self.stream.take() {
+            Some(stream) => stream,
+            None => OtherAgent::connect(&self.name.take()?).await.ok()?,
+        };
+        write_message(&mut stream, message).await.ok()?;
+        let answer = read_message(&mut stream).await.ok()?;
+        self.stream = Some(stream);
+        Some(answer)
+    }
+
+    #[cfg(windows)]
+    async fn connect(name: &Path) -> io::Result<OtherStream> {
+        const PIPE_BUSY: i32 = 231;
+        let mut tries = 0;
+        loop {
+            match tokio::net::windows::named_pipe::ClientOptions::new().open(name) {
+                Err(x) if x.raw_os_error() == Some(PIPE_BUSY) && tries < 20 => tries += 1,
+                done => return done,
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    #[cfg(unix)]
+    async fn connect(name: &Path) -> io::Result<OtherStream> {
+        OtherStream::connect(name).await
+    }
+}
+
+async fn read_message(stream: &mut (impl AsyncRead + Unpin)) -> io::Result<Zeroizing<Vec<u8>>> {
+    let length = stream.read_u32().await? as usize;
+    if length == 0 || length > LONGEST {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut message = Zeroizing::new(vec![0; length]);
+    stream.read_exact(&mut message).await?;
+    Ok(message)
+}
+
+async fn write_message(stream: &mut (impl AsyncWrite + Unpin), message: &[u8]) -> io::Result<()> {
+    stream.write_all(&Zeroizing::new([&(message.len() as u32).to_be_bytes()[..], message].concat())).await?;
+    stream.flush().await
+}
+
+/// The keys in the answer of an agent, each with its comment.
+fn keys_in(answer: &[u8]) -> Option<Vec<(Vec<u8>, Vec<u8>)>> {
+    let mut wire = Wire(answer.strip_prefix(&[LISTED])?);
+    (0..wire.number()?).map(|_| wire.text().zip(wire.text()).map(|(key, comment)| (comment.into(), key.into()))).collect()
 }
 
 /// What this is that a program wants signed. `None`: neither a login with this key nor a signature of a file. That is never signed.
@@ -306,36 +384,42 @@ impl Host {
     async fn talk(self: Arc<Self>, stream: impl AsyncRead + AsyncWrite + Unpin, pid: Option<u32>) -> io::Result<()> {
         let mut stream = BufReader::new(stream);
         let mut bound = Bound::default();
+        let mut other = OtherAgent { name: self.data.other_ssh_agent(&self.settings), stream: None };
         loop {
-            let length = stream.read_u32().await? as usize;
-            if length == 0 || length > LONGEST {
-                return Err(io::ErrorKind::InvalidData.into());
-            }
-            let mut message = vec![0; length];
-            stream.read_exact(&mut message).await?;
-            let what = message.remove(0);
-            let mut wire = Wire(&message);
-            let answer = match what {
-                LIST => self.list_keys(&bound).await,
-                SIGN => {
+            let message = read_message(&mut stream).await?;
+            let mut wire = Wire(&message[1..]);
+            let answer = match message[0] {
+                LIST => {
+                    let others = tokio::select! {
+                        answer = other.call(&message) => answer,
+                        () = is_gone(&mut stream) => return Ok(()),
+                    };
+                    self.list_keys(&bound, others.and_then(|answer| keys_in(&answer))).await
+                }
+                SIGN if self.has_key(wire.text()).await => {
                     let gone = CancellationToken::new();
                     let _here = gone.clone().drop_guard();
                     // a task of its own: when the program ends meanwhile, the question and its line in the history still come to an end
-                    let signing = tokio::spawn(self.clone().sign(message, bound.clone(), pid, gone));
+                    let signing = tokio::spawn(self.clone().sign(message[1..].into(), bound.clone(), pid, gone));
                     tokio::select! {
                         signed = signing => signed.ok().flatten(),
                         () = is_gone(&mut stream) => return Ok(()),
                     }
                 }
-                EXTENSION if wire.text() == Some(SESSION_BIND) => bind(wire.0).and_then(|new| {
-                    bound = Bound { is_forwarded: bound.is_forwarded || new.is_forwarded, ..new };
-                    (!bound.host_key.is_empty()).then_some(vec![SUCCESS])
-                }),
-                _ => None, // keys are added with kk, and nobody locks this agent
+                EXTENSION if wire.text() == Some(SESSION_BIND) => {
+                    other.call(&message).await; // it may let a key be used for some servers only
+                    bind(wire.0).and_then(|new| {
+                        bound = Bound { is_forwarded: bound.is_forwarded || new.is_forwarded, ..new };
+                        (!bound.host_key.is_empty()).then_some(vec![SUCCESS])
+                    })
+                }
+                // KeyKnock itself takes keys with kk only, and nobody locks it
+                _ => tokio::select! {
+                    answer = other.call(&message) => answer.map(|answer| answer.to_vec()),
+                    () = is_gone(&mut stream) => return Ok(()),
+                },
             };
-            let answer = answer.unwrap_or(vec![FAILURE]);
-            stream.write_all(&[&(answer.len() as u32).to_be_bytes()[..], &answer].concat()).await?;
-            stream.flush().await?;
+            write_message(&mut stream, &answer.unwrap_or(vec![FAILURE])).await?;
         }
     }
 
@@ -356,15 +440,29 @@ impl Host {
         Ok(keys)
     }
 
-    /// The public keys, with the names of their records. Nobody is asked: they are no secret.
-    async fn list_keys(&self, bound: &Bound) -> Option<Vec<u8>> {
+    /// When nobody can say it: ssh was not told of any key here, so it means one of the other agent.
+    async fn has_key(&self, key: Option<&[u8]>) -> bool {
+        self.known_keys().await.is_ok_and(|keys| keys.iter().any(|(_, one)| Some(&**one) == key))
+    }
+
+    /// The public keys, with the names of their records, and then those of the other agent. Nobody is asked: they are no secret.
+    async fn list_keys(&self, bound: &Bound, others: Option<Vec<(Vec<u8>, Vec<u8>)>>) -> Option<Vec<u8>> {
         let keys = if bound.is_forwarded { Ok(vec![]) } else { self.known_keys().await };
-        let keys = keys.inspect_err(|x| log::error("ssh got no list of keys", x)).ok()?;
+        let keys = keys.inspect_err(|x| log::error("ssh got no list of the keys in KeyKnock", x)).ok();
+        if keys.is_none() && others.is_none() {
+            return None;
+        }
+        let mut all: Vec<_> = keys.unwrap_or_default().into_iter().map(|(record, key)| (record.into_bytes(), key)).collect();
+        for (comment, key) in others.unwrap_or_default() {
+            if !all.iter().any(|(_, one)| *one == key) {
+                all.push((comment, key));
+            }
+        }
         let mut answer = vec![LISTED];
-        answer.extend((keys.len() as u32).to_be_bytes());
-        for (record, key) in keys {
+        answer.extend((all.len() as u32).to_be_bytes());
+        for (name, key) in all {
             put(&mut answer, &key);
-            put(&mut answer, record.as_bytes());
+            put(&mut answer, &name);
         }
         Some(answer)
     }

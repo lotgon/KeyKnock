@@ -179,10 +179,12 @@ ssh deploy@web.example.com                           # KeyKnock asks: log in to 
 - KeyKnock signs the login itself, so the key never leaves it. "Always" is for this program, this key, this user and this server.
 - When a login has worked, delete the file with the private key and keep the `.pub` file beside it: `IdentityFile` finds the key by it. With `ssh -i`, name the `.pub` file.
 - For a new key take Ed25519 (`ssh-keygen -t ed25519`). RSA keys work too, but the library for them has a known weakness: a program that may sign very often could learn something from the time it takes.
-- After `kk ssh config`, ssh asks no other agent. The first time, the file as it was is copied to `config.before-keyknock` beside it; that copy is not replaced later.
+- Your other keys work on: what KeyKnock has no key for goes to the agent that ssh asked before (the ssh-agent of Windows, `SSH_AUTH_SOCK` elsewhere), without a question in KeyKnock.
+  So you can move one key after another. An agent that you start inside Git Bash is the exception: ssh does not ask it any more.
+- `kk ssh config` changes `~/.ssh/config` after your click. The first time, the file as it was is copied to `config.before-keyknock` beside it; that copy is not replaced later.
 - It works for the `ssh` of Windows and of Git Bash, and for commits that git signs with an SSH key. PuTTY, WinSCP and FileZilla can not use it yet.
 - A server usually waits two minutes for a login, so an answer after that comes too late: start `ssh` again.
-- Through `ssh -A` nobody gets a signature: a program on another computer would be asking. KeyKnock learns this from OpenSSH 8.9 or newer (`ssh -V` shows yours).
+- Through `ssh -A` nobody gets a signature with a key in KeyKnock: a program on another computer would be asking. KeyKnock learns this from OpenSSH 8.9 or newer (`ssh -V` shows yours).
   An older `ssh` tells neither this nor the server, so every login asks, can be allowed only once, and the window says why. Do not use `ssh -A` with one.
 
 **Moving a project from `.env`, and working as a team:** [docs/from-env-files.md](docs/from-env-files.md).

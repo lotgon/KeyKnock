@@ -273,6 +273,110 @@ async fn ssh_logs_in_with_a_key_that_no_program_gets() {
     host.stop().await;
 }
 
+/// An agent as OpenSSH has one, with this key. What it was asked comes out of the channel, each connection with its number.
+fn other_agent(name: std::path::PathBuf, key: PrivateKey) -> tokio::sync::mpsc::UnboundedReceiver<(usize, Vec<u8>)> {
+    let (tell, asked) = tokio::sync::mpsc::unbounded_channel();
+    #[cfg(windows)]
+    let mut next = tokio::net::windows::named_pipe::ServerOptions::new().create(&name).unwrap();
+    #[cfg(unix)]
+    let listener = tokio::net::UnixListener::bind(&name).unwrap();
+    tokio::spawn(async move {
+        for connection in 0.. {
+            #[cfg(windows)]
+            let mut stream = {
+                next.connect().await.unwrap();
+                std::mem::replace(&mut next, tokio::net::windows::named_pipe::ServerOptions::new().create(&name).unwrap())
+            };
+            #[cfg(unix)]
+            let mut stream = listener.accept().await.unwrap().0;
+            let (tell, key) = (tell.clone(), key.clone());
+            tokio::spawn(async move {
+                while let Ok(length) = stream.read_u32().await {
+                    let mut message = vec![0; length as usize];
+                    stream.read_exact(&mut message).await.unwrap();
+                    let public = text(blob(key.public_key()));
+                    let answer = match message[0] {
+                        11 => [vec![12, 0, 0, 0, 1], public, text("me@old")].concat(),
+                        13 if message[1..].starts_with(&public) => {
+                            let data = &message[1 + public.len() + 4..message.len() - 4];
+                            let signature: Vec<u8> = key.try_sign(data).unwrap().try_into().unwrap();
+                            [vec![14], text(signature)].concat()
+                        }
+                        13 => vec![FAILURE],
+                        _ => vec![SUCCESS],
+                    };
+                    tell.send((connection, message)).unwrap();
+                    stream.write_all(&text(answer)).await.unwrap();
+                }
+            });
+        }
+    });
+    asked
+}
+
+/// Who led ssh to KeyKnock still logs in with the keys that are in the agent of before only.
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_of_the_other_agent_work_on() {
+    if no_bao() {
+        return;
+    }
+    let mut store = Store::new(0).await;
+    let name = if cfg!(windows) { format!(r"\\.\pipe\keyknock-test-{}", store.settings.port).into() } else { store.root.join("other.sock") };
+    store.settings.other_ssh_agent = Some(name.clone());
+    let host = store.start().await;
+    let (ours, theirs, server) = (new_key(), new_key(), new_key());
+    add(&store, "acme/web-ssh", &ours).await;
+    let both = [vec![12, 0, 0, 0, 2], text(blob(ours.public_key())), text("acme/web-ssh"), text(blob(theirs.public_key())), text("me@old")].concat();
+    let only_ours = [vec![12, 0, 0, 0, 1], text(blob(ours.public_key())), text("acme/web-ssh")].concat();
+
+    // it does not run
+    let mut ssh = Ssh::connect(&store).await;
+    assert_eq!(only_ours, ssh.keys().await);
+    let data = login("one", "deploy", theirs.public_key());
+    assert!(ssh.sign(&data, theirs.public_key()).await.is_none());
+
+    // it runs: a login with its key asks nobody here, and it hears which server it is for
+    let mut asked = other_agent(name, theirs.clone());
+    let before = all_lines(&host).len();
+    let mut ssh = Ssh::connect(&store).await;
+    assert_eq!(SUCCESS, ssh.bind("one", &server, false).await);
+    assert_eq!(both, ssh.keys().await);
+    assert!(ssh.sign(&data, theirs.public_key()).await.is_some());
+    store.owner.no_question();
+    assert_eq!(before, all_lines(&host).len());
+    let mut heard = vec![];
+    while let Ok((connection, message)) = asked.try_recv() {
+        assert_eq!(0, connection, "all on one connection");
+        heard.push(message[0]);
+    }
+    assert_eq!([27, 11, 13], *heard);
+
+    // a key of KeyKnock is for its rules, whatever the other one would do
+    store.owner.say(Answer::Deny);
+    assert!(ssh.sign(&login("one", "deploy", ours.public_key()), ours.public_key()).await.is_none());
+    store.owner.question();
+    assert!(asked.try_recv().is_err());
+
+    // what KeyKnock does not do itself: a key that ssh adds after its passphrase was typed
+    assert_eq!([SUCCESS], *ssh.call(&[17, 1, 2, 3]).await);
+    assert_eq!(vec![17, 1, 2, 3], asked.try_recv().unwrap().1);
+
+    // through an ssh that lends its agent: the other one hears it and decides for its own keys, those here stay closed
+    let mut lent = Ssh::connect(&store).await;
+    assert_eq!(SUCCESS, lent.bind("one", &server, true).await);
+    assert_eq!(Some(&1), asked.try_recv().unwrap().1.last());
+    assert_eq!([vec![12, 0, 0, 0, 1], text(blob(theirs.public_key())), text("me@old")].concat(), lent.keys().await);
+
+    // the same key in both is listed once, and KeyKnock asks for it
+    add(&store, "acme/old-ssh", &theirs).await;
+    let listed = ssh.keys().await;
+    assert_eq!(2, listed[4]);
+    assert!(!listed.windows(6).any(|part| part == b"me@old"));
+    assert!(ssh.sign(&data, theirs.public_key()).await.is_none());
+    store.owner.question();
+    host.stop().await;
+}
+
 /// The ssh of Git Bash knows no pipes.
 #[cfg(windows)]
 #[tokio::test(flavor = "multi_thread")]

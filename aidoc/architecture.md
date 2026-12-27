@@ -130,14 +130,18 @@ written, by hand: list, sign, and the extension `session-bind@openssh.com`.
 - **`kk ssh config`** puts lines at the beginning of `~/.ssh/config`, after a click, and copies the file of before to `config.before-keyknock`, the first time only. Every ssh of the computer reads
   that file and the first value counts. So the first line is an `Include` of `/c/Users/.../ssh/git|bash.conf`, which only Git Bash finds; it names the socket file. The `|` is what protects it: ssh of Windows looks for
   `C:\c\Users\...`, where every account of the computer could put a file, but Windows allows no such name. Cygwin writes U+F07C for it. Then comes the pipe.
-  With them ssh asks no other agent any more.
+  With them ssh asks no other agent any more, so KeyKnock does.
+- **The agent of before** (`OtherAgent`): the pipe `openssh-ssh-agent` on Windows, `SSH_AUTH_SOCK` as KeyKnock got it elsewhere, or `OtherSshAgent` in `settings.json` (empty: none). It gets every message
+  that KeyKnock has no key for, word for word, with one connection per connection of the program, and `session-bind` too, so that its own limits hold. No question and no line in the history: any
+  program can ask that agent directly anyway. Its keys are listed after those of KeyKnock; a key in both is KeyKnock's. When that connection breaks it is not made again: the new one
+  would not know that the request is a forwarded one.
 - **Where a key is.** The private key is the field `ssh-private-key`, without its passphrase. The public one is in the metadata as `ssh-public-key`, `ssh-public-key-2`, ... (OpenBao takes 512 bytes a
   value). The door gives that field to nobody, `kk set` does not write it, and the hook refuses a direct read by any account but the owner's.
 - **Listing asks nobody** and has no line in the history: ssh does it at every login. The list is kept in memory until the next write to OpenBao.
-- **What is signed.** A login, or a file in the format `SSHSIG` (commits and tags of git). Anything else is refused, also RSA with SHA-1.
+- **What is signed.** A login, or a file in the format `SSHSIG` (commits and tags of git). With a key of KeyKnock anything else is refused, also RSA with SHA-1.
 - **Which server.** ssh hands over the host key with a signature of the server over this session, and KeyKnock checks it. The question shows the name that `~/.ssh/known_hosts` has
   for that key, else the fingerprint. The name is only shown: a permission is for program, key, user and host key. Without that proof only "once" is offered.
-- **A forwarded agent** (`ssh -A`) gets no keys and no signature: somebody on another computer would ask. Only OpenSSH 8.9 or newer tells it (`session-bind`). With an older one a
+- **A forwarded agent** (`ssh -A`) gets no keys of KeyKnock and no signature with them: somebody on another computer would ask. Only OpenSSH 8.9 or newer tells it (`session-bind`). With an older one a
   forwarded request looks like a login to an unknown server: only "once", with a warning in the window. Other agents can not tell them apart either.
 - A host certificate is taken for the key in it.
 - A signature counts as a read in the secrets window: there is a `Read` line with `Signs`.
