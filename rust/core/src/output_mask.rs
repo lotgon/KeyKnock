@@ -53,7 +53,21 @@ fn forms(secret: &str) -> Vec<Form> {
     texts.push(escape(|c| !c.is_ascii()).into());
     texts.push(escape(|c| !c.is_ascii() || "<>&'+".contains(c)).into());
     texts.push(escape(|c| "<>&".contains(c)).into());
+    // others write the letters of the numbers large, and .NET the quote as a number too
+    for of_small in [escape(|c| !c.is_ascii()), escape(|c| !c.is_ascii() || "<>&'+`".contains(c)).replace("\\\"", "\\u0022")] {
+        texts.push(large_numbers(&Zeroizing::new(of_small)).into());
+    }
     texts.iter().map(|text| text.as_bytes().to_vec().into()).collect()
+}
+
+/// "\u00e4" as "\u00E4".
+fn large_numbers(json: &str) -> String {
+    let mut parts = json.split("\\u");
+    let first = parts.next().unwrap_or_default().to_owned();
+    parts.fold(first, |text, part| match part.split_at_checked(4) {
+        Some((number, rest)) => text + "\\u" + &number.to_uppercase() + rest,
+        None => text + "\\u" + part,
+    })
 }
 
 /// "%2F" as "%2f".

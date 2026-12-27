@@ -51,7 +51,8 @@ fn output_mask_of_encoded_forms() {
     for url in ["p%C3%A4%2Fss%2Bw%C3%B6rd%20%3F%3E%27%22%26~~~x", "p%c3%a4%2fss%2bw%c3%b6rd+%3f%3e%27%22%26~~~x", "p%C3%A4%2Fss%2Bw%C3%B6rd%20%3F%3E'%22%26~~~x"] {
         hidden(url);
     }
-    for json in [r#"pä/ss+wörd ?>'\"&~~~x"#, r#"pä\/ss+wörd ?>'\"&~~~x"#, r#"p\u00e4/ss+w\u00f6rd ?>'\"&~~~x"#, r#"pä/ss+wörd ?\u003e'\"\u0026~~~x"#] {
+    for json in [r#"pä/ss+wörd ?>'\"&~~~x"#, r#"pä\/ss+wörd ?>'\"&~~~x"#, r#"p\u00e4/ss+w\u00f6rd ?>'\"&~~~x"#, r#"pä/ss+wörd ?\u003e'\"\u0026~~~x"#,
+        r#"p\u00E4/ss+w\u00F6rd ?>'\"&~~~x"#, r#"p\u00E4/ss\u002Bw\u00F6rd ?\u003E\u0027\u0022\u0026~~~x"#] {
         hidden(json);
     }
     assert_eq!("cGFzcw== 6162 abcd", masked(&["wxyz"], &["cGFzcw== 6162 abcd"]), "of another value");

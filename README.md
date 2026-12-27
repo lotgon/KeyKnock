@@ -147,7 +147,7 @@ kk run --why "weekly report" -- python report.py   # the program gets the variab
   the `kk set` command for each. This is how a new team member learns what to enter.
   When there is a record of that name in another place, it says so instead, with the name to write.
 - A `keyknock.env` that sets a variable which decides what code runs (`PATH`, `NODE_OPTIONS`, `LD_PRELOAD` and the like) starts nothing: the file may come from a
-  stranger. `--allow-env NAME,NAME` lets those through that you name.
+  stranger. `--allow-env NAME,NAME` lets those through that you name. The list has the usual ones and can not be complete: read the file of a stranger before you run it.
 - The first time a program needs these secrets, one window asks about all of them. "Always" is remembered for this program;
   see and take back permissions under Settings > Permissions.
 - Everything that runs through `kk` uses one account, `default`; the corner window and the history

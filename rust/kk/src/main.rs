@@ -666,6 +666,9 @@ async fn restore(o: Options) -> Result<i32> {
     if data.is_set_up() && !data.is_lost() {
         return Err(usage(format!("there is a store in {} already: close KeyKnock and move that folder away first", data.root().display())));
     }
+    if data.is_in_use() {
+        return Err(usage("KeyKnock is running: restore the backup in its window, or close KeyKnock first"));
+    }
     let phrase = match given_phrase() {
         Some(phrase) => phrase,
         None if !typed::is_possible()? => return Err(usage("no console to ask for the recovery phrase")),
