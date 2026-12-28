@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>KeyKnock: what you see, and what happens behind it</title>
 <style>
-  /* The source of two animations: behind-the-question.gif, the store on this computer, and with ?server
-     behind-the-question-server.gif, the store on a server.
+  /* The source of three animations: behind-the-question.gif, the store on this computer; with ?server
+     behind-the-question-server.gif, the store on a server; with ?ssh behind-the-question-ssh.gif, an SSH key.
      Every picture is computed from the second alone, so ?t=6 or ?server&t=6 shows that moment.
      After a change here take the pictures again: 1280 x 800, ten for a second, LENGTH seconds. */
   body { margin: 0; background: #d5dae0; }
@@ -60,6 +60,7 @@
   #ask footer .pressed { box-shadow: 0 0 0 3px #1f2328; }
 
   #note { position: absolute; left: 192px; top: 696px; width: 320px; box-sizing: border-box; padding: 10px 14px; font-size: 17px; background: #2f353d; border: 1px solid #59626d; border-radius: 6px; color: #fff; }
+  #note.wide { left: 142px; width: 370px; }
   #note b { display: block; }
   #note .yes { color: #8cc88c; }
   #note .no { color: #f5786e; }
@@ -82,7 +83,7 @@
 </div>
 <script>
 "use strict";
-const asked = new URLSearchParams(location.search), isRemote = asked.has("server");
+const asked = new URLSearchParams(location.search), isRemote = asked.has("server"), isSsh = asked.has("ssh");
 
 /* The left side has the texts of rust/kk/src/main.rs and rust/tray/src/question.rs, the right side is the way of
    rust/core/src/door.rs (read_with) and host.rs (take_report: the audit hook, before and after each request to OpenBao).
@@ -167,9 +168,49 @@ const REMOTE = [
     ],
   },
 ];
-const PARTS = isRemote ? REMOTE : LOCAL, LENGTH = PARTS.at(-1).to;
 
-/* The ways between the boxes: its corners, what moves, and where the number stays (the ends of a way when left out). */
+/* An SSH key (aidoc/architecture.md, "SSH keys"): KeyKnock is the agent that ssh asks, see try_sign in rust/core/src/ssh_agent.rs.
+   Left out: ssh offers the public key to the server before it wants a signature, and the audit hook comes twice, as in LOCAL. */
+const SSH = [
+  {
+    from: 0, to: 44.5, title: "1. You say yes: KeyKnock signs the login, ssh never gets the key",
+    typed: "Put the new version online", command: "ssh deploy@web.example.com ./deploy.sh",
+    record: "acme/web-ssh", about: "The web server of the shop", user: "deploy", server: "web.example.com", answer: "Allow once",
+    ask: 17, press: 22.2, signing: [31, 34], note: [31.6, "yes", "claude.exe signed, you allowed it"],
+    output: [40, ["", "  Version 2.4 of the shop is online"]],
+    history: [[16.6, "", "asked"], [24.6, "yes", "allowed"], [28.8, "yes", "signed"]],
+    steps: [
+      [4, "ssh \u2192 server", "connects, and the server proves which one it is", ["connect", "proof"]],
+      [8, "ssh \u2192 KeyKnock", "which keys are there? Here, the public parts", ["asks", "listed"]],
+      [12, "ssh \u2192 KeyKnock", "sign my login as deploy to web.example.com", ["asks"]],
+      [15.4, "KeyKnock \u2192 you", "claude.exe asks for the first time: may it?", ["toYou"]],
+      [23.4, "you \u2192 KeyKnock", "yes, once", ["yes"]],
+      [26.6, "KeyKnock \u2192 OpenBao", "reads the key. Without a history line, no key", ["look", "hook", "hookYes", "value"]],
+      [34, "KeyKnock \u2192 ssh", "the signature. The key stays with KeyKnock", ["signature"]],
+      [37.4, "ssh \u2192 server", "it fits the public key there: logged in", ["login"]],
+    ],
+  },
+  {
+    from: 44.5, to: 76, title: "2. You say no: nothing is signed, and nobody logs in",
+    typed: "Delete the old orders", command: "ssh root@db.example.com ./delete-orders.sh",
+    record: "acme/db-ssh", about: "The database server, with all orders", user: "root", server: "db.example.com", answer: "Deny",
+    ask: 15.4, press: 19.6, note: [22.4, "no", "claude.exe DENIED"],
+    output: [26.2, ["no", "  sign_and_send_pubkey: signing failed for ED25519 \"acme/db-ssh\" from agent: agent refused operation"], ["no", "  root@db.example.com: Permission denied (publickey)."]],
+    history: [[15, "", "asked"], [22, "no", "denied"]],
+    steps: [
+      [4, "ssh \u2192 server", "connects, and the server proves which one it is", ["connect", "proof"]],
+      [7.4, "ssh \u2192 KeyKnock", "which keys are there? Here, the public parts", ["asks", "listed"]],
+      [10.8, "ssh \u2192 KeyKnock", "sign my login as root to db.example.com", ["asks"]],
+      [13.8, "KeyKnock \u2192 you", "claude.exe asks for the first time: may it?", ["toYou"]],
+      [20.8, "you \u2192 KeyKnock", "no: the key is not even read", ["no"]],
+      [24.2, "KeyKnock \u2192 ssh", "the refusal: ssh has nothing to show the server", ["refused"]],
+    ],
+  },
+];
+const PARTS = isSsh ? SSH : isRemote ? REMOTE : LOCAL, LENGTH = PARTS.at(-1).to;
+
+/* The ways between the boxes: its corners, what moves, and where the number stays (the middle of a way when left out), with the step to
+   the next number on the same line. */
 const WAYS = {
   ask: [[168, 58, 252, 58], "dot"], look: [[448, 52, 548, 52], "dot"], there: [[548, 80, 448, 80], "dot"], value: [[548, 80, 448, 80], "key"],
   hook: [[548, 110, 448, 110], "dot"], hookYes: [[448, 110, 548, 110], "yes"],
@@ -179,6 +220,11 @@ const WAYS = {
 if (isRemote) Object.assign(WAYS, {
   own: [[420, 134, 420, 165, 616, 165, 616, 182], "dot", [500, 165]], ownBack: [[648, 182, 648, 150, 440, 150, 440, 134], "key", [580, 150]],
   write: [[350, 134, 350, 182], "dot"], written: [[350, 182, 350, 134], "yes"],
+});
+if (isSsh) Object.assign(WAYS, {
+  connect: [[62, 134, 62, 214], "dot", [62, 156, 0, 31]], login: [[62, 134, 62, 214], "signature", [62, 156, 0, 31]], proof: [[122, 214, 122, 134], "dot"],
+  asks: [[168, 58, 252, 58], "dot", [194, 58, 31, 0]], listed: [[252, 104, 168, 104], "dot", [196, 104, 31, 0]],
+  signature: [[252, 104, 168, 104], "signature", [196, 104, 31, 0]], refused: [[252, 104, 168, 104], "no", [196, 104, 31, 0]],
 });
 const PASS = 1.1; // how long a way takes
 
@@ -193,6 +239,7 @@ const ICONS = {
   no: "<circle r='11' fill='#b22222'/><path d='M-4 -4L4 4M4 -4L-4 4' stroke='#fff' stroke-width='2.6'/>",
   yes: "<circle r='11' fill='#146e28'/><path d='M-5 0L-1 4L5 -4' fill='none' stroke='#fff' stroke-width='2.6'/>",
   key: "<circle r='16' fill='#fff' stroke='#b06a00' stroke-width='1.5'/><g fill='none' stroke='#b06a00' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'><circle cx='-6' cy='0' r='4.4'/><path d='M-1.6 0H11M10 0V5M5 0V4'/></g>",
+  signature: "<rect x='-19' y='-13' width='38' height='26' rx='4' fill='#fff' stroke='#005fb8' stroke-width='1.5'/><path d='M-12 3c3-11 7-11 5-2s4 3 6-2 4-1 4 1 4 0 8-3M-12 8H12' fill='none' stroke='#005fb8' stroke-width='2' stroke-linecap='round'/>",
 };
 
 function arrow(corners, isOn, isHook) {
@@ -213,7 +260,7 @@ function along(corners, part) {
   return [x1 + (x2 - x1) * k, y1 + (y2 - y1) * k];
 }
 
-const keyknock = (isOn, words) => box(252, 32, 196, 102, isOn) + text(266, 60, "KeyKnock", "name") + text(266, 82, "127.0.0.1:8202", "soft") + (words ? text(266, 120, words) : "");
+const keyknock = (isOn, words) => box(252, 32, 196, 102, isOn) + text(266, 60, "KeyKnock", "name") + text(266, 82, isSsh ? "the agent that ssh asks" : "127.0.0.1:8202", "soft") + (words ? text(266, 120, words) : "");
 
 const you = isOn => box(252, -70, 196, 44, isOn) + text(302, -41, "You", "name") +
   `<g fill="none" stroke="#1f2328" stroke-width="2" stroke-linecap="round"><circle cx="280" cy="-55" r="6"/><path d="M269 -35a11 9 0 0 1 22 0"/></g>`;
@@ -222,17 +269,21 @@ function picture(p, t) {
   const done = p.steps.filter(([from]) => t >= from), now = done.at(-1), ways = now?.[3] ?? [];
   const since = now ? t - now[0] : 0, out = [];
   const isStarted = t >= p.steps.at(-1)[0] + PASS && ways.includes("start");
-  for (const way of ["toYou", "yes", "look", "value", ...(isRemote ? ["own", "ownBack"] : ["hook"]), "ask", "give", "start"]) out.push(arrow(WAYS[way][0], false, way === "hook"));
+  for (const way of ["toYou", "yes", "look", "value", ...(isRemote ? ["own", "ownBack"] : ["hook"]), "ask", "give", ...(isSsh ? ["connect", "proof"] : ["start"])]) out.push(arrow(WAYS[way][0], false, way === "hook"));
   // the hook asks and is answered over the same line
   const current = ways[Math.min(ways.length - 1, Math.floor(since / PASS))];
   if (current) out.push(arrow(WAYS[current][0], true, current.startsWith("hook")));
   if (isRemote) out.push(`<rect x="540" y="-8" width="164" height="150" rx="9" fill="none" stroke="#b06a00" stroke-width="1.5"/>`, text(548, 18, "Server", "place"), text(498, 108, "HTTPS", "hook"));
   else out.push(text(498, 138, "audit hook", current?.startsWith("hook") ? "hook on" : "hook"));
 
-  out.push(box(16, 32, 152, 102, false), text(30, 60, "kk", "name"), text(30, 82, "run by claude.exe", "soft"));
-  out.push(you(false), keyknock(false, ""));
-  out.push(box(548, 32, 148, 102, false), text(562, 60, "OpenBao", "name"), text(562, 82, isRemote ? "bao.example.com" : "127.0.0.1:8200", "soft"), text(562, 120, "the passwords", "soft"));
-  out.push(box(16, 206, 152, 62, isStarted, isStarted ? "" : 'stroke-dasharray="6 4"'), text(30, 232, "node", "name"), text(30, 254, isStarted ? "runs" : "not started", isStarted ? "yes" : "soft"));
+  out.push(box(16, 32, 152, 102, false), text(30, 60, isSsh ? "ssh" : "kk", "name"), text(30, 82, "run by claude.exe", "soft"));
+  out.push(you(false), keyknock(false, p.signing && t >= p.signing[0] && t < p.signing[1] ? "signs with the key" : ""));
+  out.push(box(548, 32, 148, 102, false), text(562, 60, "OpenBao", "name"), text(562, 82, isRemote ? "bao.example.com" : "127.0.0.1:8200", "soft"), text(562, 120, isSsh ? "the private key" : "the passwords", "soft"));
+  if (isSsh) {
+    const isIn = ways.includes("login") && since >= PASS;
+    out.push(`<rect x="16" y="214" width="152" height="82" rx="7" fill="${isIn ? "#e6f0fa" : "#f5f6f8"}" stroke="#b06a00" stroke-width="${isIn ? 3 : 1.5}"/>`, text(30, 239, "Server", "place"), text(30, 260, p.server, "soft"));
+    out.push(text(30, 284, isIn ? "logged in" : "has the public key", isIn ? "yes" : "soft"));
+  } else out.push(box(16, 206, 152, 62, isStarted, isStarted ? "" : 'stroke-dasharray="6 4"'), text(30, 232, "node", "name"), text(30, 254, isStarted ? "runs" : "not started", isStarted ? "yes" : "soft"));
 
   // the history: a file of KeyKnock
   const lines = p.history.filter(([from]) => t >= from);
@@ -244,7 +295,8 @@ function picture(p, t) {
   } else {
     out.push(arrow([350, 134, 350, 168], false), box(252, 168, 418, 100, false), text(266, 192, "History", "name"), text(338, 192, "a file, written before anything is given out", "soft"));
     lines.forEach(([, kind, words], i) => {
-      out.push(text(266, 218 + i * 20, "10:02", "soft"), text(316, 218 + i * 20, p.record), text(440, 218 + i * 20, "claude.exe"), text(546, 218 + i * 20, words, kind));
+      if (isSsh) out.push(text(266, 218 + i * 20, p.record), text(386, 218 + i * 20, `${p.user}@${p.server}`), text(596, 218 + i * 20, words, kind));
+      else out.push(text(266, 218 + i * 20, "10:02", "soft"), text(316, 218 + i * 20, p.record), text(440, 218 + i * 20, "claude.exe"), text(546, 218 + i * 20, words, kind));
     });
   }
 
@@ -252,13 +304,14 @@ function picture(p, t) {
   const taken = {}, places = [];
   done.forEach(([from, , , at], i) => {
     const n = i + 1, isNow = done[i] === now;
-    const all = ["hook", "write"].includes(at[0]) ? at.slice(0, 1) : at; // there and back over the same line is one number
-    all.forEach((way, k) => {
-      if (t < from + PASS * (k + 1)) return;
+    const all = at.filter(way => !["hookYes", "written"].includes(way)); // there and back over the same line is one number
+    all.forEach(way => {
+      if (t < from + PASS * (at.indexOf(way) + 1)) return;
       const [[x1, y1, x2, y2], , place] = WAYS[way], lane = place ? `${place}` : `${Math.min(x1, x2)} ${y1}`;
       taken[lane] = (taken[lane] ?? 0) + 1;
-      const x = place ? place[0] + 32 * (taken[lane] - 1) : x1 === x2 ? x1 : (x1 + x2) / 2 + (x1 >= 448 ? -48 + 32 * taken[lane] : 0);
-      places.push([x, place ? place[1] : (y1 + y2) / 2, n, isNow]);
+      const [stepX, stepY] = place?.length === 4 ? place.slice(2) : [32, 0], more = taken[lane] - 1;
+      const x = place ? place[0] + stepX * more : x1 === x2 ? x1 : (x1 + x2) / 2 + (x1 >= 448 ? -48 + 32 * taken[lane] : 0);
+      places.push([x, place ? place[1] + stepY * more : (y1 + y2) / 2, n, isNow]);
     });
   });
   places.forEach(place => out.push(number(...place)));
@@ -282,12 +335,13 @@ function draw(now) {
   const add = (kind, words) => lines.push(`<div class="${kind}">${words.trimStart() === words ? words : "&nbsp; " + words.trimStart()}</div>`);
   const typed = p.typed.slice(0, Math.max(0, Math.round((t - 0.5) * 14)));
   lines.push(`<div>&gt; ${typed}${t < 3 ? '<span id="caret"></span>' : ""}</div>`);
-  if (t >= 3) lines.push("<div>&nbsp;</div>", `<div><span class="star">*</span> kk run --why "${p.why}" -- node ${p.script}</div>`);
-  if (t >= p.ask + 1.5) add("soft", "  kk: waiting for the owner's answer in a KeyKnock window..."); // a second and a half after the question, as in the program
+  if (t >= 3) lines.push("<div>&nbsp;</div>", `<div><span class="star">*</span> ${p.command ?? `kk run --why "${p.why}" -- node ${p.script}`}</div>`);
+  if (!isSsh && t >= p.ask + 1.5) add("soft", "  kk: waiting for the owner's answer in a KeyKnock window..."); // a second and a half after the question, as in the program
   if (t >= p.output[0]) { lines.push("<div>&nbsp;</div>"); p.output.slice(1).forEach(([kind, words]) => add(kind, words)); }
   $("lines").innerHTML = lines.join("");
+  $("note").classList.toggle("wide", isSsh);
   $("note").hidden = t < p.note[0];
-  $("note").innerHTML = `<b>${p.record}${isRemote ? " on the server work" : ""}</b><span class="${p.note[1]}">${p.note[2]}</span>`;
+  $("note").innerHTML = `<b>${p.record}${isRemote ? " on the server work" : isSsh ? `, ${p.user}@${p.server}` : ""}</b><span class="${p.note[1]}">${p.note[2]}</span>`;
 
   // what happens
   $("picture").innerHTML = picture(p, t);
@@ -302,8 +356,9 @@ function draw(now) {
   if (isOpen) {
     $("asker").innerHTML = arrow(WAYS.toYou[0], true) + number(320, 3, done.length, true) + you(true) + keyknock(true, "waits for you");
     const button = (name, kind = "") => `<span class="${kind} ${isPressed && name === p.answer ? "pressed" : ""}" data-name="${name}">${name}</span>`;
-    $("ask").innerHTML = `<header>KeyKnock asks you</header><main><b>claude.exe</b> <span class="soft">&nbsp;signed by Anthropic, PBC</span><h3>Read ${p.record}${isRemote ? " on the server work" : ""}?</h3>${p.about ? `<div class="soft">${p.about}</div>` : ""}
-      <div class="soft" style="margin-top: 10px">It says, in web-shop:</div><blockquote>${p.why}</blockquote>
+    $("ask").innerHTML = `<header>KeyKnock asks you</header><main><b>claude.exe</b> <span class="soft">&nbsp;signed by Anthropic, PBC</span><h3>${isSsh ? `Log in to ${p.server} as ${p.user}?` : `Read ${p.record}${isRemote ? " on the server work" : ""}?`}</h3>
+      ${isSsh ? `<div class="soft">With the key ${p.record}. The program gets the signature, not the key.</div>` : ""}${p.about ? `<div class="soft">${p.about}</div>` : ""}
+      ${isSsh ? "<br>" : `<div class="soft" style="margin-top: 10px">It says, in web-shop:</div><blockquote>${p.why}</blockquote>`}
       <footer>${button("Always allow")}${button("For 1 hour")}<span class="gap"></span>${button("Deny")}${button("Allow once", "main")}</footer></main>`;
     $("ask").style.top = `${330 + 450 * (1 - open)}px`;
   }
@@ -317,7 +372,7 @@ function draw(now) {
   }
 }
 
-$("where").textContent = `What happens behind it, ${isRemote ? "on this computer and on a server" : "all on this computer"}`;
+$("where").textContent = `What happens behind it${isSsh ? "" : isRemote ? ", on this computer and on a server" : ", all on this computer"}`;
 for (const id of ["picture", "asker"]) $(id).setAttribute("viewBox", "0 -78 712 378");
 const second = parseFloat(asked.get("t"));
 if (Number.isFinite(second)) draw(second);
