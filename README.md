@@ -170,6 +170,8 @@ kk run --why "weekly report" -- python report.py   # the program gets the variab
 
 ### SSH keys
 
+![On the left what you see: a terminal, and KeyKnock's question. On the right what happens behind it: ssh connects to the server and asks KeyKnock for a signature, KeyKnock asks you, reads the key from OpenBao, signs, and gives ssh the signature, not the key. After a no the key is not even read](docs/behind-the-question-ssh.gif)
+
 ```powershell
 kk ssh add $HOME\.ssh\id_ed25519 --to acme/web-ssh   # stores the key; one with a passphrase asks for it, hidden
 kk ssh config                                        # once: leads ssh to KeyKnock, with lines at the beginning of ~/.ssh/config
