@@ -43,7 +43,7 @@ impl Window for EventWindow {
             look::hint(ui, text);
         }
         ui.add_space(4.0);
-        let time = e.time.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string();
+        let time = e.time.format("%Y-%m-%d %H:%M:%S").to_string();
         let rows = [(if self.count > 1 { "Last time" } else { "Time" }, time)].into_iter().chain(texts::who_asks(e)).chain([("It says: why", e.why.clone())]);
         for (name, text) in rows.filter(|(_, text)| !text.is_empty()) {
             ui.horizontal_top(|ui| {

@@ -122,6 +122,7 @@ impl Rows {
         let mut click = all.clicked().then_some(Click::Close);
         Frame::new().inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
+            let first = self.all.iter().position(|r| matches!(r.what, What::Event(..))); // a note closes with a click
             for (i, row) in self.all.iter().enumerate() {
                 ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), row.height()), Layout::top_down(Align::Min), |ui| {
                     ui.set_min_height(ui.available_height());
@@ -133,7 +134,7 @@ impl Rows {
                                 ui.painter().rect_filled(line.rect.expand2(Vec2::new(6.0, 0.0)), 4.0, Color32::from_white_alpha(14));
                             }
                             let on_line = line.clicked().then(|| Click::Details(e.clone(), *count));
-                            click = event(ui, e, *count, *is_covered, i == 0).or(on_line).or(click.take());
+                            click = event(ui, e, *count, *is_covered, first == Some(i)).or(on_line).or(click.take());
                         }
                         What::Note(text) => {
                             ui.label(look::bold("KeyKnock").size(15.0).color(Color32::WHITE));
@@ -284,6 +285,7 @@ mod tests {
     #[test]
     fn a_line_opens_its_history_and_takes_its_permission_back() {
         let mut rows = Rows::default();
+        rows.add(What::Note("Backups are off".into()), NOTE_SHOWN);
         rows.event(read("acme/jira"), true);
         rows.event(AccessEvent { always: false, asked: true, ..read("acme/mail") }, false);
         let mut screen = screen(rows);
