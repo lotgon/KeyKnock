@@ -170,7 +170,7 @@ kk run --why "weekly report" -- python report.py   # the program gets the variab
 
 ### SSH keys
 
-![On the left what you see: a terminal, and KeyKnock's question. On the right what happens behind it: ssh connects to the server and asks KeyKnock for a signature, KeyKnock asks you, reads the key from OpenBao, signs, and gives ssh the signature, not the key. After a no the key is not even read](docs/behind-the-question-ssh.gif)
+![On the left what you see: a terminal, and KeyKnock's question. On the right what happens behind it: ssh connects to the server and gets a challenge, a number that is new every time. ssh has no key, so it asks KeyKnock to sign the challenge. KeyKnock asks you, reads the private key from OpenBao and signs. Only the signature goes to ssh and on to the server, which checks it with the public key. After a no the key is not even read](docs/behind-the-question-ssh.gif)
 
 ```powershell
 kk ssh add $HOME\.ssh\id_ed25519 --to acme/web-ssh   # stores the key; one with a passphrase asks for it, hidden
@@ -178,7 +178,8 @@ kk ssh config                                        # once: leads ssh to KeyKno
 ssh deploy@web.example.com                           # KeyKnock asks: log in to web.example.com as deploy?
 ```
 
-- KeyKnock signs the login itself, so the key never leaves it. "Always" is for this program, this key, this user and this server.
+- Every connection has a challenge, a number that is new each time (in SSH it is the session id, which `ssh` and the server make together). KeyKnock signs it, and the server checks the signature with the public key.
+  So `ssh` never gets the private key, and the signature is of no use for another login. "Always" is for this program, this key, this user and this server.
 - When a login has worked, delete the file with the private key and keep the `.pub` file beside it: `IdentityFile` finds the key by it. With `ssh -i`, name the `.pub` file.
 - For a new key take Ed25519 (`ssh-keygen -t ed25519`). RSA keys work too, but the library for them has a known weakness: a program that may sign very often could learn something from the time it takes.
 - Your other keys work on: what KeyKnock has no key for goes to the agent that ssh asked before (the ssh-agent of Windows, `SSH_AUTH_SOCK` elsewhere), without a question in KeyKnock.
