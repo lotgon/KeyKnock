@@ -44,7 +44,7 @@ enum Click {
     Close,
     /// Of the line, and how often it came.
     Details(Box<AccessEvent>, u32),
-    History(String),
+    History(Box<AccessEvent>),
     TakeBack(Box<AccessEvent>),
 }
 
@@ -166,7 +166,7 @@ fn event(ui: &mut Ui, e: &AccessEvent, count: u32, is_covered: bool, is_first: b
             click = Some(Click::Close);
         }
         if button("History") {
-            click = Some(Click::History(name.trim_end_matches('*').into())); // "acme/*" was allowed for an hour
+            click = Some(Click::History(e.clone().into()));
         }
         if is_covered && button("Take back") {
             click = Some(Click::TakeBack(e.clone().into()));
@@ -238,7 +238,7 @@ impl Corner {
             match click {
                 Click::Close => ui.ctx().request_repaint_of(ViewportId::ROOT),
                 Click::Details(e, count) => link.send(Msg::Details(e, count)),
-                Click::History(filter) => link.send(Msg::History(filter)),
+                Click::History(e) => link.send(Msg::before(&e)),
                 Click::TakeBack(e) => link.send(Msg::TakeBack(e)),
             }
         });
@@ -319,7 +319,7 @@ mod tests {
         assert!(matches!(screen.state_mut().1.take(), Some(Click::TakeBack(e)) if e.secret == "acme/jira"));
         screen.get_all_by_label("History").nth(1).unwrap().click();
         screen.run_steps(4);
-        assert_eq!(Some(Click::History("acme/mail".into())), screen.state_mut().1.take());
+        assert!(matches!(screen.state_mut().1.take(), Some(Click::History(e)) if e.secret == "acme/mail"));
         // a line opens what is known about it
         screen.get_by_label("acme/mail").click();
         screen.run_steps(4);

@@ -14,6 +14,7 @@ mod secrets;
 mod servers_page;
 mod settings;
 mod setup;
+mod ssh_window;
 mod system;
 #[cfg(test)]
 mod tests;
@@ -149,6 +150,8 @@ struct App {
     news: Arc<AtomicU64>,
     /// What the history window is to show.
     filter: Arc<Mutex<Option<String>>>,
+    /// What the window with the SSH keys is to show.
+    ssh_wanted: Arc<Mutex<Option<AccessEvent>>>,
     wanted: Wanted,
     /// The main window; eframe shows it after its first frame.
     is_hidden: bool,
@@ -174,6 +177,7 @@ impl App {
             host: None,
             news: Arc::default(),
             filter: Arc::default(),
+            ssh_wanted: Arc::default(),
             wanted: Wanted::default(),
             is_hidden: false,
             is_stopping: false,
@@ -266,6 +270,7 @@ impl App {
                 self.news.fetch_add(1, Ordering::Relaxed);
                 self.windows.repaint(&self.link.ctx, Kind::History);
                 self.windows.repaint(&self.link.ctx, Kind::Secrets);
+                self.windows.repaint(&self.link.ctx, Kind::SshKeys);
                 self.windows.repaint(&self.link.ctx, Kind::Settings);
                 // the question has its own window, and "allowed" is followed by the read itself
                 if !matches!(e.kind, AccessKind::Ask | AccessKind::AskChange | AccessKind::Allowed | AccessKind::AllowedByGrant | AccessKind::Backup) && !self.quiet.is_on() {
@@ -289,6 +294,11 @@ impl App {
                 *self.filter.lock().unwrap() = Some(filter);
                 self.menu(Menu::History);
                 self.windows.repaint(&self.link.ctx, Kind::History);
+            }
+            Msg::SshUses(e) => {
+                *self.ssh_wanted.lock().unwrap() = Some(*e);
+                self.menu(Menu::SshKeys);
+                self.windows.repaint(&self.link.ctx, Kind::SshKeys);
             }
             Msg::Details(e, count) => {
                 let (ctx, link) = (self.link.ctx.clone(), self.link.clone());
@@ -357,6 +367,12 @@ impl App {
                 if let Some(host) = self.host.clone() {
                     let (link, news) = (self.link.clone(), self.news.clone());
                     self.windows.show(&ctx, Kind::Secrets, "KeyKnock: secrets", [1100.0, 600.0], || Box::new(secrets::SecretsWindow::new(link, host, std::env::home_dir().unwrap_or_default(), news)));
+                }
+            }
+            Menu::SshKeys => {
+                if let Some(host) = self.host.clone() {
+                    let (link, news, wanted) = (self.link.clone(), self.news.clone(), self.ssh_wanted.clone());
+                    self.windows.show(&ctx, Kind::SshKeys, "KeyKnock: SSH keys", [1100.0, 600.0], || Box::new(ssh_window::SshWindow::new(link, host, std::env::home_dir().unwrap_or_default(), news, wanted)));
                 }
             }
             Menu::History => {

@@ -1,5 +1,6 @@
 //! Between the windows (one thread, which must never wait) and everything else (the threads of tokio).
 
+use crate::texts;
 use eframe::egui::{Context, Ui, ViewportId};
 use keyknock_core::{AccessEvent, ChangeQuestion, Error, Host, ReadQuestion, Result, TokenQuestion, log};
 use std::sync::{Arc, mpsc};
@@ -18,6 +19,8 @@ pub enum Msg {
     Menu(Menu),
     /// The history, only the lines with this text.
     History(String),
+    /// Who used the SSH key of this line, for the same.
+    SshUses(Box<AccessEvent>),
     /// All about one line of the history, and how often it came.
     Details(Box<AccessEvent>, u32),
     /// The next read like this one asks again.
@@ -29,6 +32,7 @@ pub enum Msg {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Menu {
     Secrets,
+    SshKeys,
     History,
     Page,
     Permissions,
@@ -40,8 +44,9 @@ pub enum Menu {
 }
 
 impl Menu {
-    pub const ALL: [(Menu, &str); 7] = [
+    pub const ALL: [(Menu, &str); 8] = [
         (Menu::Secrets, "Secrets"),
+        (Menu::SshKeys, "SSH keys"),
         (Menu::History, "History"),
         (Menu::Page, "Values and rights (OpenBao page)"),
         (Menu::Permissions, "Permissions..."),
@@ -67,6 +72,16 @@ impl Link {
     pub fn send(&self, message: Msg) {
         let _ = self.to_app.send(message); // KeyKnock is ending
         self.ctx.request_repaint_of(ViewportId::ROOT);
+    }
+}
+
+impl Msg {
+    /// What came before this line. SSH keys have a window of their own.
+    pub fn before(e: &AccessEvent) -> Msg {
+        if e.signs.is_some() {
+            return Msg::SshUses(e.clone().into());
+        }
+        Msg::History(texts::subject(e).trim_end_matches('*').into()) // "acme/*" was allowed for an hour
     }
 }
 

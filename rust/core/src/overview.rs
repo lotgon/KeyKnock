@@ -4,9 +4,12 @@ use crate::setup::{self, DEFAULT_CLIENT};
 use crate::ssh_servers::{self, Signed, SshKeyView};
 use crate::{AccessEvent, AccessKind, Host, RecordInfo, Result, door::Order, matches};
 use chrono::{DateTime, FixedOffset, Local, TimeDelta};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
+
+/// So many uses of SSH keys are shown.
+const MOST_SSH: usize = 2000;
 
 type Time = DateTime<FixedOffset>;
 
@@ -32,6 +35,8 @@ pub struct Overview {
     /// Sorted by name.
     pub records: Vec<RecordView>,
     pub ssh_keys: Vec<SshKeyView>,
+    /// Every use of an SSH key, also a refused one, the newest first.
+    pub ssh_uses: Vec<AccessEvent>,
     /// The time of the first line of the history: nothing is known about before.
     pub since: Option<Time>,
 }
@@ -42,6 +47,8 @@ struct Uses {
     records: HashMap<String, RecordUse>,
     /// The newest of each kind of login and signature.
     signed: Vec<Signed>,
+    /// The oldest first.
+    ssh: VecDeque<AccessEvent>,
     since: Option<Time>,
 }
 
@@ -50,7 +57,7 @@ impl Host {
     /// `home`: the home folder of this user, for the servers of the SSH keys.
     pub async fn overview(self: &Arc<Self>, home: &Path) -> Result<Overview> {
         let host = self.clone();
-        let Uses { records: mut used, signed, since } = tokio::task::spawn_blocking(move || host.uses()).await??;
+        let Uses { records: mut used, signed, ssh, since } = tokio::task::spawn_blocking(move || host.uses()).await??;
         let clients = setup::clients(&self.data)?;
         let order = Order { client: DEFAULT_CLIENT.into(), ..Order::default() };
         let records = self.records_of(&order).await?;
@@ -60,14 +67,21 @@ impl Host {
             clients: clients.iter().filter(|(client, reads)| *client != DEFAULT_CLIENT && reads.iter().any(|r| matches(r, &info.name))).map(|(client, _)| client.clone()).collect(),
             info,
         });
-        Ok(Overview { records: records.collect(), ssh_keys, since })
+        Ok(Overview { records: records.collect(), ssh_keys, ssh_uses: ssh.into_iter().rev().collect(), since })
     }
 
     fn uses(&self) -> Result<Uses> {
         let now = Local::now().fixed_offset();
-        let Uses { records: mut all, mut signed, mut since } = Uses::default();
+        let Uses { records: mut all, mut signed, mut ssh, mut since } = Uses::default();
         self.history.each(|e| {
             since.get_or_insert(e.time);
+            // a question is followed by what became of it, and a permission that was taken back is no use
+            if e.signs.is_some() && !matches!(e.kind, AccessKind::Ask | AccessKind::Allowed | AccessKind::AllowedByGrant | AccessKind::TakenBack) {
+                if ssh.len() == MOST_SSH {
+                    ssh.pop_front();
+                }
+                ssh.push_back(e.clone());
+            }
             if !e.server.is_empty() || !matches!(e.kind, AccessKind::Read | AccessKind::Write) {
                 return;
             }
@@ -86,6 +100,6 @@ impl Host {
             }
             used.last_read = Some(e);
         })?;
-        Ok(Uses { records: all, signed, since })
+        Ok(Uses { records: all, signed, ssh, since })
     }
 }

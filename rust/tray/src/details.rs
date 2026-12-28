@@ -56,7 +56,7 @@ impl Window for EventWindow {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             if ui.button("History").clicked() {
-                self.link.send(Msg::History(name.trim_end_matches('*').into()));
+                self.link.send(Msg::before(e));
             }
             if self.is_covered && ui.button("Take back").on_hover_text("KeyKnock asks again before the next read").clicked() {
                 self.link.send(Msg::TakeBack(e.clone().into()));
