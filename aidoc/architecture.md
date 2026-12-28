@@ -329,6 +329,8 @@ The details and why they are so: [rust.md](rust.md), "Tray and windows".
 - **Secrets window** (issue 7): the records by company with description, last read and how many programs read without asking; a filter, "Not read in 30 days". Beside
   the chosen one: fields, who read it last and how often, the last change of the value, who may read it without a question, restricted accounts. It asks OpenBao for names
   and descriptions only (`overview.rs`), so opening it adds no line to the history; the values stay on the OpenBao page. Records on servers of others are not in it.
+  "All", "Secrets" (without the SSH keys) and "SSH keys" at the top (owner, 2026-12-28); in the list an SSH key has a small key in front. A click on a column sorts by it, without the companies, and a second one turns the order round. The name of a record is copied with the right mouse
+  button or beside the chosen one, so that the owner can tell it to an agent.
   The page "SSH keys" of the same window (owner, 2026-12-28) shows all keys at once, each with its servers: those that `~/.ssh/config` gives it with `IdentityFile` (matched by the
   `.pub` files; private files are never opened, `Include` and `Match` are not followed), and those that KeyKnock has signed a login for. Per server: login, last signature, programs that need no question.
   With hashed names in `known_hosts` a login can not be matched to its server in the settings: it gets a line of its own with the fingerprint.

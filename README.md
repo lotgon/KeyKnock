@@ -187,6 +187,7 @@ ssh deploy@web.example.com                           # KeyKnock asks: log in to 
   choice instead of the usual one: put its pipe or socket into `OtherSshAgent` in KeyKnock's `settings.json`.
 - `kk ssh config` changes `~/.ssh/config` and prints what is new in it. The first time, the file as it was is copied to `config.before-keyknock` beside it; that copy is not replaced later.
 - **Secrets**, then **SSH keys**, in the menu of the key icon shows on one page which servers each key is for, when it was used there last, and which keys in `~/.ssh` are still files.
+  A click on a key opens its history. In the list of all secrets the keys have a small key in front.
 - It works for the `ssh` of Windows and of Git Bash, and for commits that git signs with an SSH key. PuTTY, WinSCP and FileZilla can not use it yet.
 - A server usually waits two minutes for a login, so an answer after that comes too late: start `ssh` again.
 - Through `ssh -A` nobody gets a signature with a key in KeyKnock: a program on another computer would be asking. KeyKnock learns this from OpenSSH 8.9 or newer (`ssh -V` shows yours).
