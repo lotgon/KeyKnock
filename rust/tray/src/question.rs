@@ -99,29 +99,58 @@ fn choices<T>(ui: &mut Ui, no: T, yes: (&str, T), more: Vec<(String, T)>, calm: 
     chosen
 }
 
-/// Who asks: its name, and beside it what KeyKnock knows about where it comes from.
-fn head(ui: &mut Ui, e: &AccessEvent, title: &str) {
-    let who = texts::head(&e.app);
-    ui.horizontal(|ui| {
-        ui.label(look::bold(who.name)).on_hover_text(&e.app);
-        look::one_line(ui, RichText::new(who.origin).small().weak()).on_hover_text(&e.app);
+/// The first line: which program wants what. The fields below tell the rest.
+fn head(ui: &mut Ui, e: &AccessEvent, wants: &str) {
+    ui.add(egui::Label::new(RichText::new(format!("{} wants to {wants}", texts::head(&e.app).name)).weak()).wrap());
+    ui.add_space(4.0);
+}
+
+/// A name at the left, and beside it what belongs to it.
+fn field(ui: &mut Ui, name: &str, content: impl FnOnce(&mut Ui)) {
+    ui.horizontal_top(|ui| {
+        let start = ui.cursor().left();
+        ui.label(RichText::new(name).weak());
+        ui.add_space((start + 78.0 - ui.cursor().left()).max(0.0));
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            content(ui);
+        });
     });
-    if who.pretends {
-        look::problem(ui, format!("The file of this program is called \"{}\". That is only its name, not a signature.", texts::app_name(&e.app)));
-    }
-    ui.add(egui::Label::new(RichText::new(title).heading()).wrap());
+    ui.add_space(4.0);
+}
+
+/// What the question is about.
+fn big(ui: &mut Ui, text: &str) {
+    ui.add(egui::Label::new(RichText::new(text).heading()).wrap());
+}
+
+/// The program, what KeyKnock knows about where it comes from, and apart from that the folder that it tells.
+fn who(ui: &mut Ui, e: &AccessEvent) {
+    let who = texts::head(&e.app);
+    field(ui, "Who", |ui| {
+        ui.label(look::bold(who.name)).on_hover_text(&e.app);
+        if !who.origin.is_empty() {
+            look::one_line(ui, RichText::new(who.origin).small().weak()).on_hover_text(&e.app);
+        }
+        if !e.folder.is_empty() {
+            look::one_line(ui, RichText::new(format!("says it works in {}", texts::folder_name(e))).small().weak()).on_hover_text(&e.folder);
+        }
+        if who.pretends {
+            look::problem(ui, format!("The file of this program is called \"{}\". That is only its name, not a signature.", texts::app_name(&e.app)));
+        }
+    });
 }
 
 /// The reason, in the words of the program.
-fn reason(ui: &mut Ui, e: &AccessEvent) {
-    let from = if e.folder.is_empty() { String::new() } else { format!(", in {}", texts::folder_name(e)) };
-    ui.add_space(4.0);
-    if e.why.is_empty() {
-        look::hint(ui, format!("It gives no reason{from}."));
-    } else {
-        look::hint(ui, format!("It says{from}:"));
-        look::quote(ui, &e.why);
-    }
+fn why(ui: &mut Ui, e: &AccessEvent) {
+    field(ui, "Why", |ui| {
+        if e.why.is_empty() {
+            ui.label(RichText::new("no reason given").weak());
+        } else {
+            ui.add(egui::Label::new(&e.why).wrap());
+            look::hint(ui, "in its own words, KeyKnock can not check it");
+        }
+    });
 }
 
 /// What is not needed for most answers.
@@ -222,41 +251,56 @@ impl Window for Ask {
         }
         let (e, records) = (&question.event, &question.records);
         let app = texts::app_name(&e.app);
-        let mut notes = None;
-        if let Some(signs) = &e.signs {
-            let (title, note) = texts::asks_to_sign(signs);
-            head(ui, e, &title);
-            look::hint(ui, format!("With the key {}. The program gets the signature, not the key.", e.secret));
-            question.about.values().for_each(|about| look::hint(ui, about));
-            notes = note;
-        } else if let [record] = &records[..] {
-            head(ui, e, &format!("Read {record}?"));
+        let about = |ui: &mut Ui, record: &str| {
             if let Some(about) = question.about.get(record) {
                 look::hint(ui, about);
             }
-        } else {
-            head(ui, e, &format!("Read {} secrets?", records.len()));
-            // every name can be reached: the list scrolls when it is long
-            ScrollArea::vertical().max_height(130.0).auto_shrink([false, true]).show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                for record in records {
-                    ui.label(record);
-                    if let Some(about) = question.about.get(record) {
-                        look::hint(ui, about);
-                    }
+        };
+        let mut note = None;
+        if let Some(signs) = &e.signs {
+            let asked = texts::asks_to_sign(signs);
+            head(ui, e, asked.wants);
+            field(ui, asked.name, |ui| {
+                big(ui, &asked.what);
+                if let Signs::Login { user, .. } = signs {
+                    look::hint(ui, format!("as the user {user}"));
                 }
             });
+            field(ui, "Key", |ui| {
+                ui.label(&e.secret);
+                about(ui, &e.secret);
+            });
+            note = asked.note;
+        } else if let [record] = &records[..] {
+            head(ui, e, "read a secret");
+            field(ui, "Secret", |ui| {
+                big(ui, record);
+                about(ui, record);
+            });
+        } else {
+            head(ui, e, &format!("read {} secrets", records.len()));
+            field(ui, "Secrets", |ui| {
+                // every name can be reached: the list scrolls when it is long
+                ScrollArea::vertical().max_height(130.0).auto_shrink([false, true]).show(ui, |ui| {
+                    for record in records {
+                        ui.label(look::bold(record));
+                        about(ui, record);
+                        ui.add_space(3.0);
+                    }
+                });
+            });
         }
+        who(ui, e);
         if e.signs.is_none() {
-            reason(ui, e); // ssh can not tell one
+            why(ui, e); // ssh can not tell one
         }
-        if let Some(note) = notes {
+        if let Some(note) = note {
             look::notable(ui, note);
         }
         if e.app.is_empty() {
             look::notable(ui, "KeyKnock does not know which program this is, so it can be allowed only once.");
         } else if e.go_between {
-            look::notable(ui, format!("{app} runs other programs, and KeyKnock can not see which one asks. A permission holds for all of them."));
+            look::notable(ui, texts::go_between(&e.app));
         }
         if self.clock.is_over {
             look::problem(ui, format!("{app} does not wait any more. Only an answer that is kept helps it, when it asks again."));
@@ -271,7 +315,7 @@ impl Window for Ask {
             format!(
                 "A permission is for {app} and {these} only. Take it back in Settings > Permissions{}. \
                  A program of your account can pretend to be another one. Closing the window means no.",
-                if e.signs.is_some() { "" } else { "; what was read stays known to the program" }
+                if e.signs.is_some() { ". The program gets the signature, not the key" } else { "; what was read stays known to the program" }
             )
         };
         self.details.show(ui, e, &[], &note);
@@ -317,23 +361,26 @@ impl Window for AskChange {
             return false;
         }
         let lines = &question.lines;
-        head(ui, &question.event, &if lines.len() == 1 { "Allow this change?".into() } else { format!("Allow these {} changes?", lines.len()) });
-        ScrollArea::vertical().max_height(230.0).auto_shrink([false, true]).show(ui, |ui| {
-            Grid::new("lines").num_columns(2).min_col_width(140.0).spacing([16.0, 6.0]).show(ui, |ui| {
-                for line in lines {
-                    for text in [&line.action, &line.what] {
-                        let text = if line.weakens { look::bold(text).color(look::color(ui, Tone::Bad)) } else { RichText::new(text) };
-                        // not cut off: the owner has to see all of it
-                        ui.add(egui::Label::new(text).wrap());
+        head(ui, &question.event, &if lines.len() == 1 { "make a change".into() } else { format!("make {} changes", lines.len()) });
+        field(ui, if lines.len() == 1 { "Change" } else { "Changes" }, |ui| {
+            ScrollArea::vertical().max_height(230.0).auto_shrink([false, true]).show(ui, |ui| {
+                Grid::new("lines").num_columns(2).min_col_width(110.0).spacing([14.0, 6.0]).show(ui, |ui| {
+                    for line in lines {
+                        for text in [&line.action, &line.what] {
+                            let text = if line.weakens { look::bold(text).color(look::color(ui, Tone::Bad)) } else { RichText::new(text) };
+                            // not cut off: the owner has to see all of it
+                            ui.add(egui::Label::new(text).wrap());
+                        }
+                        ui.end_row();
                     }
-                    ui.end_row();
-                }
+                });
             });
         });
         if lines.iter().any(|l| l.weakens) {
             look::problem(ui, "The red, bold lines weaken the protection.");
         }
-        reason(ui, &question.event);
+        who(ui, &question.event);
+        why(ui, &question.event);
         if self.clock.is_over {
             look::problem(ui, format!("{} does not wait any more. Allowed, the change is still made.", texts::app_name(&question.event.app)));
         }
@@ -403,9 +450,9 @@ impl AskToken {
         }
         let q = &self.question;
         let (kind, name) = (q.wanted.kind, token_name(q.wanted.kind));
-        head(ui, &q.event, &if kind.is_pasted() { format!("Save a new {name}?") } else { format!("Make a new {name}?") });
-        reason(ui, &q.event);
-        ui.add_space(4.0);
+        head(ui, &q.event, &if kind.is_pasted() { format!("save a new {name}") } else { format!("make a new {name}") });
+        who(ui, &q.event);
+        why(ui, &q.event);
         // Enter in a field takes the focus away, and the next one would be for "Deny"
         let stay = |(edit, entered): (egui::Response, bool)| if entered { edit.request_focus() };
         ui.horizontal_top(|ui| {
@@ -423,7 +470,13 @@ impl AskToken {
         }
         if !q.wanted.about.is_empty() {
             let is_there = record.as_ref().is_some_and(|record| q.records.contains(&record.name));
-            look::hint(ui, format!("Description{}: {}", if is_there { ", if it has none" } else { "" }, q.wanted.about));
+            ui.add_space(4.0);
+            field(ui, "About it", |ui| {
+                ui.add(egui::Label::new(&q.wanted.about).wrap());
+                if is_there {
+                    look::hint(ui, "written only if the record has no description");
+                }
+            });
         }
         if kind.is_pasted() {
             stay(look::wide_field(ui, "The token", &mut self.value, true));
@@ -440,8 +493,12 @@ impl AskToken {
         }
         if let Some(to) = &q.wanted.github {
             ui.add_space(4.0);
-            ui.label(RichText::new("Copy it to").weak());
-            ui.add(egui::Label::new(format!("{to}{}", if q.replaces_copy { ", in place of the one there" } else { "" })).wrap());
+            field(ui, "Copy to", |ui| {
+                ui.add(egui::Label::new(to.to_string()).wrap());
+                if q.replaces_copy {
+                    look::hint(ui, "in place of the one there");
+                }
+            });
         }
         if !self.problem.is_empty() {
             look::problem(ui, &self.problem);

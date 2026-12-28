@@ -53,6 +53,9 @@ impl Window for EventWindow {
                 ui.add(Label::new(text).wrap());
             });
         }
+        if e.go_between {
+            look::notable(ui, texts::go_between(&e.app));
+        }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             if ui.button("History").clicked() {

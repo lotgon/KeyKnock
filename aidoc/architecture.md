@@ -325,7 +325,7 @@ The details and why they are so: [rust.md](rust.md), "Tray and windows".
 
 - **Corner window**: bottom right, on top, never takes the focus, up to 5 rows, hides after 10 seconds. A row: the record, then account, what happened, program and
   the last part of the folder, and why nobody was asked. Colours: green read or allowed, amber ask or change, red denied or refused.
-- **Question window**: lower right, on top, without the focus; waits until it is answered. Who asks, the question, the reason, Deny and Allow, the rest behind "Details".
+- **Question window**: lower right, on top, without the focus; waits until it is answered. One line says which program wants what, and named fields tell the rest (owner, 2026-12-28): "Secret" or "Server" and "Key" (or "What" for a signature of git), "Who" (signer or folder, and the folder it says it works in), "Why" (in its own words). Then the warnings, Deny and Allow, the rest behind "Details". Changes and new tokens have the same fields.
 - **Secrets window** (issue 7): the records by company with description, last read and how many programs read without asking; a filter, "Not read in 30 days". Beside
   the chosen one: fields, who read it last and how often, the last change of the value, who may read it without a question, restricted accounts. It asks OpenBao for names
   and descriptions only (`overview.rs`), so opening it adds no line to the history; the values stay on the OpenBao page. Records on servers of others are not in it.

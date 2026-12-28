@@ -89,13 +89,6 @@ pub fn let_copy(ui: &mut Ui) {
     ui.style_mut().interaction.selectable_labels = true;
 }
 
-/// Words that are not KeyKnock's, with a bar beside them.
-pub fn quote(ui: &mut Ui, text: &str) {
-    let text = egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 0, top: 2, bottom: 2 }).show(ui, |ui| ui.add(Label::new(text).wrap()));
-    let edge = text.response.rect;
-    ui.painter().vline(edge.left() + 1.5, edge.y_range(), egui::Stroke::new(3.0, ui.visuals().widgets.inactive.bg_stroke.color));
-}
-
 pub fn problem(ui: &mut Ui, text: impl Into<String>) {
     let color = color(ui, Tone::Bad);
     ui.label(RichText::new(text).color(color));
