@@ -45,7 +45,7 @@ impl DataFolder {
     }
 
     /// The agent that ssh would ask without KeyKnock.
-    pub(crate) fn other_ssh_agent(&self, settings: &Settings) -> Option<PathBuf> {
+    pub fn other_ssh_agent(&self, settings: &Settings) -> Option<PathBuf> {
         let usual = || if cfg!(windows) { Some(r"\\.\pipe\openssh-ssh-agent".into()) } else { std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from) };
         let other = settings.other_ssh_agent.clone().or_else(usual).filter(|other| !other.as_os_str().is_empty())?;
         // never itself. On Windows nothing is looked up: that would already open the pipe
@@ -58,12 +58,25 @@ impl DataFolder {
     }
 
     /// The lines for ~/.ssh/config. Every ssh of this computer reads the same file, and the first value counts.
-    pub(crate) fn ssh_config(&self, settings: &Settings) -> Vec<String> {
+    fn ssh_config(&self, settings: &Settings) -> Vec<String> {
         let mut lines = vec![];
         #[cfg(windows)]
         lines.extend(cygwin::path(&self.ssh_socket().with_file_name(cygwin::CONFIG_THERE)).map(|file| format!("Include \"{file}\"")));
         lines.push(format!("IdentityAgent \"{}\"", self.ssh_agent(settings)));
         lines
+    }
+
+    /// Leads ssh to KeyKnock, with lines at the beginning of this settings file of ssh. Nobody is asked: every program of this user can
+    /// write that file anyway, and it gives nobody a key. Returns the lines, none when they were there already.
+    pub fn lead_ssh_here(&self, file: &Path) -> Result<Vec<String>> {
+        let before = read_config(file)?;
+        let lines = self.ssh_config(&self.load_settings()?);
+        let text = with_lines(&before, &lines);
+        if text == before {
+            return Ok(vec![]);
+        }
+        write_config(file, &text)?;
+        Ok(lines)
     }
 }
 
@@ -71,7 +84,7 @@ const BEGIN: &str = "# KeyKnock: ssh logs in with the keys in it. These lines st
 const END: &str = "# KeyKnock ends here.";
 
 /// The text of ~/.ssh/config with these lines at its beginning, in place of those of before.
-pub(crate) fn with_lines(config: &str, lines: &[String]) -> String {
+fn with_lines(config: &str, lines: &[String]) -> String {
     let config = config.trim_start_matches('\u{feff}');
     let rest = match (config.find(BEGIN), config.find(END)) {
         (Some(from), Some(to)) if from < to => format!("{}{}", &config[..from], config[to + END.len()..].trim_start()),
@@ -84,12 +97,12 @@ pub(crate) fn with_lines(config: &str, lines: &[String]) -> String {
 }
 
 /// Beside the file, for the owner. The first one stays: it is the one without KeyKnock.
-pub(crate) fn old_config(file: &Path) -> PathBuf {
+pub fn old_config(file: &Path) -> PathBuf {
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     file.with_file_name(format!("{name}.before-keyknock"))
 }
 
-pub(crate) fn read_config(file: &Path) -> Result<String> {
+fn read_config(file: &Path) -> Result<String> {
     match fs_err::read_to_string(file) {
         Err(x) if x.kind() == io::ErrorKind::NotFound => Ok(String::new()),
         text => Ok(text?),
@@ -97,7 +110,7 @@ pub(crate) fn read_config(file: &Path) -> Result<String> {
 }
 
 /// Written into the file that is there, so that its access rights stay: ssh does not take one that others may change.
-pub(crate) fn write_config(file: &Path, text: &str) -> Result<()> {
+fn write_config(file: &Path, text: &str) -> Result<()> {
     fs_err::create_dir_all(file.parent().unwrap_or(file))?;
     let old = old_config(file);
     if file.exists() && !old.exists() {

@@ -57,6 +57,7 @@ pub use readable_copy::ReadableCopy;
 pub use record::{SecretRef, matches};
 pub use recovery::RECOVERY_PHRASE;
 pub use servers::{ServerCheck, ServerInfo};
+pub use ssh_agent::old_config as old_ssh_config;
 
 /// The messages are for the owner and hold no secret value.
 #[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]

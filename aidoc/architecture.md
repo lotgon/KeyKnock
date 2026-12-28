@@ -127,10 +127,10 @@ written, by hand: list, sign, and the extension `session-bind@openssh.com`.
 
 - **Ways in.** Windows ssh: the pipe `//./pipe/keyknock-ssh-<port>`, for this Windows user only. Git Bash: a "socket file" of Cygwin, `ssh/agent.sock` in the data
   folder, with a port of 127.0.0.1 and a secret that the program has to send first. Elsewhere: a Unix socket at the same path. Pageant (PuTTY, WinSCP, FileZilla) is not built.
-- **`kk ssh config`** puts lines at the beginning of `~/.ssh/config`, after a click, and copies the file of before to `config.before-keyknock`, the first time only. Every ssh of the computer reads
+- **`kk ssh config`** puts lines at the beginning of `~/.ssh/config`, without a question, and copies the file of before to `config.before-keyknock`, the first time only. Every ssh of the computer reads
   that file and the first value counts. So the first line is an `Include` of `/c/Users/.../ssh/git|bash.conf`, which only Git Bash finds; it names the socket file. The `|` is what protects it: ssh of Windows looks for
   `C:\c\Users\...`, where every account of the computer could put a file, but Windows allows no such name. Cygwin writes U+F07C for it. Then comes the pipe.
-  With them ssh asks no other agent any more, so KeyKnock does.
+  With them ssh asks no other agent any more, also not one that an `IdentityAgent` further down in the file names, so KeyKnock does.
 - **The agent of before** (`OtherAgent`): the pipe `openssh-ssh-agent` on Windows, `SSH_AUTH_SOCK` as KeyKnock got it elsewhere, or `OtherSshAgent` in `settings.json` (empty: none). It gets every message
   that KeyKnock has no key for, word for word, with one connection per connection of the program, and `session-bind` too, so that its own limits hold. No question and no line in the history: any
   program can ask that agent directly anyway. Its keys are listed after those of KeyKnock; a key in both is KeyKnock's, but a program that asks that agent directly gets its signature, so `kk ssh add` says to take it out there.

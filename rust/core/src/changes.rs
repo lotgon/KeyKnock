@@ -6,11 +6,10 @@
 use crate::gate::{RULES_PATH, TRAY_USER};
 use crate::setup::{self, Fields, Look};
 use crate::ssh::{self, SSH_FIELD};
-use crate::{AccessEvent, AccessKind, BaoClient, Caller, Error, Host, Order, Reply, Result, SecretRef, Waits, data_folder::new_password, log, matches, ssh_agent};
+use crate::{AccessEvent, AccessKind, BaoClient, Caller, Error, Host, Order, Reply, Result, SecretRef, Waits, data_folder::new_password, log, matches};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
@@ -25,8 +24,6 @@ pub enum Change {
     SetSshKey { record: String, key: Zeroizing<String> },
     /// What a record is and what for. An empty text removes it. `only_new`: only when the record is there and has none.
     Describe { record: String, text: String, only_new: bool },
-    /// Leads ssh to KeyKnock, with lines in this settings file of ssh.
-    SshConfig(PathBuf),
     AskAdd(String),
     AskRemove(String),
     ClientSet { name: String, read: Vec<String> },
@@ -40,7 +37,6 @@ impl fmt::Debug for Change {
             Change::Set { secret, .. } => write!(f, "Set {secret}"),
             Change::SetSshKey { record, .. } => write!(f, "SetSshKey {record}"),
             Change::Describe { record, .. } => write!(f, "Describe {record}"),
-            Change::SshConfig(file) => write!(f, "SshConfig {}", file.display()),
             Change::AskAdd(pattern) => write!(f, "AskAdd {pattern}"),
             Change::AskRemove(pattern) => write!(f, "AskRemove {pattern}"),
             Change::ClientSet { name, .. } => write!(f, "ClientSet {name}"),
@@ -105,8 +101,6 @@ enum Act {
     Rules(Vec<(bool, String)>),
     SetClient { name: String, read: Vec<String> },
     RemoveClient(String),
-    /// `before`: the text there was when the owner was asked.
-    SshConfig { file: PathBuf, before: String, text: String },
 }
 
 fn line(action: impl Into<String>, what: impl Into<String>) -> ChangeLine {
@@ -243,12 +237,6 @@ impl Host {
             }
             Act::SetClient { name, read } => setup::write_client(bao, &self.data, name, read).await?,
             Act::RemoveClient(name) => setup::remove_client(bao, &self.data, name).await?,
-            Act::SshConfig { file, before, text } => {
-                if ssh_agent::read_config(file)? != *before {
-                    return Err(Error::State(format!("somebody changed {} meanwhile, so it was not written", file.display())));
-                }
-                ssh_agent::write_config(file, text)?;
-            }
         }
         Ok(true)
     }
@@ -276,7 +264,6 @@ impl Host {
         let mut descriptions: Vec<(String, String, bool)> = vec![];
         let mut rules = vec![];
         let mut clients = vec![];
-        let mut config = None;
         for change in changes {
             let change = match change {
                 Change::SetSshKey { record, key } => {
@@ -318,7 +305,6 @@ impl Host {
                     }
                     descriptions.push((record, setup::check_description(&text)?, only_new));
                 }
-                Change::SshConfig(file) => config = Some(file),
                 Change::AskAdd(pattern) => rules.push((true, pattern)),
                 Change::AskRemove(pattern) => rules.push((false, pattern)),
                 Change::ClientSet { name, read } => clients.push((name, Some(setup::check_reads(&read)?))),
@@ -376,34 +362,7 @@ impl Host {
         for (name, read) in clients {
             steps.push(self.plan_client(name, read).await?);
         }
-        if let Some(file) = config {
-            steps.extend(self.plan_ssh_config(file)?);
-        }
         Ok(steps)
-    }
-
-    fn plan_ssh_config(&self, file: PathBuf) -> Result<Option<Step>> {
-        if !file.is_absolute() {
-            return Err(Error::BadInput("name the settings file of ssh with its whole path".into()));
-        }
-        let before = ssh_agent::read_config(&file)?;
-        let added = self.data.ssh_config(&self.settings);
-        let text = ssh_agent::with_lines(&before, &added);
-        if text == before {
-            return Ok(None);
-        }
-        let mut lines: Vec<_> = added.into_iter().map(|l| line(format!("at the beginning of {}", file.display()), l)).collect();
-        lines.push(match self.data.other_ssh_agent(&self.settings) {
-            Some(other) => line("a key that is not in KeyKnock, without a question here", format!("KeyKnock asks {}", other.display())),
-            None => line("so ssh asks no other agent", "a key that is only in another one has to be stored in KeyKnock too"),
-        });
-        let old = ssh_agent::old_config(&file);
-        if old.exists() {
-            lines.push(line("the file without KeyKnock, from the first time, is in", old.display().to_string()));
-        } else if !before.is_empty() {
-            lines.push(line("the file as it was stays in", old.display().to_string()));
-        }
-        Ok(Some(Step { name: "settings of ssh".into(), lines, paths: vec![], act: Act::SshConfig { file, before, text } }))
     }
 
     /// `made`: the records that the same order writes.

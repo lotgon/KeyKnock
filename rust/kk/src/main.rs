@@ -599,7 +599,7 @@ async fn ssh_keys(o: Options) -> Result<i32> {
                 changes.push(Change::Describe { record: record.clone(), text: about.into(), only_new: false });
             }
             change(&o, "kk ssh add", &changes).await?;
-            say(format!("stored {record}\nThe file {file} is still there. Delete it when a login has worked without it, and keep the .pub file: ssh finds the key by it.\nIf an ssh-agent has this key too, take it out there: every program can use it there without a question.  ssh-add -d {file}.pub"));
+            say(format!("stored {record}\nThe file {file} is still there. Delete it when a login has worked without it, and keep the .pub file: ssh finds the key by it.\nIf an ssh-agent has this key too, take it out there: every program can use it there without a question.  ssh-add -d \"{file}.pub\""));
         }
         (["list"], None) => {
             let here = here()?;
@@ -615,10 +615,23 @@ async fn ssh_keys(o: Options) -> Result<i32> {
             let usual = || std::env::home_dir().map(|home| home.join(".ssh").join("config"));
             let file = o.get("--file").map(PathBuf::from).or_else(usual).ok_or_else(|| usage("this user has no home folder, name the file with --file"))?;
             let file = std::path::absolute(file)?;
-            let done = change(&o, "kk ssh config", &[Change::SshConfig(file.clone())]).await?;
-            say(match done.is_empty() {
-                true => format!("nothing to do: {} leads ssh to KeyKnock already", file.display()),
-                false => format!("{} leads ssh to KeyKnock now", file.display()),
+            // KeyKnock has to answer: with these lines ssh asks nobody else
+            door()?.rules().await?;
+            let data = DataFolder::usual()?;
+            let lines = data.lead_ssh_here(&file)?;
+            if lines.is_empty() {
+                say(format!("nothing to do: {} leads ssh to KeyKnock already", file.display()));
+                return Ok(0);
+            }
+            say(format!("ssh asks KeyKnock now. At the beginning of {} there is new:\n  {}", file.display(), lines.join("\n  ")));
+            let old = old_ssh_config(&file);
+            if old.exists() {
+                say(format!("The file as it was before the first time: {}", old.display()));
+            }
+            say(match data.other_ssh_agent(&data.load_settings()?) {
+                Some(other) if cfg!(windows) => format!("For a key that it does not have, KeyKnock asks {}", other.display()),
+                Some(other) => format!("For a key that it does not have, KeyKnock asks {}, when it was started with this SSH_AUTH_SOCK or has it in its settings", other.display()),
+                None => "ssh asks no other agent now: a key that is only in another one has to be stored in KeyKnock too.".into(),
             });
         }
         _ => return Err(usage("usage: kk ssh add <file of a private key> --to <company/service> [--about \"<text>\"] | kk ssh config [--file <~/.ssh/config>] | kk ssh list")),

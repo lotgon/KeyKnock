@@ -693,10 +693,9 @@ async fn an_ssh_key_is_stored_and_ssh_is_led_to_keyknock() {
     // the lines come before those of the owner, who keeps the file as it was
     kk.file("config", "Host web\n  User deploy\n");
     store.owner.changes.lock().unwrap().clear();
-    has(&kk.run(&["ssh", "config", "--file", "config"]).await, 0, &["leads ssh to KeyKnock now"]);
-    let asked = store.owner.change_question().join("\n");
     let agent = store.data.ssh_agent(&store.settings);
-    assert!(asked.contains(&format!("IdentityAgent \"{agent}\"")) && asked.contains("config.before-keyknock"), "{asked}");
+    let line = format!("IdentityAgent \"{agent}\"");
+    has(&kk.run(&["ssh", "config", "--file", "config"]).await, 0, &["ssh asks KeyKnock now", &line, "config.before-keyknock", "ssh asks no other agent now"]);
     let read = |name: &str| std::fs::read_to_string(kk.folder.join(name)).unwrap();
     let text = read("config");
     assert!(text.starts_with("# KeyKnock") && text.contains(&agent) && text.ends_with("\n\nHost web\n  User deploy\n"), "{text}");
@@ -704,14 +703,19 @@ async fn an_ssh_key_is_stored_and_ssh_is_led_to_keyknock() {
     assert_eq!("Host web\n  User deploy\n", read("config.before-keyknock"));
     has(&kk.run(&["ssh", "config", "--file", "config"]).await, 0, &["nothing to do"]);
     kk.file("config", "Host db\n");
-    has(&kk.run(&["ssh", "config", "--file", "config"]).await, 0, &["leads ssh to KeyKnock now"]);
-    let asked = store.owner.change_question().join("\n");
-    assert!(asked.contains("from the first time") && !asked.contains("as it was"), "{asked}");
+    has(&kk.run(&["ssh", "config", "--file", "config"]).await, 0, &["ssh asks KeyKnock now"]);
     assert_eq!("Host web\n  User deploy\n", read("config.before-keyknock"));
     kk.file("other", "Host db\n");
-    has(&kk.run(&["ssh", "config", "--file", "other"]).await, 0, &["leads ssh to KeyKnock now"]);
+    has(&kk.run(&["ssh", "config", "--file", "other"]).await, 0, &["ssh asks KeyKnock now"]);
     assert_eq!("Host db\n", read("other.before-keyknock"));
-    has(&kk.run(&["ssh", "config", "--file", "new/config"]).await, 0, &["leads ssh to KeyKnock now"]);
-    assert!(read("new/config").contains(&agent));
+    let made = kk.run(&["ssh", "config", "--file", "new/config"]).await;
+    has(&made, 0, &["ssh asks KeyKnock now"]);
+    assert!(read("new/config").contains(&agent) && !kk.folder.join("new/config.before-keyknock").exists());
+    assert!(store.owner.changes.lock().unwrap().is_empty(), "nobody is asked about this file");
     host.stop().await;
+
+    // a closed KeyKnock would answer no ssh
+    kk.file("late", "Host db\n");
+    has(&kk.run(&["ssh", "config", "--file", "late"]).await, 3, &["does not run"]);
+    assert_eq!("Host db\n", read("late"));
 }
