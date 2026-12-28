@@ -137,19 +137,33 @@ pub fn folder_name(e: &AccessEvent) -> &str {
     e.folder.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().filter(|name| !name.is_empty()).unwrap_or(&e.folder)
 }
 
-/// The question about a signature, and what the owner should know about it.
-pub fn asks_to_sign(signs: &Signs) -> (String, Option<String>) {
-    match signs {
-        Signs::Login { user, host_key, .. } if host_key.is_empty() => {
-            (format!("Log in as {user}?"), Some("The program did not say to which server. It is an older ssh, or somebody on another computer asks through 'ssh -A'. Allow it only if you log in right now.".into()))
+/// Such as a shell: nobody can see who is behind it.
+pub fn go_between(app: &str) -> String {
+    format!("{} runs other programs, and KeyKnock can not see which one asks. A permission holds for all of them.", app_name(app))
+}
+
+/// The question about a signature.
+pub struct AskedSignature {
+    pub wants: &'static str,
+    /// The name of the field, and what stands in it.
+    pub name: &'static str,
+    pub what: String,
+    /// What the owner should know about it.
+    pub note: Option<String>,
+}
+
+pub fn asks_to_sign(signs: &Signs) -> AskedSignature {
+    let (what, note) = match signs {
+        Signs::Login { host_key, .. } if host_key.is_empty() => {
+            ("not told".into(), Some("The program did not say to which server. It is an older ssh, or somebody on another computer asks through 'ssh -A'. Allow it only if you log in right now.".into()))
         }
-        Signs::Login { user, host_key, host } if host.is_empty() => {
-            (format!("Log in as {user}?"), Some(format!("Your known_hosts has no name for this server. Its key is {host_key}.")))
-        }
-        Signs::Login { user, host, .. } => (format!("Log in to {host} as {user}?"), None),
-        Signs::File { namespace } if namespace == "git" => ("Sign a commit or a tag of git?".into(), Some("KeyKnock can not see which one.".into())),
-        Signs::File { namespace } => (format!("Sign something for \"{namespace}\"?"), Some("KeyKnock can not see what it is.".into())),
-    }
+        Signs::Login { host_key, host, .. } if host.is_empty() => ("unknown".into(), Some(format!("Your known_hosts has no name for this server. Its key is {host_key}."))),
+        Signs::Login { host, .. } => (host.clone(), None),
+        Signs::File { namespace } if namespace == "git" => ("a commit or a tag of git".into(), Some("KeyKnock can not see which one.".into())),
+        Signs::File { namespace } => (format!("something for \"{namespace}\""), Some("KeyKnock can not see what it is.".into())),
+    };
+    let (wants, name) = if matches!(signs, Signs::Login { .. }) { ("log in to a server", "Server") } else { ("sign with your SSH key", "What") };
+    AskedSignature { wants, name, what, note }
 }
 
 #[cfg(test)]

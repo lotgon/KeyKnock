@@ -148,12 +148,16 @@ fn finds_its_icon_in_the_list_of_windows() {
 #[test]
 fn a_question_takes_one_answer() {
     let (mut screen, mut answer) = ask("claude.exe", &["acme/jira"], false, 60);
-    assert!(screen.has("claude.exe") && screen.has("Read acme/jira?") && screen.has("It says:") && screen.has("tests"));
+    assert!(screen.has("claude.exe") && screen.has("claude.exe wants to read a secret") && screen.has("acme/jira") && screen.has("tests") && screen.has("in its own words"));
     assert!(screen.has("Jira of Acme, read only"));
     assert!(!screen.has("acme/* for") && !screen.has("Started by"));
     assert!(!screen.has("only its name"));
     let fake = if cfg!(windows) { r"C:\temp\claude.exe (signed by Example)" } else { "/tmp/claude.exe (signed by Example)" };
     assert!(ask(fake, &["acme/jira"], false, 60).0.has("only its name, not a signature"));
+    let (reply, _answer) = Reply::new();
+    let silent = AccessEvent { why: String::new(), folder: "C:/work/shop".into(), ..event("claude.exe") };
+    let silent = Screen::new(Ask::new(ReadQuestion { event: silent, records: vec!["acme/jira".into()], about: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply }, 0));
+    assert!(silent.has("no reason given") && !silent.has("in its own words") && silent.has("says it works in shop"));
     // it has just come up: the click was meant for what lay under it
     screen.press("Always allow");
     assert_eq!((true, Err(TryRecvError::Empty)), (screen.is_open(), answer.try_recv()));
@@ -184,13 +188,13 @@ fn a_stray_key_says_no() {
 #[test]
 fn a_question_offers_only_what_can_hold() {
     let (screen, _answer) = ask("claude.exe", &["acme/jira", "acme/gitlab"], true, 60);
-    assert!(screen.has("Read 2 secrets?") && screen.has("acme/gitlab") && screen.has("Jira of Acme, read only") && screen.has("For 1 hour") && screen.has("acme/* for 1 hour"));
+    assert!(screen.has("wants to read 2 secrets") && screen.has("acme/gitlab") && screen.has("Jira of Acme, read only") && screen.has("For 1 hour") && screen.has("acme/* for 1 hour"));
     assert!(!screen.has("Always allow"));
     // of a server this would be all there is
     let (reply, _answer) = Reply::new();
     let question = ReadQuestion { event: event("claude.exe"), records: vec!["acme/jira on the server acme".into()], about: Default::default(), on_server: true, every_time: true, may_remember: true, waits: Waits::default(), reply };
     let screen = Screen::new(Ask::new(question, 60));
-    assert!(screen.has("Read acme/jira on the server acme?") && screen.has("For 1 hour") && !screen.has("/* for 1 hour"));
+    assert!(screen.has("acme/jira on the server acme") && screen.has("For 1 hour") && !screen.has("/* for 1 hour"));
     let (screen, _answer) = ask("claude.exe", &["acme/jira", "web/gitlab"], true, 60);
     assert!(!screen.has("/* for 1 hour"));
     let (screen, _answer) = ask("", &["acme/jira"], false, 60);
@@ -209,15 +213,16 @@ fn ask_to_sign(signs: Signs) -> Screen {
 fn a_login_shows_the_user_and_the_server() {
     let login = |host_key: &str, host: &str| ask_to_sign(Signs::Login { user: "deploy".into(), host_key: host_key.into(), host: host.into() });
     let mut screen = login("SHA256:made-up", "web.example.com");
-    assert!(screen.has("Log in to web.example.com as deploy?") && screen.has("With the key acme/web-ssh.") && screen.has("The web server") && screen.has("Always allow"));
-    assert!(!screen.has("acme/* for 1 hour") && !screen.has("It gives no reason") && !screen.has("made-up"));
+    assert!(screen.has("wants to log in to a server") && screen.has("web.example.com") && screen.has("as the user deploy") && screen.has("acme/web-ssh") && screen.has("The web server") && screen.has("Always allow"));
+    assert!(!screen.has("acme/* for 1 hour") && !screen.has("no reason given") && !screen.has("made-up"));
     screen.press("Details");
     assert!(screen.has("SHA256:made-up") && screen.has("this key, this user and this server only"));
     let screen = login("SHA256:made-up", "");
-    assert!(screen.has("Log in as deploy?") && screen.has("Its key is SHA256:made-up") && screen.has("Always allow"));
+    assert!(screen.has("unknown") && screen.has("as the user deploy") && screen.has("Its key is SHA256:made-up") && screen.has("Always allow"));
     let screen = login("", "");
     assert!(screen.has("did not say to which server") && screen.has("Allow once") && !screen.has("1 hour") && !screen.has("Always allow"));
-    assert!(ask_to_sign(Signs::File { namespace: "git".into() }).has("Sign a commit or a tag of git?"));
+    assert!(ask_to_sign(Signs::File { namespace: "git".into() }).has("a commit or a tag of git"));
+    assert!(ask_to_sign(Signs::File { namespace: "file".into() }).has("something for \"file\""));
 }
 
 #[test]
@@ -230,7 +235,7 @@ fn a_warning_is_in_sight_without_the_details() {
     };
     let screen = question(true);
     assert!(screen.has("can not see which one asks. A permission holds for all of them") && !screen.has("Started by"));
-    assert!(!question(false).has("can not see which one asks"));
+    assert!(!question(false).has("can not see which one asks") && !question(false).has("says it works in"));
 }
 
 #[test]
@@ -255,7 +260,7 @@ fn a_change_shows_every_line() {
         let (reply, mut answer) = Reply::new();
         let lines = vec![line("New record", "acme/jira", false), line("Stop asking", "*/prod-*", true)];
         let mut screen = Screen::new(AskChange::new(ChangeQuestion { event: event("kk.exe"), lines, waits: Waits::default(), reply }, 60));
-        assert!(screen.has("Allow these 2 changes?") && screen.has("*/prod-*") && screen.has("The red, bold lines weaken"));
+        assert!(screen.has("kk.exe wants to make 2 changes") && screen.has("tests") && screen.has("in its own words") && screen.has("*/prod-*") && screen.has("The red, bold lines weaken"));
         std::thread::sleep(A_WHILE);
         screen.steps();
         screen.press(button);
@@ -289,7 +294,7 @@ fn ask_token(kind: TokenKind) -> Token {
 #[test]
 fn a_new_token_is_named_by_the_owner_and_never_shown() {
     let Token { mut screen, mut answer, stage, stop } = ask_token(TokenKind::Claude);
-    assert!(screen.has("Make a new Claude token?") && screen.has("Description: Reviews of pull requests") && screen.has("GitHub secret CLAUDE_TOKEN of acme/shop, in place of the one there"));
+    assert!(screen.has("wants to make a new Claude token") && screen.has("Reviews of pull requests") && screen.has("GitHub secret CLAUDE_TOKEN of acme/shop") && screen.has("in place of the one there"));
     assert!(!screen.has("knows no signature"));
     screen.press("Details");
     assert!(screen.has("Copied by") && screen.has("gh.exe (signed by Example)") && screen.has("Made by"));
@@ -308,7 +313,7 @@ fn a_new_token_is_named_by_the_owner_and_never_shown() {
     assert!(screen.has("It is saved as jira."));
     screen.fill(FROM, " claude ");
     screen.fill("Name", "old");
-    assert!(screen.has("There is a record claude/old already") && screen.has("Description, if it has none: Reviews of pull requests"));
+    assert!(screen.has("There is a record claude/old already") && screen.has("only if the record has no description"));
     screen.press("Create");
     assert_eq!("claude/old", answer.try_recv().unwrap().unwrap().record);
     stage.send_replace(Stage::Browser);
@@ -360,7 +365,7 @@ fn a_new_token_can_be_stopped() {
 fn a_pasted_token_does_not_show() {
     let Token { mut screen, mut answer, stage: _stage, .. } = ask_token(TokenKind::Codex);
     assert!(screen.has("gh.exe gets the token, and KeyKnock knows no signature"));
-    assert!(screen.has("Save a new Codex token?") && screen.has("Open the page where it is made"));
+    assert!(screen.has("wants to save a new Codex token") && screen.has("Open the page where it is made"));
     screen.press("Save");
     assert!(screen.has("Paste the token first.") && screen.is_open());
     let field = |screen: &mut Screen, text: &str| {
@@ -704,6 +709,7 @@ async fn a_line_of_the_history_tells_all_that_is_known() {
     screen.press("Take back");
     assert!(!screen.is_open() && matches!(messages.try_recv(), Ok(Msg::TakeBack(e)) if *e == read));
 
+    assert!(!open(&read, 1, true).has("can not see which one asks") && open(&AccessEvent { go_between: true, ..read.clone() }, 1, true).has("can not see which one asks"));
     let mut screen = open(&AccessEvent { kind: AccessKind::Denied, always: false, ..read }, 1, false);
     assert!(screen.has("DENIED") && !screen.has("times") && !screen.has("did not ask") && !screen.has("Take back"));
     screen.press("Close");

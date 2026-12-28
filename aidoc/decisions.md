@@ -61,6 +61,7 @@ Do not reopen these without a new fact. When a decision changes, edit the line a
 | KeyKnock passes on to the agent of before what it has no key for; it does not take the place of that agent | 2026-12-27, the first trial on the owner's PC: his RSA key was open only in the ssh-agent of Windows, and after `kk ssh config` GitHub and other servers refused him. Taking over the standard pipe would lose the same keys, needs an administrator, and Git Bash does not use it; perhaps later as an option, for programs that do not read `~/.ssh/config` |
 | `kk ssh config` writes `~/.ssh/config` itself, without a question window | Owner, 2026-12-28: he and any of his programs can edit that file anyway, so the window protected nothing, and it was hard to understand. What protects a key is the question at the login. 0.3.0 and 0.3.1 still ask |
 | SSH keys and secrets have windows of their own; both stay in the same OpenBao mount | Owner, 2026-12-28: they are different things, shown differently, and more will differ. A program gets a secret, but never a key. Storing them apart can come when there is a reason |
+| A question is shown as named fields: what, who, why | Owner, 2026-12-28: in sentences it was hard to see who asks, for what and where. What the program says itself is marked as that |
 
 ## Changed on 2026-12-21 (done in issue 12)
 
