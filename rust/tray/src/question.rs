@@ -147,7 +147,7 @@ fn why(ui: &mut Ui, e: &AccessEvent) {
         if e.why.is_empty() {
             ui.label(RichText::new("no reason given").weak());
         } else {
-            ui.add(egui::Label::new(&e.why).wrap());
+            look::quote(ui, &e.why);
             look::hint(ui, "in its own words, KeyKnock can not check it");
         }
     });

@@ -82,7 +82,7 @@ KeyKnock starts `bao.exe` itself, listens on `127.0.0.1` only, and keeps everyth
   for secrets, least rights per project, and a trace of every read through the front door.
 - It cannot control what a program does with a secret after it got it. Give each project only what
   it needs.
-- The "why" in the question window is what the asking program says. Who asks and for which secret
+- The "why" in the question window, and the folder after "says it works in", are what the asking program says. Who asks and for which secret
   is what KeyKnock finds out itself.
 - Output masking is a courtesy, not a guarantee. It hides the value, also as base64, hex, in a URL and in JSON, but not a part of it, not one that is turned
   round or encrypted, and not what the program writes into files or sends away.

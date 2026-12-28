@@ -218,10 +218,11 @@ fn a_login_shows_the_user_and_the_server() {
     screen.press("Details");
     assert!(screen.has("SHA256:made-up") && screen.has("this key, this user and this server only"));
     let screen = login("SHA256:made-up", "");
-    assert!(screen.has("as the user deploy") && screen.has("Its key is SHA256:made-up") && screen.has("Always allow"));
+    assert!(screen.has("unknown") && screen.has("as the user deploy") && screen.has("Its key is SHA256:made-up") && screen.has("Always allow"));
     let screen = login("", "");
     assert!(screen.has("did not say to which server") && screen.has("Allow once") && !screen.has("1 hour") && !screen.has("Always allow"));
     assert!(ask_to_sign(Signs::File { namespace: "git".into() }).has("a commit or a tag of git"));
+    assert!(ask_to_sign(Signs::File { namespace: "file".into() }).has("something for \"file\""));
 }
 
 #[test]
@@ -259,7 +260,7 @@ fn a_change_shows_every_line() {
         let (reply, mut answer) = Reply::new();
         let lines = vec![line("New record", "acme/jira", false), line("Stop asking", "*/prod-*", true)];
         let mut screen = Screen::new(AskChange::new(ChangeQuestion { event: event("kk.exe"), lines, waits: Waits::default(), reply }, 60));
-        assert!(screen.has("kk.exe wants to make 2 changes") && screen.has("*/prod-*") && screen.has("The red, bold lines weaken"));
+        assert!(screen.has("kk.exe wants to make 2 changes") && screen.has("tests") && screen.has("in its own words") && screen.has("*/prod-*") && screen.has("The red, bold lines weaken"));
         std::thread::sleep(A_WHILE);
         screen.steps();
         screen.press(button);
