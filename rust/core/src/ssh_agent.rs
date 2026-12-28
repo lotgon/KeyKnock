@@ -45,7 +45,7 @@ impl DataFolder {
     }
 
     /// The agent that ssh would ask without KeyKnock.
-    pub(crate) fn other_ssh_agent(&self, settings: &Settings) -> Option<PathBuf> {
+    pub fn other_ssh_agent(&self, settings: &Settings) -> Option<PathBuf> {
         let usual = || if cfg!(windows) { Some(r"\\.\pipe\openssh-ssh-agent".into()) } else { std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from) };
         let other = settings.other_ssh_agent.clone().or_else(usual).filter(|other| !other.as_os_str().is_empty())?;
         // never itself. On Windows nothing is looked up: that would already open the pipe
@@ -69,9 +69,6 @@ impl DataFolder {
     /// Leads ssh to KeyKnock, with lines at the beginning of this settings file of ssh. Nobody is asked: every program of this user can
     /// write that file anyway, and it gives nobody a key. Returns the lines, none when they were there already.
     pub fn lead_ssh_here(&self, file: &Path) -> Result<Vec<String>> {
-        if !self.is_set_up() {
-            return Err(Error::State("KeyKnock is not set up yet, so ssh can not ask it".into()));
-        }
         let before = read_config(file)?;
         let lines = self.ssh_config(&self.load_settings()?);
         let text = with_lines(&before, &lines);

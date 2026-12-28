@@ -695,7 +695,7 @@ async fn an_ssh_key_is_stored_and_ssh_is_led_to_keyknock() {
     store.owner.changes.lock().unwrap().clear();
     let agent = store.data.ssh_agent(&store.settings);
     let line = format!("IdentityAgent \"{agent}\"");
-    has(&kk.run(&["ssh", "config", "--file", "config"]).await, 0, &["ssh asks KeyKnock now", &line, "config.before-keyknock"]);
+    has(&kk.run(&["ssh", "config", "--file", "config"]).await, 0, &["ssh asks KeyKnock now", &line, "config.before-keyknock", "ssh asks no other agent now"]);
     let read = |name: &str| std::fs::read_to_string(kk.folder.join(name)).unwrap();
     let text = read("config");
     assert!(text.starts_with("# KeyKnock") && text.contains(&agent) && text.ends_with("\n\nHost web\n  User deploy\n"), "{text}");
@@ -713,4 +713,9 @@ async fn an_ssh_key_is_stored_and_ssh_is_led_to_keyknock() {
     assert!(read("new/config").contains(&agent) && !kk.folder.join("new/config.before-keyknock").exists());
     assert!(store.owner.changes.lock().unwrap().is_empty(), "nobody is asked about this file");
     host.stop().await;
+
+    // a closed KeyKnock would answer no ssh
+    kk.file("late", "Host db\n");
+    has(&kk.run(&["ssh", "config", "--file", "late"]).await, 3, &["does not run"]);
+    assert_eq!("Host db\n", read("late"));
 }
