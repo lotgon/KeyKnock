@@ -3,7 +3,7 @@
 use crate::link::{Link, Msg};
 use crate::texts::{self, Tone};
 use crate::{look, windows};
-use eframe::egui::{self, Align, Button, Color32, Event, FontId, Frame, Label, Layout, RichText, Sense, Ui, Vec2, ViewportId, text::LayoutJob};
+use eframe::egui::{self, Align, Button, Color32, CursorIcon, Event, FontId, Frame, Label, Layout, RichText, Sense, Ui, Vec2, ViewportId, text::LayoutJob};
 use keyknock_core::AccessEvent;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -42,6 +42,8 @@ impl Row {
 #[derive(Debug, PartialEq)]
 enum Click {
     Close,
+    /// Of the line, and how often it came.
+    Details(Box<AccessEvent>, u32),
     History(String),
     TakeBack(Box<AccessEvent>),
 }
@@ -120,11 +122,19 @@ impl Rows {
         let mut click = all.clicked().then_some(Click::Close);
         Frame::new().inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            for row in &self.all {
+            for (i, row) in self.all.iter().enumerate() {
                 ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), row.height()), Layout::top_down(Align::Min), |ui| {
                     ui.set_min_height(ui.available_height());
                     match &row.what {
-                        What::Event(e, count, is_covered) => click = event(ui, e, *count, *is_covered).or(click.take()),
+                        What::Event(e, count, is_covered) => {
+                            // under the buttons, as they come later
+                            let line = ui.interact(ui.max_rect(), ui.scope_id().with(("line", i)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+                            if line.hovered() {
+                                ui.painter().rect_filled(line.rect.expand2(Vec2::new(6.0, 0.0)), 4.0, Color32::from_white_alpha(14));
+                            }
+                            let on_line = line.clicked().then(|| Click::Details(e.clone(), *count));
+                            click = event(ui, e, *count, *is_covered, i == 0).or(on_line).or(click.take());
+                        }
                         What::Note(text) => {
                             ui.label(look::bold("KeyKnock").size(15.0).color(Color32::WHITE));
                             // all of it is in the log
@@ -144,13 +154,16 @@ impl Rows {
     }
 }
 
-fn event(ui: &mut Ui, e: &AccessEvent, count: u32, is_covered: bool) -> Option<Click> {
-    let name = &if e.secret.is_empty() { e.who.clone() } else { e.what() };
+fn event(ui: &mut Ui, e: &AccessEvent, count: u32, is_covered: bool, is_first: bool) -> Option<Click> {
+    let name = &texts::subject(e);
     let mut click = None;
     ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 22.0), Layout::right_to_left(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.spacing_mut().button_padding = Vec2::new(8.0, 1.0);
         let mut button = |text: &str| ui.add(Button::new(RichText::new(text).size(12.0)).min_size(Vec2::new(0.0, 20.0))).clicked();
+        if is_first && button("×") {
+            click = Some(Click::Close);
+        }
         if button("History") {
             click = Some(Click::History(name.trim_end_matches('*').into())); // "acme/*" was allowed for an hour
         }
@@ -223,6 +236,7 @@ impl Corner {
             rows.all.clear();
             match click {
                 Click::Close => ui.ctx().request_repaint_of(ViewportId::ROOT),
+                Click::Details(e, count) => link.send(Msg::Details(e, count)),
                 Click::History(filter) => link.send(Msg::History(filter)),
                 Click::TakeBack(e) => link.send(Msg::TakeBack(e)),
             }
@@ -304,8 +318,20 @@ mod tests {
         screen.get_all_by_label("History").nth(1).unwrap().click();
         screen.run_steps(4);
         assert_eq!(Some(Click::History("acme/mail".into())), screen.state_mut().1.take());
-        // anywhere else: away with it
-        screen.get_by_label("acme/jira").click();
+        // a line opens what is known about it
+        screen.get_by_label("acme/mail").click();
+        screen.run_steps(4);
+        assert!(matches!(screen.state_mut().1.take(), Some(Click::Details(e, 2)) if e.secret == "acme/mail"));
+        // away with it: one button for all lines
+        screen.get_by_label("×").click();
+        screen.run_steps(4);
+        assert_eq!(Some(Click::Close), screen.state_mut().1.take());
+        let edge = screen.get_by_label("acme/jira").rect().left_center() - Vec2::new(8.0, 0.0); // beside the lines
+        for pressed in [true, false] {
+            screen.event(Event::PointerMoved(edge));
+            screen.event(Event::PointerButton { pos: edge, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+            screen.run_steps(2);
+        }
         screen.run_steps(4);
         assert_eq!(Some(Click::Close), screen.state_mut().1.take());
     }

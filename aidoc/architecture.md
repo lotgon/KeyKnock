@@ -288,7 +288,7 @@ A copy with `unins000.exe` beside it is an installed one: it starts with Windows
 | **`rust/kk/src/`** | `main.rs` the commands, `child.rs` the program that gets the secrets, `import.rs`, `typed.rs` hidden input |
 | **`rust/tray/src/`** | the program `KeyKnock.exe` |
 | `main.rs`, `windows.rs`, `link.rs` | the program and its menu; the open windows; the way between windows and background |
-| `question.rs`, `corner.rs`, `history.rs`, `secrets.rs` | the questions (`Ask`, `AskChange`, `AskToken`); the corner window; the history; the list of secrets |
+| `question.rs`, `corner.rs`, `details.rs`, `history.rs`, `secrets.rs` | the questions (`Ask`, `AskChange`, `AskToken`); the corner window; all about one line of it; the history; the list of secrets |
 | `setup.rs`, `settings.rs`, `servers_page.rs`, `phrase_pages.rs` | the first setup and a store that does not open; the settings and their pages |
 | `quiet.rs`, `system.rs`, `icon.rs`, `look.rs`, `texts.rs` | do not disturb; calls of the desktop (autostart, taskbar, full screen); the icon; the look; words for programs and events |
 | `rust/*/tests`, `rust/tray/src/tests.rs` | tests; those that need a real OpenBao use `KEYKNOCK_BAO` |
@@ -335,5 +335,7 @@ The details and why they are so: [rust.md](rust.md), "Tray and windows".
   `.pub` files; private files are never opened, `Include` and `Match` are not followed), and those that KeyKnock has signed a login for. Per server: login, last signature, programs that need no question.
   With hashed names in `known_hosts` a login can not be matched to its server in the settings: it gets a line of its own with the fingerprint.
   Keys that are only files are listed too (those in the settings, and all in `~/.ssh` with a `.pub` file), and a stored key says when its file is still there.
+- **Details window** (owner, 2026-12-28): a click on a line of the corner window or of the history shows all that is known about it: program, started by, account, server key, what the program
+  says (for, in, why), and whether the owner was asked. Buttons: "History", "Take back" while a permission covers it. The corner window closes with it, or with its "×" (before, a click anywhere only closed it).
 - **History window**: newest first, with a filter.
 - All texts are in English. There is no localization.

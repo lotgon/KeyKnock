@@ -18,6 +18,8 @@ pub enum Msg {
     Menu(Menu),
     /// The history, only the lines with this text.
     History(String),
+    /// All about one line of the history, and how often it came.
+    Details(Box<AccessEvent>, u32),
     /// The next read like this one asks again.
     TakeBack(Box<AccessEvent>),
     /// OpenBao has ended, KeyKnock may end too.

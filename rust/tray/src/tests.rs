@@ -3,6 +3,7 @@
 #[path = "../../core/tests/common/mod.rs"]
 mod common;
 
+use crate::details::EventWindow;
 use crate::history::HistoryWindow;
 use crate::link::{Link, Menu, Msg};
 use crate::phrase_pages::{PhrasePages, Step};
@@ -663,7 +664,8 @@ async fn the_history_can_be_filtered() {
     host.history.add(&AccessEvent { secret: "web/gitlab".into(), kind: AccessKind::Denied, ..event("node.exe") }).unwrap();
     let news = Arc::new(AtomicU64::new(0));
     let wanted = Arc::new(Mutex::new(None));
-    let mut screen = Screen::new(HistoryWindow::new(host.clone(), news.clone(), wanted.clone()));
+    let (link, messages) = Link::new(egui::Context::default(), tokio::runtime::Handle::current());
+    let mut screen = Screen::new(HistoryWindow::new(link, host.clone(), news.clone(), wanted.clone()));
     assert!(screen.has("claude.exe") && screen.has("node.exe") && screen.has("DENIED"));
     screen.0.get_by_role(egui::Role::TextInput).focus();
     screen.0.run_steps(2);
@@ -679,7 +681,30 @@ async fn the_history_can_be_filtered() {
     *wanted.lock().unwrap() = Some("web/gitlab".into());
     screen.steps();
     assert!(screen.has("node.exe") && !screen.has("curl.exe"));
+    screen.0.get_by_label("web/gitlab").click();
+    screen.steps();
+    assert!(matches!(messages.try_recv(), Ok(Msg::Details(e, 1)) if e.secret == "web/gitlab" && e.kind == AccessKind::Denied));
     host.stop().await;
+}
+
+#[tokio::test]
+async fn a_line_of_the_history_tells_all_that_is_known() {
+    let (link, messages) = Link::new(egui::Context::default(), tokio::runtime::Handle::current());
+    let read = AccessEvent { kind: AccessKind::Read, always: true, folder: "C:/work/shop".into(), program: "node".into(), why: "deploy the shop".into(), ..event("claude.exe (signed by Example)") };
+    let open = |e: &AccessEvent, count, is_covered| Screen::new(EventWindow::new(link.clone(), e.clone(), count, is_covered));
+    let mut screen = open(&read, 3, true);
+    for text in ["acme/jira", "read, always allowed, 3 times", "did not ask", "Last time", "claude.exe (signed by Example)", "bash < claude", "C:/work/shop", "deploy the shop"] {
+        assert!(screen.has(text), "{text}");
+    }
+    screen.press("History");
+    assert!(screen.is_open() && matches!(messages.try_recv(), Ok(Msg::History(filter)) if filter == "acme/jira"));
+    screen.press("Take back");
+    assert!(!screen.is_open() && matches!(messages.try_recv(), Ok(Msg::TakeBack(e)) if *e == read));
+
+    let mut screen = open(&AccessEvent { kind: AccessKind::Denied, always: false, ..read }, 1, false);
+    assert!(screen.has("DENIED") && !screen.has("times") && !screen.has("did not ask") && !screen.has("Take back"));
+    screen.press("Close");
+    assert!(!screen.is_open());
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -2,6 +2,7 @@
 #![windows_subsystem = "windows"]
 
 mod corner;
+mod details;
 mod history;
 mod icon;
 mod link;
@@ -268,7 +269,7 @@ impl App {
                 self.windows.repaint(&self.link.ctx, Kind::Settings);
                 // the question has its own window, and "allowed" is followed by the read itself
                 if !matches!(e.kind, AccessKind::Ask | AccessKind::AskChange | AccessKind::Allowed | AccessKind::AllowedByGrant | AccessKind::Backup) && !self.quiet.is_on() {
-                    let is_covered = e.kind == AccessKind::Read && self.host.as_ref().is_some_and(|host| host.is_covered(&e));
+                    let is_covered = self.is_covered(&e);
                     self.corner.event(e, is_covered);
                 }
             }
@@ -289,6 +290,13 @@ impl App {
                 self.menu(Menu::History);
                 self.windows.repaint(&self.link.ctx, Kind::History);
             }
+            Msg::Details(e, count) => {
+                let (ctx, link) = (self.link.ctx.clone(), self.link.clone());
+                let is_covered = self.is_covered(&e);
+                self.windows.forget(Kind::Event); // another line may be in it
+                self.windows.show(&ctx, Kind::Event, "KeyKnock: details", [560.0, 320.0], || Box::new(details::EventWindow::new(link, *e, count, is_covered)));
+                ctx.send_viewport_cmd_to(windows::id(Kind::Event), ViewportCommand::Focus);
+            }
             Msg::TakeBack(e) => {
                 if let Some(host) = self.host.clone() {
                     let link = self.link.clone();
@@ -307,6 +315,11 @@ impl App {
                 self.link.ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
             }
         }
+    }
+
+    /// A permission lets a read like this pass without a question.
+    fn is_covered(&self, e: &AccessEvent) -> bool {
+        e.kind == AccessKind::Read && self.host.as_ref().is_some_and(|host| host.is_covered(e))
     }
 
     fn miss(&mut self, about: String) {
@@ -348,8 +361,8 @@ impl App {
             }
             Menu::History => {
                 if let Some(host) = self.host.clone() {
-                    let (news, filter) = (self.news.clone(), self.filter.clone());
-                    self.windows.show(&ctx, Kind::History, "KeyKnock: history", [1200.0, 600.0], || Box::new(history::HistoryWindow::new(host, news, filter)));
+                    let (link, news, filter) = (self.link.clone(), self.news.clone(), self.filter.clone());
+                    self.windows.show(&ctx, Kind::History, "KeyKnock: history", [1200.0, 600.0], || Box::new(history::HistoryWindow::new(link, host, news, filter)));
                 }
             }
             Menu::Permissions => {

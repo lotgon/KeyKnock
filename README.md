@@ -9,7 +9,7 @@
 KeyKnock is a small Windows tray app on top of [OpenBao](https://openbao.org), the open source secret store.
 OpenBao keeps the secrets and checks the rights. KeyKnock makes every access visible on your own computer:
 
-- **A small window in the corner** for every read: which secret, which program, from which folder, when.
+- **A small window in the corner** for every read: which secret, which program, from which folder, when. A click on a line shows all that is known about it.
 - **A question window** when a program reads a secret for the first time: Deny, Allow once, for 1 hour, or always.
   A permission is for one program and one secret, and you can take it back. Secrets you mark as important ask every time.
 - **Who really asks:** KeyKnock looks up the process, its parents and its signature (`kk < bash < claude.exe`,
