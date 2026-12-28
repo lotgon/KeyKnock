@@ -9,7 +9,7 @@ use eframe::egui::{self, RichText, ScrollArea, TextEdit, Ui};
 use egui_extras::{Column, TableBuilder};
 use keyknock_core::{AccessEvent, Host, Overview, Permission, RecordInfo, RecordView, SshKeyView, SshServer, matches};
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
 use std::time::{Duration, Instant};
 
@@ -21,6 +21,8 @@ const PAUSE_AFTER_PROBLEM: Duration = Duration::from_secs(10);
 pub struct SecretsWindow {
     link: Link,
     host: Arc<Host>,
+    /// The home folder of this user: its .ssh tells the servers of the SSH keys.
+    home: PathBuf,
     /// Counts the new lines of the history.
     news: Arc<AtomicU64>,
     /// The news that are in `all`.
@@ -38,8 +40,8 @@ pub struct SecretsWindow {
 }
 
 impl SecretsWindow {
-    pub fn new(link: Link, host: Arc<Host>, news: Arc<AtomicU64>) -> SecretsWindow {
-        SecretsWindow { link, host, news, seen: None, looked: None, all: None, ssh: false, filter: String::new(), unused: false, chosen: None, work: Work::default() }
+    pub fn new(link: Link, host: Arc<Host>, home: PathBuf, news: Arc<AtomicU64>) -> SecretsWindow {
+        SecretsWindow { link, host, home, news, seen: None, looked: None, all: None, ssh: false, filter: String::new(), unused: false, chosen: None, work: Work::default() }
     }
 
     fn look_again(&mut self, ui: &Ui) {
@@ -52,8 +54,8 @@ impl SecretsWindow {
             return ui.ctx().request_repaint_after(wait);
         }
         self.looked = Some(Instant::now());
-        let host = self.host.clone();
-        self.work.start(&self.link, ui, "", async move { host.overview().await }, move |w, all| (w.all, w.seen) = (Some(all), Some(news)));
+        let (host, home) = (self.host.clone(), self.home.clone());
+        self.work.start(&self.link, ui, "", async move { host.overview(&home).await }, move |w, all| (w.all, w.seen) = (Some(all), Some(news)));
     }
 
     fn list(&mut self, ui: &mut Ui, all: &Overview, permissions: &[Permission]) {
@@ -140,7 +142,7 @@ impl SecretsWindow {
         ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             let mut is_empty = true;
             for (i, key) in all.ssh_keys.iter().enumerate() {
-                let name = format!("{}\n{}\n{}", key_name(key), key.about, key.fingerprint).to_lowercase();
+                let name = format!("{}\n{}\n{}", self.key_name(key), key.about, key.fingerprint).to_lowercase();
                 let servers: Vec<_> = key.servers.iter().filter(|s| has_all(format!("{name}\n{}\n{}", s.name, s.login).to_lowercase())).collect();
                 if servers.is_empty() && !has_all(name) {
                     continue;
@@ -160,17 +162,18 @@ impl SecretsWindow {
             if is_empty {
                 ui.label(RichText::new("None like that.").weak());
             }
-            look::hint(ui, "The servers are those in ~/.ssh/config, and those where KeyKnock has logged in.");
+            look::hint(ui, "The servers are those in ~/.ssh/config, and those that KeyKnock has signed a login for.");
         });
     }
 
     fn ssh_key(&self, ui: &mut Ui, key: &SshKeyView) {
         ui.horizontal(|ui| {
-            ui.label(look::bold(key_name(key))).on_hover_text(&key.fingerprint);
+            ui.label(look::bold(self.key_name(key))).on_hover_text(&key.fingerprint);
             match &key.record {
                 Some(record) => if ui.link("History").clicked() {
                     self.link.send(Msg::History(record.clone()));
                 },
+                None if key.fingerprint.is_empty() => look::notable(ui, "only a file, and without its .pub file nobody can tell which key it is"),
                 None => look::notable(ui, "only a file, KeyKnock does not ask about it"),
             }
         });
@@ -178,7 +181,7 @@ impl SecretsWindow {
             ui.label(&key.about);
         }
         if key.record.is_some() && !key.files.is_empty() {
-            look::notable(ui, format!("Also still a file, which programs can use without KeyKnock: {}", key.files.iter().map(|file| short(file)).collect::<Vec<_>>().join(", ")));
+            look::notable(ui, format!("Also still a file, which programs can use without KeyKnock: {}", self.files(key)));
         }
         if let Some(time) = key.last_signature {
             look::hint(ui, format!("Signed a commit or a file last: {}", day(time)));
@@ -197,7 +200,7 @@ impl SecretsWindow {
                 }
                 ui.end_row();
             };
-            row(["Server", "Login", "Last login", "Without asking"].map(|name| RichText::new(name).weak()));
+            row(["Server", "Login", "Last used", "Without asking"].map(|name| RichText::new(name).weak()));
             for s in servers {
                 let last = match s.last_login {
                     Some(time) => RichText::new(day(time)),
@@ -213,6 +216,20 @@ impl SecretsWindow {
                 row([RichText::new(&s.name), RichText::new(&s.login).weak(), last, allowed]);
             }
         });
+    }
+
+    /// The record, or the file of a key that is not stored.
+    fn key_name(&self, key: &SshKeyView) -> String {
+        key.record.clone().unwrap_or_else(|| self.files(key))
+    }
+
+    /// "~/.ssh/id_ed25519".
+    fn files(&self, key: &SshKeyView) -> String {
+        let short = |file: &PathBuf| match file.strip_prefix(&self.home) {
+            Ok(rest) => format!("~/{}", rest.display().to_string().replace('\\', "/")),
+            Err(_) => file.display().to_string(),
+        };
+        key.files.iter().map(short).collect::<Vec<_>>().join(", ")
     }
 
     fn details(&self, ui: &mut Ui, r: &RecordView, since: Option<DateTime<FixedOffset>>, permissions: &[Permission]) {
@@ -276,19 +293,6 @@ enum Row<'a> {
     Company(String),
     /// With its company.
     Record(&'a RecordView, String),
-}
-
-/// The record, or the file of a key that is not stored.
-fn key_name(key: &SshKeyView) -> String {
-    key.record.clone().unwrap_or_else(|| key.files.iter().map(|file| short(file)).collect::<Vec<_>>().join(", "))
-}
-
-/// "~/.ssh/id_ed25519".
-fn short(file: &Path) -> String {
-    match std::env::home_dir().and_then(|home| file.strip_prefix(home).ok().map(Path::to_owned)) {
-        Some(rest) => format!("~/{}", rest.display().to_string().replace('\\', "/")),
-        None => file.display().to_string(),
-    }
 }
 
 /// The permissions that let a read of this record pass now. An ask rule is stronger than "always", not than "for an hour".

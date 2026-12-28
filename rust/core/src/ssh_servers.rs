@@ -15,6 +15,7 @@ pub struct SshServer {
     pub login: String,
     /// The settings of ssh name this server together with this key.
     pub in_settings: bool,
+    /// The last signature for a login. Whether the server took it is not known.
     pub last_login: Option<Time>,
     /// What was signed to log in there.
     pub logins: Vec<Signs>,
@@ -25,9 +26,9 @@ pub struct SshKeyView {
     /// `None`: a key that is only a file.
     pub record: Option<String>,
     pub about: String,
-    /// "SHA256:...", or empty: the public part was not found.
+    /// "SHA256:...", or empty: there is no public file, so it may also be a stored key.
     pub fingerprint: String,
-    /// The private keys that the settings of ssh name. Of a stored key only those that are still there.
+    /// The files of its private part.
     pub files: Vec<PathBuf>,
     pub servers: Vec<SshServer>,
     /// The last file, commit or tag that was signed.
@@ -53,17 +54,33 @@ struct Place {
     files: Vec<PathBuf>,
 }
 
-/// What there is on this computer: the text of ~/.ssh/config and the public parts of the keys it names.
-pub(crate) fn of_this_user(records: &[RecordInfo], signed: Vec<Signed>) -> Vec<SshKeyView> {
-    let home = std::env::home_dir().unwrap_or_default();
-    let config = std::fs::read(home.join(".ssh").join("config")).unwrap_or_default();
+/// What the folder .ssh of this home folder tells: the settings of ssh, the private keys that are there, and their public parts.
+pub(crate) fn in_home(home: &Path, records: &[RecordInfo], signed: Vec<Signed>) -> Vec<SshKeyView> {
+    let folder = home.join(".ssh");
+    let config = std::fs::read(folder.join("config")).unwrap_or_default();
     let public = |file: &Path| {
         let mut name = file.as_os_str().to_owned();
         name.push(".pub");
         ssh::fingerprint(std::fs::read_to_string(name).unwrap_or_default().trim())
     };
-    let mut keys = keys(records, signed, &places(&String::from_utf8_lossy(&config), &home), public);
-    keys.iter_mut().filter(|k| k.record.is_some()).for_each(|k| k.files.retain(|file| file.exists()));
+    let mut keys = keys(records, signed, &places(&String::from_utf8_lossy(&config), home), public);
+    // ssh also takes some that its settings do not name, and any program can take each of them
+    let mut files: Vec<_> = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|file| file.extension().is_some_and(|end| end == "pub")).collect();
+    files.sort();
+    for file in files {
+        let (file, fingerprint) = (file.with_extension(""), public(&file.with_extension("")));
+        if fingerprint.is_empty() {
+            continue;
+        }
+        if !keys.iter().any(|k| k.fingerprint == fingerprint) {
+            keys.push(SshKeyView { fingerprint: fingerprint.clone(), ..Default::default() });
+        }
+        for key in keys.iter_mut().filter(|k| k.fingerprint == fingerprint && !k.files.contains(&file)) {
+            key.files.push(file.clone());
+        }
+    }
+    keys.iter_mut().for_each(|k| k.files.retain(|file| file.exists()));
+    keys.retain(|k| k.record.is_some() || !k.files.is_empty());
     keys
 }
 
@@ -203,6 +220,28 @@ mod tests {
         Match host web\n  User never\n\
         Host old\n  IdentityFile ~/.ssh/lost\n\
         Host * !old\n  User deploy\n";
+
+    #[test]
+    fn files_that_no_settings_name_are_keys_too() {
+        let home = std::env::temp_dir().join(format!("keyknock-ssh-{}", std::process::id()));
+        let folder = home.join(".ssh");
+        std::fs::create_dir_all(&folder).unwrap();
+        let write = |name: &str, text: &str| std::fs::write(folder.join(name), text).unwrap();
+        let public = || ssh::public_line(&PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap()).unwrap();
+        let (stored, other) = (public(), public());
+        write("config", "Host web\n  IdentityFile ~/.ssh/no-public\nHost old\n  IdentityFile ~/.ssh/lost\n");
+        for (name, public) in [("id_ed25519", &stored), ("spare.key", &other)] {
+            write(name, "made up");
+            write(&format!("{name}.pub"), &format!("{public} me@pc\n"));
+        }
+        write("no-public", "made up");
+        write("moved.pub", &public()); // the private file is gone
+        let record = RecordInfo { name: "acme/web-ssh".into(), fields: vec![], asks: false, about: String::new(), ssh_key: stored };
+        let keys = in_home(&home, &[record], vec![]);
+        std::fs::remove_dir_all(&home).unwrap();
+        let names: Vec<_> = keys.iter().map(|k| (k.record.is_some(), k.fingerprint.is_empty(), k.servers.len(), k.files.iter().map(|f| f.file_name().unwrap().to_str().unwrap()).collect::<Vec<_>>())).collect();
+        assert_eq!(vec![(true, false, 0, vec!["id_ed25519"]), (false, true, 1, vec!["no-public"]), (false, false, 0, vec!["spare.key"])], names);
+    }
 
     #[test]
     fn each_key_has_its_servers() {

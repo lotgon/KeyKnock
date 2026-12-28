@@ -5,6 +5,7 @@ use crate::ssh_servers::{self, Signed, SshKeyView};
 use crate::{AccessEvent, AccessKind, Host, RecordInfo, Result, door::Order, matches};
 use chrono::{DateTime, FixedOffset, Local, TimeDelta};
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
 type Time = DateTime<FixedOffset>;
@@ -46,13 +47,14 @@ struct Uses {
 
 impl Host {
     /// The records of our own store. It reads names and descriptions only, so nothing of it is news for the history.
-    pub async fn overview(self: &Arc<Self>) -> Result<Overview> {
+    /// `home`: the home folder of this user, for the servers of the SSH keys.
+    pub async fn overview(self: &Arc<Self>, home: &Path) -> Result<Overview> {
         let host = self.clone();
         let Uses { records: mut used, signed, since } = tokio::task::spawn_blocking(move || host.uses()).await??;
         let clients = setup::clients(&self.data)?;
         let order = Order { client: DEFAULT_CLIENT.into(), ..Order::default() };
         let records = self.records_of(&order).await?;
-        let ssh_keys = ssh_servers::of_this_user(&records, signed);
+        let ssh_keys = ssh_servers::in_home(home, &records, signed);
         let records = records.into_iter().map(|info| RecordView {
             used: used.remove(&info.name).unwrap_or_default(),
             clients: clients.iter().filter(|(client, reads)| *client != DEFAULT_CLIENT && reads.iter().any(|r| matches(r, &info.name))).map(|(client, _)| client.clone()).collect(),
