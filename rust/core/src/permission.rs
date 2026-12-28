@@ -25,7 +25,7 @@ impl PartialEq for Signs {
 
 impl Signs {
     /// "deploy@web.example.com".
-    fn what(&self) -> String {
+    pub fn what(&self) -> String {
         match self {
             Signs::Login { user, host_key, .. } if host_key.is_empty() => format!("{user}@unknown server"),
             Signs::Login { user, host_key, host } => format!("{user}@{}", if host.is_empty() { host_key } else { host }),

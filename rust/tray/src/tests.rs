@@ -9,6 +9,7 @@ use crate::link::{Link, Menu, Msg};
 use crate::phrase_pages::{PhrasePages, Step};
 use crate::question::{Ask, AskChange, AskToken};
 use crate::secrets::SecretsWindow;
+use crate::ssh_window::SshWindow;
 use crate::settings::{Page, SettingsWindow, Wanted};
 use crate::setup::{SetupWindow, UnlockWindow};
 use crate::{look, system, windows::Window};
@@ -698,6 +699,8 @@ async fn a_line_of_the_history_tells_all_that_is_known() {
     }
     screen.press("History");
     assert!(screen.is_open() && matches!(messages.try_recv(), Ok(Msg::History(filter)) if filter == "acme/jira"));
+    open(&AccessEvent { signs: Some(Signs::File { namespace: "git".into() }), ..read.clone() }, 1, false).press("History");
+    assert!(matches!(messages.try_recv(), Ok(Msg::SshUses(filter)) if filter == "acme/jira, signatures for git"));
     screen.press("Take back");
     assert!(!screen.is_open() && matches!(messages.try_recv(), Ok(Msg::TakeBack(e)) if *e == read));
 
@@ -809,44 +812,52 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     page.post("secrets/metadata/acme/web-ssh", serde_json::json!({ "custom_metadata": { "description": "Servers of the web shop", "ssh-public-key": public } })).await.unwrap();
     let signs = Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: "web.example.com".into() };
     host.history.add(&AccessEvent { signs: Some(signs), ..ago(2, "acme/web-ssh", "ssh.exe") }).unwrap();
+    host.history.add(&AccessEvent { signs: Some(Signs::File { namespace: "git".into() }), kind: AccessKind::Denied, ..ago(1, "acme/web-ssh", "git.exe") }).unwrap();
     news.fetch_add(1, Ordering::Relaxed);
-    screen.wait_for("acme/web-ssh");
-    assert_eq!(1, screen.0.get_all_by_label("SSH key").count());
+    let wanted = Arc::new(Mutex::new(None));
+    let (link, ssh_messages) = Link::new(egui::Context::default(), tokio::runtime::Handle::current());
+    let mut ssh = Screen::new(SshWindow::new(link, host.clone(), home.clone(), news.clone(), wanted.clone()));
+    ssh.0.set_size(egui::vec2(1100.0, 600.0));
+    ssh.wait_for("acme/web-ssh");
     for (file, text) in [("web", "made up"), ("web.pub", public), ("nas", "made up")] {
         std::fs::write(home.join(".ssh").join(file), text).unwrap();
     }
     let lines = all_lines(&host).len();
-    screen.0.get_by_label("SSH keys").click();
-    screen.wait_for("deploy@web.example.com"); // what was known before is shown first
-    assert!(screen.has("Servers of the web shop") && screen.has("deploy@web.example.com") && screen.has("2 days ago") && screen.has("nobody"));
-    assert!(screen.has("Also still a file, which programs can use without KeyKnock: ~/.ssh/web") && screen.has("~/.ssh/nas") && screen.has("which key it is"));
-    assert!(!screen.has("Not read in 30 days") && !screen.has("web/hosting"));
-    screen.0.get_by_label("acme/web-ssh").click();
-    screen.steps();
-    assert!(matches!(messages.try_recv(), Ok(Msg::History(filter)) if filter == "acme/web-ssh"));
-    screen.0.get_by_role(egui::Role::TextInput).focus();
-    screen.0.run_steps(2);
-    screen.0.get_by_role(egui::Role::TextInput).type_text("SHOP");
-    screen.steps();
-    assert!(screen.has("web.example.com"));
-    screen.0.get_by_role(egui::Role::TextInput).type_text("no such");
-    screen.steps();
-    assert!(!screen.has("web.example.com") && screen.has("None like that"));
-    screen.0.key_combination_modifiers(egui::Modifiers::COMMAND, &[Key::A]);
-    screen.0.run_steps(2);
-    screen.key(Key::Delete);
-    screen.0.get_by_label("Secrets").click();
-    screen.steps();
-    assert!(screen.has("acme/gitlab") && !screen.has("acme/web-ssh"));
-    screen.0.get_by_label("All").click();
-    screen.steps();
-    assert!(screen.has("acme/gitlab") && screen.has("acme/web-ssh"));
+    ssh.0.get_by_label("Keys").click();
+    ssh.wait_for("Also still a file"); // what was known before is shown first
+    assert!(ssh.has("Servers of the web shop") && ssh.has("deploy@web.example.com") && ssh.has("2 days ago") && ssh.has("nobody"));
+    assert!(ssh.has("Also still a file, which programs can use without KeyKnock: ~/.ssh/web") && ssh.has("~/.ssh/nas") && ssh.has("which key it is"));
+    assert!(!ssh.has("web/hosting"));
+    ssh.0.get_by_label("Copy the name").click();
+    assert_eq!("acme/web-ssh", ssh.copied());
+    ssh.0.get_by_role(egui::Role::TextInput).focus();
+    ssh.0.run_steps(2);
+    ssh.0.get_by_role(egui::Role::TextInput).type_text("SHOP");
+    ssh.steps();
+    assert!(ssh.has("web.example.com") && !ssh.has("~/.ssh/nas"));
+
+    // who used them: of one server, and of a key; a secret is not among them
+    ssh.0.get_by_label("web").click();
+    ssh.steps();
+    assert!(ssh.has("Used for") && ssh.has("Started by") && ssh.has("deploy@web.example.com") && ssh.has("ssh.exe") && ssh.has("bash < claude") && !ssh.has("signatures for git"));
+    ssh.0.get_by_label("deploy@web.example.com").click();
+    ssh.steps();
+    assert!(matches!(ssh_messages.try_recv(), Ok(Msg::Details(e, 1)) if e.secret == "acme/web-ssh"));
+    ssh.0.get_by_label("Keys").click();
+    ssh.steps();
+    ssh.0.get_by_label("acme/web-ssh").click();
+    ssh.steps();
+    assert!(ssh.has("deploy@web.example.com") && ssh.has("signatures for git") && ssh.has("DENIED") && !ssh.has("acme/jira"));
+    *wanted.lock().unwrap() = Some("no such".into()); // from the corner window
+    ssh.steps();
+    assert!(ssh.has("None like that") && !ssh.has("deploy@web.example.com"));
 
     // that neither, and a new record comes by itself
     assert_eq!(lines, all_lines(&host).len());
     write(&page, "acme/build-two", "fake-value").await;
     news.fetch_add(1, Ordering::Relaxed);
     screen.wait_for("acme/build-two");
+    assert!(!screen.has("web-ssh")); // the SSH keys are only in their own window
 
     // an ask rule is stronger than "always", not than "for an hour", and two permissions of one program are one program
     page.post(setup::RULES_PATH, serde_json::json!({ "data": { "patterns": ["acme/jira"] } })).await.unwrap();

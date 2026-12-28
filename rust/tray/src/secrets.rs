@@ -1,13 +1,13 @@
 //! Which secrets there are, what they are for, and who read them when. No values: those are on the OpenBao page.
-//! On a page of their own the SSH keys, each with the servers it is for.
+//! The SSH keys are not here: they have a window of their own.
 
 use crate::link::{Link, Menu, Msg, Work};
 use crate::texts::{self, Tone};
 use crate::{look, windows::Window};
 use chrono::{DateTime, FixedOffset, Local};
-use eframe::egui::{self, RichText, ScrollArea, TextEdit, Ui};
+use eframe::egui::{self, RichText, TextEdit, Ui};
 use egui_extras::{Column, TableBuilder};
-use keyknock_core::{AccessEvent, Host, Overview, Permission, RecordInfo, RecordView, SshKeyView, SshServer, matches};
+use keyknock_core::{AccessEvent, Host, Overview, Permission, RecordInfo, RecordView, matches};
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -19,20 +19,26 @@ const PAUSE: Duration = Duration::from_secs(3);
 /// It is tried again by itself, and each time is a line in the log.
 const PAUSE_AFTER_PROBLEM: Duration = Duration::from_secs(10);
 
-const COPY: &str = "Copy the name";
+pub const COPY: &str = "Copy the name";
 
-pub struct SecretsWindow {
+/// What there is, looked up again when the history has news.
+pub struct Latest {
     link: Link,
-    host: Arc<Host>,
+    pub host: Arc<Host>,
     /// The home folder of this user: its .ssh tells the servers of the SSH keys.
-    home: PathBuf,
+    pub home: PathBuf,
     /// Counts the new lines of the history.
     news: Arc<AtomicU64>,
     /// The news that are in `all`.
     seen: Option<u64>,
     looked: Option<Instant>,
-    all: Option<Overview>,
-    page: Page,
+    pub all: Option<Overview>,
+    work: Work<Latest>,
+}
+
+pub struct SecretsWindow {
+    link: Link,
+    latest: Latest,
     sort: By,
     /// The order is turned round.
     is_reversed: bool,
@@ -41,16 +47,6 @@ pub struct SecretsWindow {
     unused: bool,
     /// The name of the record on the right.
     chosen: Option<String>,
-    work: Work<SecretsWindow>,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Page {
-    All,
-    /// Without the SSH keys.
-    Secrets,
-    /// With their servers.
-    SshKeys,
 }
 
 /// The columns of the list. By name the records stand under their companies.
@@ -62,12 +58,16 @@ enum By {
     Programs,
 }
 
-impl SecretsWindow {
-    pub fn new(link: Link, host: Arc<Host>, home: PathBuf, news: Arc<AtomicU64>) -> SecretsWindow {
-        SecretsWindow { link, host, home, news, seen: None, looked: None, all: None, page: Page::All, sort: By::Name, is_reversed: false, filter: String::new(), unused: false, chosen: None, work: Work::default() }
+impl Latest {
+    pub fn new(link: Link, host: Arc<Host>, home: PathBuf, news: Arc<AtomicU64>) -> Latest {
+        Latest { link, host, home, news, seen: None, looked: None, all: None, work: Work::default() }
     }
 
-    fn look_again(&mut self, ui: &Ui) {
+    /// Call it at the start of every frame.
+    pub fn look_again(&mut self, ui: &Ui) {
+        if let Some(done) = self.work.finished() {
+            done(self);
+        }
         let news = self.news.load(Ordering::Relaxed);
         if self.seen == Some(news) || self.work.is_running() {
             return;
@@ -81,6 +81,31 @@ impl SecretsWindow {
         self.work.start(&self.link, ui, "", async move { host.overview(&home).await }, move |w, all| (w.all, w.seen) = (Some(all), Some(news)));
     }
 
+    /// To look also without news.
+    pub fn forget(&mut self) {
+        self.seen = None;
+    }
+
+    /// The window before anything is known.
+    pub fn waiting(&self, ui: &mut Ui, title: &str) {
+        look::page(ui, title, false, |ui| match &self.work.line {
+            (line, true) => look::problem(ui, line),
+            _ => _ = ui.spinner(),
+        });
+    }
+
+    pub fn problem(&self, ui: &mut Ui) {
+        if self.work.line.1 {
+            look::problem(ui, &self.work.line.0);
+        }
+    }
+}
+
+impl SecretsWindow {
+    pub fn new(link: Link, host: Arc<Host>, home: PathBuf, news: Arc<AtomicU64>) -> SecretsWindow {
+        SecretsWindow { latest: Latest::new(link.clone(), host, home, news), link, sort: By::Name, is_reversed: false, filter: String::new(), unused: false, chosen: None }
+    }
+
     fn rows<'a>(&self, all: &'a Overview, permissions: &[Permission]) -> Vec<Row<'a>> {
         let lower = self.filter.to_lowercase();
         let words: Vec<_> = lower.split_whitespace().collect();
@@ -88,7 +113,7 @@ impl SecretsWindow {
         let (in_company, alone): (Vec<_>, Vec<_>) = all.records.iter().partition(|r| company(r).is_some());
         let is_wanted = |r: &&RecordView| {
             let text = format!("{}\n{}", r.info.name, r.info.about).to_lowercase();
-            words.iter().all(|word| text.contains(word)) && (!self.unused || r.used.reads_in_month == 0) && (self.page != Page::Secrets || r.info.ssh_key.is_empty())
+            words.iter().all(|word| text.contains(word)) && (!self.unused || r.used.reads_in_month == 0) && r.info.ssh_key.is_empty()
         };
         let mut records: Vec<_> = in_company.into_iter().chain(alone).filter(is_wanted).collect();
         match self.sort {
@@ -120,7 +145,7 @@ impl SecretsWindow {
     fn list(&mut self, ui: &mut Ui, all: &Overview, permissions: &[Permission]) {
         let rows = self.rows(all, permissions);
         if rows.is_empty() {
-            ui.label(RichText::new(if all.records.is_empty() { "No secrets yet. The first one:  kk set acme/jira#password" } else { "None like that." }).weak());
+            ui.label(RichText::new(if all.records.iter().all(|r| !r.info.ssh_key.is_empty()) { "No secrets yet. The first one:  kk set acme/jira#password" } else { "None like that." }).weak());
             return;
         }
         let names = (ui.available_width() * 0.25).clamp(210.0, 360.0);
@@ -154,9 +179,6 @@ impl SecretsWindow {
                     };
                     row.col(|ui| _ = ui.horizontal(|ui| {
                         ui.add_space(14.0);
-                        if !r.info.ssh_key.is_empty() {
-                            look::key(ui, "SSH key");
-                        }
                         let short = name.strip_prefix(&format!("{company}/")).unwrap_or(name);
                         let label = look::one_line(ui, short).interact(egui::Sense::click());
                         label.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
@@ -199,117 +221,6 @@ impl SecretsWindow {
                 ui.close();
             }
         });
-    }
-
-    fn ssh_keys(&self, ui: &mut Ui, all: &Overview, permissions: &[Permission]) {
-        if all.ssh_keys.is_empty() {
-            ui.label(RichText::new("No SSH keys yet. The first one:  kk ssh add <file> --to acme/web-ssh").weak());
-            return;
-        }
-        let lower = self.filter.to_lowercase();
-        let has_all = |text: String| lower.split_whitespace().all(|word| text.contains(word));
-        ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            let mut is_empty = true;
-            for (i, key) in all.ssh_keys.iter().enumerate() {
-                let name = format!("{}\n{}\n{}", self.key_name(key), key.about, key.fingerprint).to_lowercase();
-                let servers: Vec<_> = key.servers.iter().filter(|s| has_all(format!("{name}\n{}\n{}", s.name, s.login).to_lowercase())).collect();
-                if servers.is_empty() && !has_all(name) {
-                    continue;
-                }
-                is_empty = false;
-                egui::Frame::group(ui.style()).inner_margin(10).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    self.ssh_key(ui, key);
-                    if servers.is_empty() {
-                        look::hint(ui, "No server: ~/.ssh/config names none with this key, and nobody has logged in with it.");
-                    } else {
-                        ui.push_id(i, |ui| self.servers(ui, key, &servers, permissions));
-                    }
-                });
-                ui.add_space(6.0);
-            }
-            if is_empty {
-                ui.label(RichText::new("None like that.").weak());
-            }
-            look::hint(ui, "The servers are those in ~/.ssh/config, and those that KeyKnock has signed a login for.");
-        });
-    }
-
-    fn ssh_key(&self, ui: &mut Ui, key: &SshKeyView) {
-        ui.horizontal(|ui| {
-            let name = look::bold(self.key_name(key));
-            match &key.record {
-                Some(record) => {
-                    let name = ui.link(name).on_hover_text(format!("Its history\n{}", key.fingerprint));
-                    self.menu(&name, record);
-                    if name.clicked() | ui.link("History").clicked() {
-                        self.link.send(Msg::History(record.clone()));
-                    }
-                    if ui.link(COPY).clicked() {
-                        ui.ctx().copy_text(record.clone());
-                    }
-                    return;
-                }
-                None => _ = ui.label(name).on_hover_text(&key.fingerprint),
-            }
-            match key.fingerprint.is_empty() {
-                true => look::notable(ui, "only a file, and without its .pub file nobody can tell which key it is"),
-                false => look::notable(ui, "only a file, KeyKnock does not ask about it"),
-            }
-        });
-        if !key.about.is_empty() {
-            ui.label(&key.about);
-        }
-        if key.record.is_some() && !key.files.is_empty() {
-            look::notable(ui, format!("Also still a file, which programs can use without KeyKnock: {}", self.files(key)));
-        }
-        if let Some(time) = key.last_signature {
-            look::hint(ui, format!("Signed a commit or a file last: {}", day(time)));
-        }
-    }
-
-    fn servers(&self, ui: &mut Ui, key: &SshKeyView, servers: &[&SshServer], permissions: &[Permission]) {
-        let widths = [230.0, 330.0, 100.0, 160.0];
-        egui::Grid::new("servers").num_columns(4).spacing([12.0, 6.0]).show(ui, |ui| {
-            let mut row = |cells: [RichText; 4]| {
-                for (cell, width) in cells.into_iter().zip(widths) {
-                    ui.scope(|ui| {
-                        ui.set_width(width);
-                        look::one_line(ui, cell);
-                    });
-                }
-                ui.end_row();
-            };
-            row(["Server", "Login", "Last used", "Without asking"].map(|name| RichText::new(name).weak()));
-            for s in servers {
-                let last = match s.last_login {
-                    Some(time) => RichText::new(day(time)),
-                    None => RichText::new(if key.record.is_some() { "never" } else { "not known" }).weak(),
-                };
-                let is_about = |p: &&Permission| key.record.as_ref() == Some(&p.record) && p.signs.as_ref().is_some_and(|signs| s.logins.contains(signs)) && p.until.is_none_or(|until| until > Local::now());
-                let allowed = match programs(&permissions.iter().filter(is_about).collect::<Vec<_>>()) {
-                    _ if key.record.is_none() => RichText::new("not known").weak(),
-                    0 => RichText::new("nobody").weak(),
-                    1 => RichText::new("1 program"),
-                    n => RichText::new(format!("{n} programs")),
-                };
-                row([RichText::new(&s.name), RichText::new(&s.login).weak(), last, allowed]);
-            }
-        });
-    }
-
-    /// The record, or the file of a key that is not stored.
-    fn key_name(&self, key: &SshKeyView) -> String {
-        key.record.clone().unwrap_or_else(|| self.files(key))
-    }
-
-    /// "~/.ssh/id_ed25519".
-    fn files(&self, key: &SshKeyView) -> String {
-        let short = |file: &PathBuf| match file.strip_prefix(&self.home) {
-            Ok(rest) => format!("~/{}", rest.display().to_string().replace('\\', "/")),
-            Err(_) => file.display().to_string(),
-        };
-        key.files.iter().map(short).collect::<Vec<_>>().join(", ")
     }
 
     fn details(&self, ui: &mut Ui, r: &RecordView, since: Option<DateTime<FixedOffset>>, permissions: &[Permission]) {
@@ -385,7 +296,7 @@ fn may_read<'a>(permissions: &'a [Permission], r: &RecordInfo) -> Vec<&'a Permis
 }
 
 /// One program may have several permissions.
-fn programs(permissions: &[&Permission]) -> usize {
+pub fn programs(permissions: &[&Permission]) -> usize {
     permissions.iter().map(|p| &p.app).collect::<BTreeSet<_>>().len()
 }
 
@@ -403,7 +314,7 @@ fn by(e: &AccessEvent) -> String {
 }
 
 /// For a narrow column.
-fn day(time: DateTime<FixedOffset>) -> String {
+pub fn day(time: DateTime<FixedOffset>) -> String {
     let (time, today) = (time.with_timezone(&Local), Local::now().date_naive());
     match (today - time.date_naive()).num_days() {
         0 => time.format("%H:%M").to_string(),
@@ -420,47 +331,25 @@ fn moment(time: DateTime<FixedOffset>) -> String {
 
 impl Window for SecretsWindow {
     fn show(&mut self, ui: &mut Ui) -> bool {
-        if let Some(done) = self.work.finished() {
-            done(self);
-        }
-        self.look_again(ui);
-        let permissions = self.host.permissions();
-        let Some(all) = self.all.take() else {
-            look::page(ui, "Secrets", false, |ui| match &self.work.line {
-                (line, true) => look::problem(ui, line),
-                _ => _ = ui.spinner(),
-            });
+        self.latest.look_again(ui);
+        let permissions = self.latest.host.permissions();
+        let Some(all) = self.latest.all.take() else {
+            self.latest.waiting(ui, "Secrets");
             return true;
         };
-        if let Some(r) = all.records.iter().find(|r| self.page != Page::SshKeys && Some(&r.info.name) == self.chosen.as_ref()) {
+        if let Some(r) = all.records.iter().find(|r| Some(&r.info.name) == self.chosen.as_ref()) {
             let side = egui::Frame::new().fill(ui.visuals().extreme_bg_color);
             egui::Panel::right("details").exact_size(320.0).resizable(false).frame(side).show(ui, |ui| self.details(ui, r, all.since, &permissions));
         }
         egui::CentralPanel::default_margins().frame(egui::Frame::new().inner_margin(10)).show(ui, |ui| {
             ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 32.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if self.page != Page::SshKeys {
-                    ui.checkbox(&mut self.unused, "Not read in 30 days");
-                }
-                let hint = if self.page == Page::SshKeys { "Filter: key or server" } else { "Filter: name or description" };
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.selectable_value(&mut self.page, Page::All, "All");
-                    ui.selectable_value(&mut self.page, Page::Secrets, "Secrets");
-                    if ui.selectable_value(&mut self.page, Page::SshKeys, "SSH keys").clicked() {
-                        self.seen = None; // the settings of ssh may be others now
-                    }
-                    ui.add(TextEdit::singleline(&mut self.filter).hint_text(hint).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)));
-                });
+                ui.checkbox(&mut self.unused, "Not read in 30 days");
+                ui.add(TextEdit::singleline(&mut self.filter).hint_text("Filter: name or description").desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)));
             });
-            if self.work.line.1 {
-                look::problem(ui, &self.work.line.0);
-            }
-            if self.page == Page::SshKeys {
-                self.ssh_keys(ui, &all, &permissions);
-            } else {
-                self.list(ui, &all, &permissions);
-            }
+            self.latest.problem(ui);
+            self.list(ui, &all, &permissions);
         });
-        self.all = Some(all);
+        self.latest.all = Some(all);
         true
     }
 }
