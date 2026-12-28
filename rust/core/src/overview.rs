@@ -75,8 +75,8 @@ impl Host {
         let Uses { records: mut all, mut signed, mut ssh, mut since } = Uses::default();
         self.history.each(|e| {
             since.get_or_insert(e.time);
-            // a question is followed by what became of it
-            if e.signs.is_some() && !matches!(e.kind, AccessKind::Ask | AccessKind::Allowed | AccessKind::AllowedByGrant) {
+            // a question is followed by what became of it, and a permission that was taken back is no use
+            if e.signs.is_some() && !matches!(e.kind, AccessKind::Ask | AccessKind::Allowed | AccessKind::AllowedByGrant | AccessKind::TakenBack) {
                 if ssh.len() == MOST_SSH {
                     ssh.pop_front();
                 }

@@ -83,7 +83,7 @@ impl SshWindow {
                 return look::notable(ui, if key.fingerprint.is_empty() { "only a file, and without its .pub file nobody can tell which key it is" } else { "only a file, KeyKnock does not ask about it" });
             };
             if ui.link(name).on_hover_text(format!("Who used it when\n{}", key.fingerprint)).clicked() {
-                wanted = Some(record.clone());
+                wanted = Some(format!("{record},")); // with the comma of `what`: not also acme/web-ssh-2
             }
             if ui.link(COPY).clicked() {
                 ui.ctx().copy_text(record.clone());
@@ -177,7 +177,7 @@ fn servers_of(ui: &mut Ui, key: &SshKeyView, servers: &[&SshServer], permissions
                 Some((record, login)) => {
                     let name = RichText::new(&s.name).color(ui.visuals().hyperlink_color);
                     if cell(ui, 0, name).interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        wanted = Some(format!("{record} {}", login.what()));
+                        wanted = Some(format!("{record}, {}", login.what()));
                     }
                 }
                 None => _ = cell(ui, 0, RichText::new(&s.name)),

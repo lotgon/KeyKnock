@@ -811,8 +811,11 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     page.post("secrets/data/acme/web-ssh", serde_json::json!({ "data": { "ssh-private-key": "fake-value" } })).await.unwrap();
     page.post("secrets/metadata/acme/web-ssh", serde_json::json!({ "custom_metadata": { "description": "Servers of the web shop", "ssh-public-key": public } })).await.unwrap();
     let signs = Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: "web.example.com".into() };
-    host.history.add(&AccessEvent { signs: Some(signs), ..ago(2, "acme/web-ssh", "ssh.exe") }).unwrap();
+    host.history.add(&AccessEvent { signs: Some(signs.clone()), ..ago(2, "acme/web-ssh", "ssh.exe") }).unwrap();
     host.history.add(&AccessEvent { signs: Some(Signs::File { namespace: "git".into() }), kind: AccessKind::Denied, ..ago(1, "acme/web-ssh", "git.exe") }).unwrap();
+    for (kind, record, app) in [(AccessKind::Read, "acme/web-ssh-2", "other-key.exe"), (AccessKind::Ask, "acme/web-ssh", "only-asked.exe"), (AccessKind::TakenBack, "acme/web-ssh", "taken-back.exe")] {
+        host.history.add(&AccessEvent { signs: Some(signs.clone()), kind, ..ago(1, record, app) }).unwrap();
+    }
     news.fetch_add(1, Ordering::Relaxed);
     let wanted = Arc::new(Mutex::new(None));
     let (link, ssh_messages) = Link::new(egui::Context::default(), tokio::runtime::Handle::current());
@@ -839,7 +842,7 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     // who used them: of one server, and of a key; a secret is not among them
     ssh.0.get_by_label("web").click();
     ssh.steps();
-    assert!(ssh.has("Used for") && ssh.has("Started by") && ssh.has("deploy@web.example.com") && ssh.has("ssh.exe") && ssh.has("bash < claude") && !ssh.has("signatures for git"));
+    assert!(ssh.has("Used for") && ssh.has("Started by") && ssh.has("deploy@web.example.com") && ssh.has("ssh.exe") && ssh.has("bash < claude") && !ssh.has("signatures for git") && !ssh.has("other-key.exe"));
     ssh.0.get_by_label("deploy@web.example.com").click();
     ssh.steps();
     assert!(matches!(ssh_messages.try_recv(), Ok(Msg::Details(e, 1)) if e.secret == "acme/web-ssh"));
@@ -848,6 +851,9 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     ssh.0.get_by_label("acme/web-ssh").click();
     ssh.steps();
     assert!(ssh.has("deploy@web.example.com") && ssh.has("signatures for git") && ssh.has("DENIED") && !ssh.has("acme/jira"));
+    assert!(!ssh.has("other-key.exe") && !ssh.has("only-asked.exe") && !ssh.has("taken-back.exe"));
+    let top = |text| ssh.0.get_by_label(text).rect().top();
+    assert!(top("signatures for git") < top("deploy@web.example.com"), "the newest first");
     *wanted.lock().unwrap() = Some("no such".into()); // from the corner window
     ssh.steps();
     assert!(ssh.has("None like that") && !ssh.has("deploy@web.example.com"));
