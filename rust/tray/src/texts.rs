@@ -39,6 +39,11 @@ pub fn kind(e: &AccessEvent) -> String {
     .into()
 }
 
+/// What a line is about: the record, or the account when there is none.
+pub fn subject(e: &AccessEvent) -> String {
+    if e.secret.is_empty() { e.who.clone() } else { e.what() }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Good,

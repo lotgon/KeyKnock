@@ -32,6 +32,8 @@ pub enum Kind {
     Secrets,
     History,
     Message,
+    /// One line of the history.
+    Event,
     /// Says why KeyKnock does not run.
     Failed,
     Question(u64),
@@ -62,7 +64,7 @@ pub struct Windows {
     questions: u64,
 }
 
-fn id(kind: Kind) -> ViewportId {
+pub fn id(kind: Kind) -> ViewportId {
     ViewportId::from_hash_of(kind)
 }
 
@@ -117,7 +119,7 @@ impl Windows {
         let builder = builder.with_minimize_button(matches!(kind, Kind::History | Kind::Secrets | Kind::Settings));
         let place = system::work_area().map(|area| place(area, size.into()));
         let builder = if let Some(place) = place { builder.with_inner_size(place.size()).with_position(place.min) } else { builder };
-        self.add(kind, builder, make(), matches!(kind, Kind::Message | Kind::Failed), String::new());
+        self.add(kind, builder, make(), matches!(kind, Kind::Message | Kind::Failed | Kind::Event), String::new());
     }
 
     /// A question comes up in the corner, on top of everything, but the keys that the owner is typing go on to their program.
@@ -142,6 +144,11 @@ impl Windows {
 
     pub fn is_open(&self, kind: Kind) -> bool {
         self.open.iter().any(|o| o.kind == kind)
+    }
+
+    /// To open it again with something else in it.
+    pub fn forget(&mut self, kind: Kind) {
+        self.open.retain(|o| o.kind != kind);
     }
 
     pub fn repaint(&self, ctx: &egui::Context, kind: Kind) {
