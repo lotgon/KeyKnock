@@ -98,7 +98,7 @@ The README says so in its status note; keep that note true.
 
 ## Issues
 
-[90](https://github.com/lotgon/KeyKnock/issues/90), the SSH agent, is built and released in `v0.3.0` (2026-12-27). Since 2026-12-28 his ssh asks KeyKnock (0.3.1). Next: a login without the key file, then his main key into KeyKnock and out of the ssh-agent of Windows. Pageant only when somebody needs it.
+[90](https://github.com/lotgon/KeyKnock/issues/90), the SSH agent, is built and released in `v0.3.0` (2026-12-27). Since 2026-12-28 his ssh asks KeyKnock (0.3.1). His main key is in KeyKnock since the same day: logins to GitHub from ssh of Windows and of Git Bash and a `git push` went through it. Next: his other servers, then the key out of the ssh-agent of Windows and its files deleted. Pageant only when somebody needs it.
 
 Suggested order: 1, then 2 (resume the live check: question window, history, tray menu; the
 corner window is done) and 3, then 4 → 5 → 6, then 11 when the owner says go. 7, 8, 9, 10 are
