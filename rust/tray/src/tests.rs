@@ -698,7 +698,10 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
 
     let (link, messages) = Link::new(egui::Context::default(), tokio::runtime::Handle::current());
     let news = Arc::new(AtomicU64::new(0));
-    let mut screen = Screen::new(SecretsWindow::new(link, host.clone(), news.clone()));
+    let home = store.data.root().join("home");
+    std::fs::create_dir_all(home.join(".ssh")).unwrap();
+    std::fs::write(home.join(".ssh").join("config"), "Host web\n  HostName web.example.com\n  User deploy\n  IdentityFile ~/.ssh/web\nHost nas\n  IdentityFile ~/.ssh/nas\n").unwrap();
+    let mut screen = Screen::new(SecretsWindow::new(link, host.clone(), home.clone(), news.clone()));
     screen.wait_for("Reads the tickets");
     assert!(screen.has("Without a company") && screen.has("3 days ago") && screen.has("never") && screen.has("1 program"));
 
@@ -729,7 +732,41 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     screen.0.get_by_label("Not read in 30 days").click();
     screen.steps();
 
-    // looking is no news, and a new record comes by itself
+    // looking is no news
+    assert_eq!(lines, all_lines(&host).len());
+
+    // the SSH keys with their servers
+    let public = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIazEu89wgQZ4bqs3d63QSMzYVa0MuJ2e2gKTKqu+UUO";
+    page.post("secrets/data/acme/web-ssh", serde_json::json!({ "data": { "ssh-private-key": "fake-value" } })).await.unwrap();
+    page.post("secrets/metadata/acme/web-ssh", serde_json::json!({ "custom_metadata": { "description": "Servers of the web shop", "ssh-public-key": public } })).await.unwrap();
+    let signs = Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: "web.example.com".into() };
+    host.history.add(&AccessEvent { signs: Some(signs), ..ago(2, "acme/web-ssh", "ssh.exe") }).unwrap();
+    news.fetch_add(1, Ordering::Relaxed);
+    screen.wait_for("acme/web-ssh");
+    for (file, text) in [("web", "made up"), ("web.pub", public), ("nas", "made up")] {
+        std::fs::write(home.join(".ssh").join(file), text).unwrap();
+    }
+    let lines = all_lines(&host).len();
+    screen.0.get_by_label("SSH keys").click();
+    screen.wait_for("deploy@web.example.com"); // what was known before is shown first
+    assert!(screen.has("Servers of the web shop") && screen.has("deploy@web.example.com") && screen.has("2 days ago") && screen.has("nobody"));
+    assert!(screen.has("Also still a file, which programs can use without KeyKnock: ~/.ssh/web") && screen.has("~/.ssh/nas") && screen.has("which key it is"));
+    assert!(!screen.has("Not read in 30 days") && !screen.has("web/hosting"));
+    screen.0.get_by_role(egui::Role::TextInput).focus();
+    screen.0.run_steps(2);
+    screen.0.get_by_role(egui::Role::TextInput).type_text("SHOP");
+    screen.steps();
+    assert!(screen.has("web.example.com"));
+    screen.0.get_by_role(egui::Role::TextInput).type_text("no such");
+    screen.steps();
+    assert!(!screen.has("web.example.com") && screen.has("None like that"));
+    screen.0.key_combination_modifiers(egui::Modifiers::COMMAND, &[Key::A]);
+    screen.0.run_steps(2);
+    screen.key(Key::Delete);
+    screen.0.get_by_label("Secrets").click();
+    screen.steps();
+
+    // that neither, and a new record comes by itself
     assert_eq!(lines, all_lines(&host).len());
     write(&page, "acme/build-two", "fake-value").await;
     news.fetch_add(1, Ordering::Relaxed);
@@ -750,7 +787,7 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     // a problem that is over goes away by itself
     let clients = store.data.root().join("clients.json");
     std::fs::write(&clients, "broken").unwrap();
-    let mut screen = Screen::new(SecretsWindow::new(Link::new(egui::Context::default(), tokio::runtime::Handle::current()).0, host.clone(), news));
+    let mut screen = Screen::new(SecretsWindow::new(Link::new(egui::Context::default(), tokio::runtime::Handle::current()).0, host.clone(), home, news));
     screen.wait_for("It failed");
     std::fs::write(&clients, "{}").unwrap();
     screen.wait_for("acme/build-two");

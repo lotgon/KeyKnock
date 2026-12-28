@@ -1,13 +1,15 @@
 //! Which secrets there are, what they are for, and who read them when. No values: those are on the OpenBao page.
+//! On a page of their own the SSH keys, each with the servers it is for.
 
 use crate::link::{Link, Menu, Msg, Work};
 use crate::texts::{self, Tone};
 use crate::{look, windows::Window};
 use chrono::{DateTime, FixedOffset, Local};
-use eframe::egui::{self, RichText, TextEdit, Ui};
+use eframe::egui::{self, RichText, ScrollArea, TextEdit, Ui};
 use egui_extras::{Column, TableBuilder};
-use keyknock_core::{AccessEvent, Host, Overview, Permission, RecordInfo, RecordView, matches};
+use keyknock_core::{AccessEvent, Host, Overview, Permission, RecordInfo, RecordView, SshKeyView, SshServer, matches};
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
 use std::time::{Duration, Instant};
 
@@ -19,12 +21,16 @@ const PAUSE_AFTER_PROBLEM: Duration = Duration::from_secs(10);
 pub struct SecretsWindow {
     link: Link,
     host: Arc<Host>,
+    /// The home folder of this user: its .ssh tells the servers of the SSH keys.
+    home: PathBuf,
     /// Counts the new lines of the history.
     news: Arc<AtomicU64>,
     /// The news that are in `all`.
     seen: Option<u64>,
     looked: Option<Instant>,
     all: Option<Overview>,
+    /// The page with the SSH keys.
+    ssh: bool,
     filter: String,
     /// Only those nobody has read in 30 days.
     unused: bool,
@@ -34,8 +40,8 @@ pub struct SecretsWindow {
 }
 
 impl SecretsWindow {
-    pub fn new(link: Link, host: Arc<Host>, news: Arc<AtomicU64>) -> SecretsWindow {
-        SecretsWindow { link, host, news, seen: None, looked: None, all: None, filter: String::new(), unused: false, chosen: None, work: Work::default() }
+    pub fn new(link: Link, host: Arc<Host>, home: PathBuf, news: Arc<AtomicU64>) -> SecretsWindow {
+        SecretsWindow { link, host, home, news, seen: None, looked: None, all: None, ssh: false, filter: String::new(), unused: false, chosen: None, work: Work::default() }
     }
 
     fn look_again(&mut self, ui: &Ui) {
@@ -48,8 +54,8 @@ impl SecretsWindow {
             return ui.ctx().request_repaint_after(wait);
         }
         self.looked = Some(Instant::now());
-        let host = self.host.clone();
-        self.work.start(&self.link, ui, "", async move { host.overview().await }, move |w, all| (w.all, w.seen) = (Some(all), Some(news)));
+        let (host, home) = (self.host.clone(), self.home.clone());
+        self.work.start(&self.link, ui, "", async move { host.overview(&home).await }, move |w, all| (w.all, w.seen) = (Some(all), Some(news)));
     }
 
     fn list(&mut self, ui: &mut Ui, all: &Overview, permissions: &[Permission]) {
@@ -124,6 +130,106 @@ impl SecretsWindow {
             }
             self.chosen = Some(name);
         }
+    }
+
+    fn ssh_keys(&self, ui: &mut Ui, all: &Overview, permissions: &[Permission]) {
+        if all.ssh_keys.is_empty() {
+            ui.label(RichText::new("No SSH keys yet. The first one:  kk ssh add <file> --to acme/web-ssh").weak());
+            return;
+        }
+        let lower = self.filter.to_lowercase();
+        let has_all = |text: String| lower.split_whitespace().all(|word| text.contains(word));
+        ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            let mut is_empty = true;
+            for (i, key) in all.ssh_keys.iter().enumerate() {
+                let name = format!("{}\n{}\n{}", self.key_name(key), key.about, key.fingerprint).to_lowercase();
+                let servers: Vec<_> = key.servers.iter().filter(|s| has_all(format!("{name}\n{}\n{}", s.name, s.login).to_lowercase())).collect();
+                if servers.is_empty() && !has_all(name) {
+                    continue;
+                }
+                is_empty = false;
+                egui::Frame::group(ui.style()).inner_margin(10).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    self.ssh_key(ui, key);
+                    if servers.is_empty() {
+                        look::hint(ui, "No server: ~/.ssh/config names none with this key, and nobody has logged in with it.");
+                    } else {
+                        ui.push_id(i, |ui| self.servers(ui, key, &servers, permissions));
+                    }
+                });
+                ui.add_space(6.0);
+            }
+            if is_empty {
+                ui.label(RichText::new("None like that.").weak());
+            }
+            look::hint(ui, "The servers are those in ~/.ssh/config, and those that KeyKnock has signed a login for.");
+        });
+    }
+
+    fn ssh_key(&self, ui: &mut Ui, key: &SshKeyView) {
+        ui.horizontal(|ui| {
+            ui.label(look::bold(self.key_name(key))).on_hover_text(&key.fingerprint);
+            match &key.record {
+                Some(record) => if ui.link("History").clicked() {
+                    self.link.send(Msg::History(record.clone()));
+                },
+                None if key.fingerprint.is_empty() => look::notable(ui, "only a file, and without its .pub file nobody can tell which key it is"),
+                None => look::notable(ui, "only a file, KeyKnock does not ask about it"),
+            }
+        });
+        if !key.about.is_empty() {
+            ui.label(&key.about);
+        }
+        if key.record.is_some() && !key.files.is_empty() {
+            look::notable(ui, format!("Also still a file, which programs can use without KeyKnock: {}", self.files(key)));
+        }
+        if let Some(time) = key.last_signature {
+            look::hint(ui, format!("Signed a commit or a file last: {}", day(time)));
+        }
+    }
+
+    fn servers(&self, ui: &mut Ui, key: &SshKeyView, servers: &[&SshServer], permissions: &[Permission]) {
+        let widths = [230.0, 330.0, 100.0, 160.0];
+        egui::Grid::new("servers").num_columns(4).spacing([12.0, 6.0]).show(ui, |ui| {
+            let mut row = |cells: [RichText; 4]| {
+                for (cell, width) in cells.into_iter().zip(widths) {
+                    ui.scope(|ui| {
+                        ui.set_width(width);
+                        look::one_line(ui, cell);
+                    });
+                }
+                ui.end_row();
+            };
+            row(["Server", "Login", "Last used", "Without asking"].map(|name| RichText::new(name).weak()));
+            for s in servers {
+                let last = match s.last_login {
+                    Some(time) => RichText::new(day(time)),
+                    None => RichText::new(if key.record.is_some() { "never" } else { "not known" }).weak(),
+                };
+                let is_about = |p: &&Permission| key.record.as_ref() == Some(&p.record) && p.signs.as_ref().is_some_and(|signs| s.logins.contains(signs)) && p.until.is_none_or(|until| until > Local::now());
+                let allowed = match programs(&permissions.iter().filter(is_about).collect::<Vec<_>>()) {
+                    _ if key.record.is_none() => RichText::new("not known").weak(),
+                    0 => RichText::new("nobody").weak(),
+                    1 => RichText::new("1 program"),
+                    n => RichText::new(format!("{n} programs")),
+                };
+                row([RichText::new(&s.name), RichText::new(&s.login).weak(), last, allowed]);
+            }
+        });
+    }
+
+    /// The record, or the file of a key that is not stored.
+    fn key_name(&self, key: &SshKeyView) -> String {
+        key.record.clone().unwrap_or_else(|| self.files(key))
+    }
+
+    /// "~/.ssh/id_ed25519".
+    fn files(&self, key: &SshKeyView) -> String {
+        let short = |file: &PathBuf| match file.strip_prefix(&self.home) {
+            Ok(rest) => format!("~/{}", rest.display().to_string().replace('\\', "/")),
+            Err(_) => file.display().to_string(),
+        };
+        key.files.iter().map(short).collect::<Vec<_>>().join(", ")
     }
 
     fn details(&self, ui: &mut Ui, r: &RecordView, since: Option<DateTime<FixedOffset>>, permissions: &[Permission]) {
@@ -243,19 +349,32 @@ impl Window for SecretsWindow {
             });
             return true;
         };
-        if let Some(r) = all.records.iter().find(|r| Some(&r.info.name) == self.chosen.as_ref()) {
+        if let Some(r) = all.records.iter().find(|r| !self.ssh && Some(&r.info.name) == self.chosen.as_ref()) {
             let side = egui::Frame::new().fill(ui.visuals().extreme_bg_color);
             egui::Panel::right("details").exact_size(320.0).resizable(false).frame(side).show(ui, |ui| self.details(ui, r, all.since, &permissions));
         }
         egui::CentralPanel::default_margins().frame(egui::Frame::new().inner_margin(10)).show(ui, |ui| {
             ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 32.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.checkbox(&mut self.unused, "Not read in 30 days");
-                ui.add(TextEdit::singleline(&mut self.filter).hint_text("Filter: name or description").desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)));
+                if !self.ssh {
+                    ui.checkbox(&mut self.unused, "Not read in 30 days");
+                }
+                let hint = if self.ssh { "Filter: key or server" } else { "Filter: name or description" };
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.selectable_value(&mut self.ssh, false, "Secrets");
+                    if ui.selectable_value(&mut self.ssh, true, "SSH keys").clicked() {
+                        self.seen = None; // the settings of ssh may be others now
+                    }
+                    ui.add(TextEdit::singleline(&mut self.filter).hint_text(hint).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)));
+                });
             });
             if self.work.line.1 {
                 look::problem(ui, &self.work.line.0);
             }
-            self.list(ui, &all, &permissions);
+            if self.ssh {
+                self.ssh_keys(ui, &all, &permissions);
+            } else {
+                self.list(ui, &all, &permissions);
+            }
         });
         self.all = Some(all);
         true

@@ -1,9 +1,11 @@
 //! What there is in the store and what became of it, for the owner's window. Names and times, no values.
 
 use crate::setup::{self, DEFAULT_CLIENT};
+use crate::ssh_servers::{self, Signed, SshKeyView};
 use crate::{AccessEvent, AccessKind, Host, RecordInfo, Result, door::Order, matches};
 use chrono::{DateTime, FixedOffset, Local, TimeDelta};
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
 type Time = DateTime<FixedOffset>;
@@ -29,28 +31,41 @@ pub struct RecordView {
 pub struct Overview {
     /// Sorted by name.
     pub records: Vec<RecordView>,
+    pub ssh_keys: Vec<SshKeyView>,
     /// The time of the first line of the history: nothing is known about before.
     pub since: Option<Time>,
 }
 
+/// What the history tells.
+#[derive(Default)]
+struct Uses {
+    records: HashMap<String, RecordUse>,
+    /// The newest of each kind of login and signature.
+    signed: Vec<Signed>,
+    since: Option<Time>,
+}
+
 impl Host {
     /// The records of our own store. It reads names and descriptions only, so nothing of it is news for the history.
-    pub async fn overview(self: &Arc<Self>) -> Result<Overview> {
+    /// `home`: the home folder of this user, for the servers of the SSH keys.
+    pub async fn overview(self: &Arc<Self>, home: &Path) -> Result<Overview> {
         let host = self.clone();
-        let (mut used, since) = tokio::task::spawn_blocking(move || host.uses()).await??;
+        let Uses { records: mut used, signed, since } = tokio::task::spawn_blocking(move || host.uses()).await??;
         let clients = setup::clients(&self.data)?;
         let order = Order { client: DEFAULT_CLIENT.into(), ..Order::default() };
-        let records = self.records_of(&order).await?.into_iter().map(|info| RecordView {
+        let records = self.records_of(&order).await?;
+        let ssh_keys = ssh_servers::in_home(home, &records, signed);
+        let records = records.into_iter().map(|info| RecordView {
             used: used.remove(&info.name).unwrap_or_default(),
             clients: clients.iter().filter(|(client, reads)| *client != DEFAULT_CLIENT && reads.iter().any(|r| matches(r, &info.name))).map(|(client, _)| client.clone()).collect(),
             info,
         });
-        Ok(Overview { records: records.collect(), since })
+        Ok(Overview { records: records.collect(), ssh_keys, since })
     }
 
-    fn uses(&self) -> Result<(HashMap<String, RecordUse>, Option<Time>)> {
+    fn uses(&self) -> Result<Uses> {
         let now = Local::now().fixed_offset();
-        let (mut all, mut since) = (HashMap::<String, RecordUse>::new(), None);
+        let Uses { records: mut all, mut signed, mut since } = Uses::default();
         self.history.each(|e| {
             since.get_or_insert(e.time);
             if !e.server.is_empty() || !matches!(e.kind, AccessKind::Read | AccessKind::Write) {
@@ -63,8 +78,14 @@ impl Host {
             }
             used.reads_in_week += usize::from(now - e.time < TimeDelta::days(7));
             used.reads_in_month += usize::from(now - e.time < TimeDelta::days(30));
+            if let Some(signs) = &e.signs {
+                match signed.iter_mut().find(|s| s.record == e.secret && s.signs == *signs) {
+                    Some(last) => (last.time, last.signs) = (e.time, signs.clone()),
+                    None => signed.push(Signed { record: e.secret.clone(), signs: signs.clone(), time: e.time }),
+                }
+            }
             used.last_read = Some(e);
         })?;
-        Ok((all, since))
+        Ok(Uses { records: all, signed, since })
     }
 }

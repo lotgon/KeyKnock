@@ -343,7 +343,7 @@ impl App {
             Menu::Secrets => {
                 if let Some(host) = self.host.clone() {
                     let (link, news) = (self.link.clone(), self.news.clone());
-                    self.windows.show(&ctx, Kind::Secrets, "KeyKnock: secrets", [1100.0, 600.0], || Box::new(secrets::SecretsWindow::new(link, host, news)));
+                    self.windows.show(&ctx, Kind::Secrets, "KeyKnock: secrets", [1100.0, 600.0], || Box::new(secrets::SecretsWindow::new(link, host, std::env::home_dir().unwrap_or_default(), news)));
                 }
             }
             Menu::History => {

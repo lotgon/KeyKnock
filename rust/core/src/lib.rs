@@ -30,6 +30,7 @@ mod servers;
 pub mod setup;
 pub mod ssh;
 mod ssh_agent;
+mod ssh_servers;
 mod system;
 mod terminal;
 
@@ -58,6 +59,7 @@ pub use record::{SecretRef, matches};
 pub use recovery::RECOVERY_PHRASE;
 pub use servers::{ServerCheck, ServerInfo};
 pub use ssh_agent::old_config as old_ssh_config;
+pub use ssh_servers::{SshKeyView, SshServer};
 
 /// The messages are for the owner and hold no secret value.
 #[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]

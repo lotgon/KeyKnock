@@ -281,6 +281,7 @@ A copy with `unins000.exe` beside it is an installed one: it starts with Windows
 | `backup_file.rs`, `backups.rs` | the backup file; schedule, writing, check, thinning out, restore |
 | `readable_copy.rs`, `keepass_file.rs` | which record becomes which KeePass entry; writes a KeePass file (KDBX 4.0), and reads its own back as a check |
 | `overview.rs` | the records with what the history knows about each, for the secrets window; no values |
+| `ssh_servers.rs` | which servers each SSH key is for, from `~/.ssh/config` and the history |
 | `access_event.rs`, `history.rs`, `log.rs` | audit record → `AccessEvent` and its `AccessKind`; `history.jsonl`; `keyknock.log` |
 | `setup.rs` | first setup, restore, accounts and policies, records, fields, ask rules, descriptions |
 | `record.rs`, `env_file.rs`, `output_mask.rs` | `SecretRef` (`company/service#field`, default field `value`); `.env` and `keyknock.env`, "looks like a secret"; `***` in the output |
@@ -328,5 +329,9 @@ The details and why they are so: [rust.md](rust.md), "Tray and windows".
 - **Secrets window** (issue 7): the records by company with description, last read and how many programs read without asking; a filter, "Not read in 30 days". Beside
   the chosen one: fields, who read it last and how often, the last change of the value, who may read it without a question, restricted accounts. It asks OpenBao for names
   and descriptions only (`overview.rs`), so opening it adds no line to the history; the values stay on the OpenBao page. Records on servers of others are not in it.
+  The page "SSH keys" of the same window (owner, 2026-12-28) shows all keys at once, each with its servers: those that `~/.ssh/config` gives it with `IdentityFile` (matched by the
+  `.pub` files; private files are never opened, `Include` and `Match` are not followed), and those that KeyKnock has signed a login for. Per server: login, last signature, programs that need no question.
+  With hashed names in `known_hosts` a login can not be matched to its server in the settings: it gets a line of its own with the fingerprint.
+  Keys that are only files are listed too (those in the settings, and all in `~/.ssh` with a `.pub` file), and a stored key says when its file is still there.
 - **History window**: newest first, with a filter.
 - All texts are in English. There is no localization.
