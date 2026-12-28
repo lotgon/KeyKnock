@@ -151,7 +151,7 @@ struct App {
     /// What the history window is to show.
     filter: Arc<Mutex<Option<String>>>,
     /// What the window with the SSH keys is to show.
-    ssh_filter: Arc<Mutex<Option<String>>>,
+    ssh_wanted: Arc<Mutex<Option<AccessEvent>>>,
     wanted: Wanted,
     /// The main window; eframe shows it after its first frame.
     is_hidden: bool,
@@ -177,7 +177,7 @@ impl App {
             host: None,
             news: Arc::default(),
             filter: Arc::default(),
-            ssh_filter: Arc::default(),
+            ssh_wanted: Arc::default(),
             wanted: Wanted::default(),
             is_hidden: false,
             is_stopping: false,
@@ -295,8 +295,8 @@ impl App {
                 self.menu(Menu::History);
                 self.windows.repaint(&self.link.ctx, Kind::History);
             }
-            Msg::SshUses(filter) => {
-                *self.ssh_filter.lock().unwrap() = Some(filter);
+            Msg::SshUses(e) => {
+                *self.ssh_wanted.lock().unwrap() = Some(*e);
                 self.menu(Menu::SshKeys);
                 self.windows.repaint(&self.link.ctx, Kind::SshKeys);
             }
@@ -371,7 +371,7 @@ impl App {
             }
             Menu::SshKeys => {
                 if let Some(host) = self.host.clone() {
-                    let (link, news, wanted) = (self.link.clone(), self.news.clone(), self.ssh_filter.clone());
+                    let (link, news, wanted) = (self.link.clone(), self.news.clone(), self.ssh_wanted.clone());
                     self.windows.show(&ctx, Kind::SshKeys, "KeyKnock: SSH keys", [1100.0, 600.0], || Box::new(ssh_window::SshWindow::new(link, host, std::env::home_dir().unwrap_or_default(), news, wanted)));
                 }
             }

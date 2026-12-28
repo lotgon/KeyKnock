@@ -700,7 +700,7 @@ async fn a_line_of_the_history_tells_all_that_is_known() {
     screen.press("History");
     assert!(screen.is_open() && matches!(messages.try_recv(), Ok(Msg::History(filter)) if filter == "acme/jira"));
     open(&AccessEvent { signs: Some(Signs::File { namespace: "git".into() }), ..read.clone() }, 1, false).press("History");
-    assert!(matches!(messages.try_recv(), Ok(Msg::SshUses(filter)) if filter == "acme/jira, signatures for git"));
+    assert!(matches!(messages.try_recv(), Ok(Msg::SshUses(e)) if e.secret == "acme/jira"));
     screen.press("Take back");
     assert!(!screen.is_open() && matches!(messages.try_recv(), Ok(Msg::TakeBack(e)) if *e == read));
 
@@ -811,6 +811,12 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     page.post("secrets/data/acme/web-ssh", serde_json::json!({ "data": { "ssh-private-key": "fake-value" } })).await.unwrap();
     page.post("secrets/metadata/acme/web-ssh", serde_json::json!({ "custom_metadata": { "description": "Servers of the web shop", "ssh-public-key": public } })).await.unwrap();
     let signs = Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: "web.example.com".into() };
+    let as_root = Signs::Login { user: "root".into(), host_key: "SHA256:made-up".into(), host: String::new() };
+    // the same login again, when known_hosts had another name for the server
+    let older = Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: "192.0.2.1".into() };
+    for (days, signs, app) in [(4, older, "older.exe"), (3, as_root, "as-root.exe")] {
+        host.history.add(&AccessEvent { signs: Some(signs), ..ago(days, "acme/web-ssh", app) }).unwrap();
+    }
     host.history.add(&AccessEvent { signs: Some(signs.clone()), ..ago(2, "acme/web-ssh", "ssh.exe") }).unwrap();
     host.history.add(&AccessEvent { signs: Some(Signs::File { namespace: "git".into() }), kind: AccessKind::Denied, ..ago(1, "acme/web-ssh", "git.exe") }).unwrap();
     for (kind, record, app) in [(AccessKind::Read, "acme/web-ssh-2", "other-key.exe"), (AccessKind::Ask, "acme/web-ssh", "only-asked.exe"), (AccessKind::TakenBack, "acme/web-ssh", "taken-back.exe")] {
@@ -843,6 +849,7 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     ssh.0.get_by_label("web").click();
     ssh.steps();
     assert!(ssh.has("Used for") && ssh.has("Started by") && ssh.has("deploy@web.example.com") && ssh.has("ssh.exe") && ssh.has("bash < claude") && !ssh.has("signatures for git") && !ssh.has("other-key.exe"));
+    assert!(ssh.has("Only acme/web-ssh for web") && ssh.has("older.exe") && !ssh.has("as-root.exe"));
     ssh.0.get_by_label("deploy@web.example.com").click();
     ssh.steps();
     assert!(matches!(ssh_messages.try_recv(), Ok(Msg::Details(e, 1)) if e.secret == "acme/web-ssh"));
@@ -854,7 +861,16 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     assert!(!ssh.has("other-key.exe") && !ssh.has("only-asked.exe") && !ssh.has("taken-back.exe"));
     let top = |text| ssh.0.get_by_label(text).rect().top();
     assert!(top("signatures for git") < top("deploy@web.example.com"), "the newest first");
-    *wanted.lock().unwrap() = Some("no such".into()); // from the corner window
+    // from the corner window
+    *wanted.lock().unwrap() = Some(AccessEvent { signs: Some(Signs::File { namespace: "git".into() }), ..ago(1, "acme/web-ssh", "git.exe") });
+    ssh.steps();
+    assert!(ssh.has("Only acme/web-ssh for signatures for git") && ssh.has("DENIED") && !ssh.has("deploy@web.example.com"));
+    ssh.0.get_by_label("Show all").click();
+    ssh.steps();
+    assert!(ssh.has("deploy@web.example.com") && ssh.has("other-key.exe") && !ssh.has("Only acme"));
+    ssh.0.get_by_role(egui::Role::TextInput).focus();
+    ssh.0.run_steps(2);
+    ssh.0.get_by_role(egui::Role::TextInput).type_text("no such");
     ssh.steps();
     assert!(ssh.has("None like that") && !ssh.has("deploy@web.example.com"));
 

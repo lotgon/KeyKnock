@@ -472,5 +472,9 @@ fn freeze(pid: u32) {
 
 #[cfg(unix)]
 fn freeze(pid: u32) {
-    assert!(Command::new("kill").args(["-STOP", &pid.to_string()]).status().unwrap().success());
+    let pid = pid.to_string();
+    assert!(Command::new("kill").args(["-STOP", &pid]).status().unwrap().success());
+    // the signal needs a moment until every thread stands still
+    let is_stopped = || Command::new("ps").args(["-o", "state=", "-p", &pid]).output().unwrap().stdout.trim_ascii().starts_with(b"T");
+    assert!((0..100).any(|_| is_stopped() || { std::thread::sleep(Duration::from_millis(20)); false }));
 }

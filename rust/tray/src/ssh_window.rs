@@ -7,30 +7,45 @@ use crate::{look, windows::Window};
 use chrono::Local;
 use eframe::egui::{self, RichText, ScrollArea, TextEdit, Ui};
 use egui_extras::{Column, TableBuilder};
-use keyknock_core::{AccessEvent, Host, Overview, Permission, SshKeyView, SshServer};
+use keyknock_core::{AccessEvent, Host, Overview, Permission, Signs, SshKeyView, SshServer};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, atomic::AtomicU64};
 
 const COLUMNS: [(&str, f32); 6] = [("Time", 140.0), ("Key", 180.0), ("Used for", 260.0), ("What", 170.0), ("Program", 130.0), ("Started by", 150.0)];
+
+/// Whose uses the owner wants to see: of a key, or of a key on one server.
+struct Chosen {
+    record: String,
+    /// Its name, and what was signed for it.
+    server: Option<(String, Vec<Signs>)>,
+}
+
+impl Chosen {
+    fn is_about(&self, e: &AccessEvent) -> bool {
+        e.secret == self.record && self.server.as_ref().is_none_or(|(_, logins)| e.signs.as_ref().is_some_and(|signs| logins.contains(signs)))
+    }
+}
 
 pub struct SshWindow {
     link: Link,
     latest: Latest,
     /// The page with the uses, not the one with the keys.
     uses: bool,
+    chosen: Option<Chosen>,
     filter: String,
-    /// Uses chosen somewhere else, for the window that is open or opens now.
-    wanted: Arc<Mutex<Option<String>>>,
+    /// A use chosen somewhere else, for the window that is open or opens now: all uses like it are shown.
+    wanted: Arc<Mutex<Option<AccessEvent>>>,
 }
 
 impl SshWindow {
     /// `home`: the home folder of this user, its .ssh tells the servers of the keys.
-    pub fn new(link: Link, host: Arc<Host>, home: PathBuf, news: Arc<AtomicU64>, wanted: Arc<Mutex<Option<String>>>) -> SshWindow {
-        SshWindow { latest: Latest::new(link.clone(), host, home, news), link, uses: false, filter: String::new(), wanted }
+    pub fn new(link: Link, host: Arc<Host>, home: PathBuf, news: Arc<AtomicU64>, wanted: Arc<Mutex<Option<AccessEvent>>>) -> SshWindow {
+        SshWindow { latest: Latest::new(link.clone(), host, home, news), link, uses: false, chosen: None, filter: String::new(), wanted }
     }
 
-    fn show_uses(&mut self, filter: String) {
-        (self.uses, self.filter) = (true, filter);
+    fn show_uses(&mut self, chosen: Chosen) {
+        (self.uses, self.chosen) = (true, Some(chosen));
+        self.filter.clear();
     }
 
     fn has_all(&self, text: String) -> bool {
@@ -38,8 +53,8 @@ impl SshWindow {
         self.filter.to_lowercase().split_whitespace().all(|word| text.contains(word))
     }
 
-    /// Gives back the filter for the uses that the owner wants to see.
-    fn keys(&self, ui: &mut Ui, all: &Overview, permissions: &[Permission]) -> Option<String> {
+    /// Gives back whose uses the owner wants to see.
+    fn keys(&self, ui: &mut Ui, all: &Overview, permissions: &[Permission]) -> Option<Chosen> {
         if all.ssh_keys.is_empty() {
             ui.label(RichText::new("No SSH keys yet. The first one:  kk ssh add <file> --to acme/web-ssh").weak());
             return None;
@@ -73,7 +88,7 @@ impl SshWindow {
         wanted
     }
 
-    fn key(&self, ui: &mut Ui, key: &SshKeyView) -> Option<String> {
+    fn key(&self, ui: &mut Ui, key: &SshKeyView) -> Option<Chosen> {
         let mut wanted = None;
         ui.horizontal(|ui| {
             look::key(ui, "SSH key");
@@ -83,7 +98,7 @@ impl SshWindow {
                 return look::notable(ui, if key.fingerprint.is_empty() { "only a file, and without its .pub file nobody can tell which key it is" } else { "only a file, KeyKnock does not ask about it" });
             };
             if ui.link(name).on_hover_text(format!("Who used it when\n{}", key.fingerprint)).clicked() {
-                wanted = Some(format!("{record},")); // with the comma of `what`: not also acme/web-ssh-2
+                wanted = Some(Chosen { record: record.clone(), server: None });
             }
             if ui.link(COPY).clicked() {
                 ui.ctx().copy_text(record.clone());
@@ -115,8 +130,18 @@ impl SshWindow {
         key.files.iter().map(short).collect::<Vec<_>>().join(", ")
     }
 
-    fn uses(&self, ui: &mut Ui, all: &Overview) {
-        let shown: Vec<_> = all.ssh_uses.iter().filter(|e| self.has_all(cells(e).join("\n") + "\n" + &e.what())).collect();
+    fn uses(&mut self, ui: &mut Ui, all: &Overview) {
+        if let Some(chosen) = &self.chosen {
+            let server = chosen.server.as_ref().map(|(name, _)| format!(" for {name}")).unwrap_or_default();
+            let show_all = ui.horizontal(|ui| {
+                ui.label(format!("Only {}{server}", chosen.record));
+                ui.link("Show all").clicked()
+            });
+            if show_all.inner {
+                self.chosen = None;
+            }
+        }
+        let shown: Vec<_> = all.ssh_uses.iter().filter(|e| self.chosen.as_ref().is_none_or(|chosen| chosen.is_about(e)) && self.has_all(cells(e).join("\n") + "\n" + &e.what())).collect();
         if shown.is_empty() {
             ui.label(RichText::new(if all.ssh_uses.is_empty() { "No key was used yet." } else { "None like that." }).weak());
             return;
@@ -155,8 +180,8 @@ fn cells(e: &AccessEvent) -> [String; COLUMNS.len()] {
     [e.time.format("%Y-%m-%d %H:%M:%S").to_string(), e.secret.clone(), used_for, texts::kind(e), texts::app_name(&e.app), e.chain.clone()]
 }
 
-/// Gives back the filter for the uses of the server that was clicked.
-fn servers_of(ui: &mut Ui, key: &SshKeyView, servers: &[&SshServer], permissions: &[Permission]) -> Option<String> {
+/// Gives back the server that was clicked.
+fn servers_of(ui: &mut Ui, key: &SshKeyView, servers: &[&SshServer], permissions: &[Permission]) -> Option<Chosen> {
     let widths = [230.0, 330.0, 100.0, 160.0];
     let mut wanted = None;
     egui::Grid::new("servers").num_columns(4).spacing([12.0, 6.0]).show(ui, |ui| {
@@ -172,12 +197,11 @@ fn servers_of(ui: &mut Ui, key: &SshKeyView, servers: &[&SshServer], permissions
         }
         ui.end_row();
         for s in servers {
-            let used = key.record.as_ref().zip(s.logins.first()).filter(|_| s.last_login.is_some());
-            match used {
-                Some((record, login)) => {
+            match key.record.as_ref().filter(|_| !s.logins.is_empty()) {
+                Some(record) => {
                     let name = RichText::new(&s.name).color(ui.visuals().hyperlink_color);
                     if cell(ui, 0, name).interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        wanted = Some(format!("{record}, {}", login.what()));
+                        wanted = Some(Chosen { record: record.clone(), server: Some((s.name.clone(), s.logins.clone())) });
                     }
                 }
                 None => _ = cell(ui, 0, RichText::new(&s.name)),
@@ -204,8 +228,8 @@ impl Window for SshWindow {
     fn show(&mut self, ui: &mut Ui) -> bool {
         self.latest.look_again(ui);
         let wanted = self.wanted.lock().unwrap().take();
-        if let Some(filter) = wanted {
-            self.show_uses(filter);
+        if let Some(e) = wanted {
+            self.show_uses(Chosen { record: e.secret, server: e.signs.map(|signs| (signs.what(), vec![signs])) });
         }
         let permissions = self.latest.host.permissions();
         let Some(all) = self.latest.all.take() else {
@@ -222,6 +246,7 @@ impl Window for SshWindow {
                 ui.selectable_value(&mut self.uses, true, "Who used them");
                 if page != self.uses {
                     self.filter.clear(); // it was for the other page
+                    self.chosen = None;
                 }
                 let hint = if self.uses { "Filter: key, server, program..." } else { "Filter: key or server" };
                 ui.add(TextEdit::singleline(&mut self.filter).hint_text(hint).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)));
@@ -230,8 +255,8 @@ impl Window for SshWindow {
             if self.uses { self.uses(ui, &all) } else { wanted = self.keys(ui, &all, &permissions) }
         });
         self.latest.all = Some(all);
-        if let Some(filter) = wanted {
-            self.show_uses(filter);
+        if let Some(chosen) = wanted {
+            self.show_uses(chosen);
         }
         true
     }

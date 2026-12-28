@@ -19,8 +19,8 @@ pub enum Msg {
     Menu(Menu),
     /// The history, only the lines with this text.
     History(String),
-    /// Who used the SSH keys, only the lines with this text.
-    SshUses(String),
+    /// Who used the SSH key of this line, for the same.
+    SshUses(Box<AccessEvent>),
     /// All about one line of the history, and how often it came.
     Details(Box<AccessEvent>, u32),
     /// The next read like this one asks again.
@@ -78,8 +78,10 @@ impl Link {
 impl Msg {
     /// What came before this line. SSH keys have a window of their own.
     pub fn before(e: &AccessEvent) -> Msg {
-        let filter = texts::subject(e).trim_end_matches('*').into(); // "acme/*" was allowed for an hour
-        if e.signs.is_some() { Msg::SshUses(filter) } else { Msg::History(filter) }
+        if e.signs.is_some() {
+            return Msg::SshUses(e.clone().into());
+        }
+        Msg::History(texts::subject(e).trim_end_matches('*').into()) // "acme/*" was allowed for an hour
     }
 }
 
