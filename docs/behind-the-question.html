@@ -176,33 +176,33 @@ const REMOTE = [
 const SSH = [
   {
     from: 0, to: 44.5, title: "1. You say yes: KeyKnock signs, and only the signature goes out",
-    typed: "Put the new version online", command: "ssh deploy@web.example.com ./deploy.sh", challenge: "7f3a",
+    typed: "Put the new version online", command: "ssh deploy@web.example.com ./deploy.sh",
     record: "acme/web-ssh", about: "The web server of the shop", user: "deploy", server: "web.example.com", answer: "Allow once",
     ask: 14.2, press: 19.4, note: [30.2, "yes", "claude.exe signed, you allowed it"],
     output: [40, ["", "  Version 2.4 of the shop is online"]],
     history: [[13.8, "", "asked"], [21.8, "yes", "allowed"], [24.9, "yes", "signed"]],
     steps: [
-      [4, "ssh \u2192 server", "connects, gets a challenge: 7f3a, new every time", ["connect", "challenge"]],
-      [8.6, "ssh \u2192 KeyKnock", "sign 7f3a, to log in to web.example.com as deploy", ["asks"]],
-      [12.6, "KeyKnock \u2192 you", "claude.exe asks for the first time: may it?", ["toYou"]],
+      [4, "ssh \u2192 server", "connects, gets a challenge: a number, new every time", ["connect", "challenge"]],
+      [8.6, "ssh \u2192 KeyKnock", "sign it, to log in to web.example.com as deploy", ["asks"]],
+      [12.6, "KeyKnock \u2192 you", "asks your permission for claude.exe", ["toYou"]],
       [20.6, "you \u2192 KeyKnock", "yes, once", ["yes"]],
       [23.8, "KeyKnock \u2192 OpenBao", "reads the private key", ["look", "value"]],
-      [27.4, "KeyKnock signs", "private key + 7f3a = a signature, good only for 7f3a", ["sign"]],
+      [27.4, "KeyKnock signs", "private key + challenge = a signature, good only once", ["sign"]],
       [32.4, "KeyKnock \u2192 ssh", "only the signature. The private key does not go out", ["signature"]],
       [36.8, "ssh \u2192 server", "the public key there fits the signature: logged in", ["login"]],
     ],
   },
   {
     from: 44.5, to: 73, title: "2. You say no: nothing is signed, and nobody logs in",
-    typed: "Delete the old orders", command: "ssh root@db.example.com ./delete-orders.sh", challenge: "c91d",
+    typed: "Delete the old orders", command: "ssh root@db.example.com ./delete-orders.sh",
     record: "acme/db-ssh", about: "The database server, with all orders", user: "root", server: "db.example.com", answer: "Deny",
     ask: 12.8, press: 17, note: [19.8, "no", "claude.exe DENIED"],
     output: [23.6, ["no", "  sign_and_send_pubkey: signing failed for ED25519 \"acme/db-ssh\" from agent: agent refused operation"], ["no", "  root@db.example.com: Permission denied (publickey)."]],
     history: [[12.4, "", "asked"], [19.4, "no", "denied"]],
     steps: [
-      [4, "ssh \u2192 server", "connects, gets a challenge: c91d, new every time", ["connect", "challenge"]],
-      [7.8, "ssh \u2192 KeyKnock", "sign c91d, to log in to db.example.com as root", ["asks"]],
-      [11.2, "KeyKnock \u2192 you", "claude.exe asks for the first time: may it?", ["toYou"]],
+      [4, "ssh \u2192 server", "connects, gets a challenge: a number, new every time", ["connect", "challenge"]],
+      [7.8, "ssh \u2192 KeyKnock", "sign it, to log in to db.example.com as root", ["asks"]],
+      [11.2, "KeyKnock \u2192 you", "asks your permission for claude.exe", ["toYou"]],
       [18.2, "you \u2192 KeyKnock", "no: the private key is not even read", ["no"]],
       [21.6, "KeyKnock \u2192 ssh", "the refusal: ssh has no signature for the server", ["refused"]],
     ],
@@ -224,7 +224,7 @@ if (isRemote) Object.assign(WAYS, {
 });
 if (isSsh) Object.assign(WAYS, {
   connect: [[62, 134, 62, 214], "dot", [62, 156, 0, 31]], login: [[62, 134, 62, 214], "signature", [62, 156, 0, 31]], challenge: [[122, 214, 122, 134], "challenge"],
-  asks: [[168, 58, 252, 58], "challenge"], sign: [[366, 113, 396, 113], "none", [432, 52]],
+  asks: [[168, 58, 252, 58], "challenge"], sign: [[388, 113, 405, 113], "none", [432, 52]],
   signature: [[252, 104, 168, 104], "signature"], refused: [[252, 104, 168, 104], "no"],
 });
 const PASS = 1.1; // how long a way takes
@@ -235,10 +235,10 @@ const smooth = x => x * x * (3 - 2 * x);
 const text = (x, y, words, kind = "") => `<text x="${x}" y="${y}" class="${kind}">${words}</text>`;
 const box = (x, y, w, h, isOn, more = "") => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="7" fill="${isOn ? "#e6f0fa" : "#f5f6f8"}" stroke="${isOn ? "#005fb8" : "#8c959f"}" stroke-width="${isOn ? 3 : 1.5}" ${more}/>`;
 const number = (x, y, n, isNow) => `<circle cx="${x}" cy="${y}" r="13" fill="${isNow ? "#005fb8" : "#dfe3e8"}" stroke="#fff" stroke-width="2"/><text x="${x}" y="${y + 6}" class="number" style="fill: ${isNow ? "#fff" : "#1f2328"}">${n}</text>`;
-const chip = words => `<rect x="-24" y="-13" width="48" height="26" rx="4" fill="#fff" stroke="#1f2328" stroke-width="1.5"/><text y="5" style="font: 600 16px Consolas, monospace; text-anchor: middle">${words}</text>`;
 const put = (x, y, icon) => `<g transform="translate(${x} ${y})">${icon}</g>`;
 const ICONS = {
   none: "",
+  challenge: "<rect x='-37' y='-13' width='74' height='26' rx='4' fill='#fff' stroke='#1f2328' stroke-width='1.5'/><text y='5' style='font-size: 15px; font-weight: 600; text-anchor: middle'>challenge</text>",
   dot: "<circle r='8' fill='#1f2328'/>",
   no: "<circle r='11' fill='#b22222'/><path d='M-4 -4L4 4M4 -4L-4 4' stroke='#fff' stroke-width='2.6'/>",
   yes: "<circle r='11' fill='#146e28'/><path d='M-5 0L-1 4L5 -4' fill='none' stroke='#fff' stroke-width='2.6'/>",
@@ -289,14 +289,14 @@ function picture(p, t) {
     const isIn = isOver("login");
     // what each of them has: the key is only ever in KeyKnock and in OpenBao
     out.push(text(66, 60, "has no key", "no"), put(670, 115, ICONS.key));
-    if (isOver("challenge")) out.push(put(54, 113, chip(p.challenge)));
-    if (isOver("signature")) out.push(put(112, 113, ICONS.signature));
-    if (isOver("asks")) out.push(put(338, 113, chip(p.challenge)));
+    if (isOver("challenge")) out.push(put(61, 113, ICONS.challenge));
+    if (isOver("signature")) out.push(put(130, 113, ICONS.signature));
+    if (isOver("asks")) out.push(put(349, 113, ICONS.challenge));
     if (isOver("value") && !isOver("login")) out.push(put(282, 113, ICONS.key));
-    if (ways.includes("sign") || isOver("sign") && !isOver("login")) out.push(text(301, 119, "+"), arrow(WAYS.sign[0], ways.includes("sign")));
-    if (isOver("sign") && !isOver("login")) out.push(put(420, 113, ICONS.signature));
+    if (ways.includes("sign") || isOver("sign") && !isOver("login")) out.push(text(300, 119, "+"), arrow(WAYS.sign[0], ways.includes("sign")));
+    if (isOver("sign") && !isOver("login")) out.push(put(426, 113, ICONS.signature));
     out.push(`<rect x="16" y="214" width="152" height="82" rx="7" fill="${isIn ? "#e6f0fa" : "#f5f6f8"}" stroke="#b06a00" stroke-width="${isIn ? 3 : 1.5}"/>`, text(30, 239, "Server", "place"), text(30, 260, p.server, "soft"));
-    if (t >= p.steps[0][0] + PASS) out.push(put(136, 230, chip(p.challenge)));
+    if (t >= p.steps[0][0] + PASS) out.push(put(127, 230, ICONS.challenge));
     out.push(text(30, 284, isIn ? "logged in" : "has the public key", isIn ? "yes" : "soft"));
   } else out.push(box(16, 206, 152, 62, isStarted, isStarted ? "" : 'stroke-dasharray="6 4"'), text(30, 232, "node", "name"), text(30, 254, isStarted ? "runs" : "not started", isStarted ? "yes" : "soft"));
 
@@ -334,7 +334,7 @@ function picture(p, t) {
     const part = (since - k * PASS) / PASS;
     if (part < 0 || part >= 1) return;
     const [corners, what] = WAYS[way];
-    out.push(`<g transform="translate(${along(corners, smooth(part))})">${what === "challenge" ? chip(p.challenge) : ICONS[what]}</g>`);
+    out.push(`<g transform="translate(${along(corners, smooth(part))})">${ICONS[what]}</g>`);
   });
   return out.join("");
 }
@@ -369,7 +369,7 @@ function draw(now) {
   $("asker").toggleAttribute("hidden", !isOpen);
   $("dark").style.opacity = 0.6 * open;
   if (isOpen) {
-    $("asker").innerHTML = arrow(WAYS.toYou[0], true) + number(320, 3, done.length, true) + you(true) + (isSsh ? keyknock(true) + put(338, 113, chip(p.challenge)) + text(370, 119, "asks you") : keyknock(true, "waits for you"));
+    $("asker").innerHTML = arrow(WAYS.toYou[0], true) + number(320, 3, done.length, true) + you(true) + (isSsh ? keyknock(true) + put(349, 113, ICONS.challenge) : keyknock(true, "waits for you"));
     const button = (name, kind = "") => `<span class="${kind} ${isPressed && name === p.answer ? "pressed" : ""}" data-name="${name}">${name}</span>`;
     $("ask").innerHTML = `<header>KeyKnock asks you</header><main><b>claude.exe</b> <span class="soft">&nbsp;signed by Anthropic, PBC</span><h3>${isSsh ? `Log in to ${p.server} as ${p.user}?` : `Read ${p.record}${isRemote ? " on the server work" : ""}?`}</h3>
       ${isSsh ? `<div class="soft">With the key ${p.record}. The program gets the signature, not the key.</div>` : ""}${p.about ? `<div class="soft">${p.about}</div>` : ""}
