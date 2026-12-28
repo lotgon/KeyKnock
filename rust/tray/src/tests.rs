@@ -729,7 +729,37 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     screen.0.get_by_label("Not read in 30 days").click();
     screen.steps();
 
-    // looking is no news, and a new record comes by itself
+    // looking is no news
+    assert_eq!(lines, all_lines(&host).len());
+
+    // the SSH keys with their servers. A computer may have a ~/.ssh/config with others
+    let public = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIazEu89wgQZ4bqs3d63QSMzYVa0MuJ2e2gKTKqu+UUO";
+    page.post("secrets/data/acme/web-ssh", serde_json::json!({ "data": { "ssh-private-key": "fake-value" } })).await.unwrap();
+    page.post("secrets/metadata/acme/web-ssh", serde_json::json!({ "custom_metadata": { "description": "Servers of the web shop", "ssh-public-key": public } })).await.unwrap();
+    let signs = Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: "web.example.com".into() };
+    host.history.add(&AccessEvent { signs: Some(signs), ..ago(2, "acme/web-ssh", "ssh.exe") }).unwrap();
+    news.fetch_add(1, Ordering::Relaxed);
+    screen.wait_for("acme/web-ssh");
+    let lines = all_lines(&host).len();
+    screen.0.get_by_label("SSH keys").click();
+    screen.wait_for("web.example.com");
+    assert!(screen.has("Servers of the web shop") && screen.has("deploy") && screen.has("2 days ago") && screen.has("nobody"));
+    assert!(!screen.has("Not read in 30 days") && !screen.has("web/hosting"));
+    screen.0.get_by_role(egui::Role::TextInput).focus();
+    screen.0.run_steps(2);
+    screen.0.get_by_role(egui::Role::TextInput).type_text("SHOP");
+    screen.steps();
+    assert!(screen.has("web.example.com"));
+    screen.0.get_by_role(egui::Role::TextInput).type_text("no such");
+    screen.steps();
+    assert!(!screen.has("web.example.com") && screen.has("None like that"));
+    screen.0.key_combination_modifiers(egui::Modifiers::COMMAND, &[Key::A]);
+    screen.0.run_steps(2);
+    screen.key(Key::Delete);
+    screen.0.get_by_label("Secrets").click();
+    screen.steps();
+
+    // that neither, and a new record comes by itself
     assert_eq!(lines, all_lines(&host).len());
     write(&page, "acme/build-two", "fake-value").await;
     news.fetch_add(1, Ordering::Relaxed);
