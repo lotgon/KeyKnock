@@ -88,7 +88,7 @@ windows and back (a window never waits), one file for every window. `system.rs` 
   switched on in the menu of the icon, nothing comes up and a question is refused at once. It never allows anything; what has "always" goes on. Afterwards one note
   says how many questions were refused. `SHQueryUserNotificationState` tells about the full screen; it saw the owner's game. A remote desktop or a browser in
   full screen counts too, therefore the setting. A question or a note that is on the screen when it begins goes away within a second; the question counts as refused.
-- **The look of a question** (owner, 2026-12-24, after the window of another program): who asks and its signer or folder, the question as the heading, the reason as a quote (it is
+- **The look of a question** (owner, 2026-12-24, after the window of another program): one line says who wants what, then named fields (since 2026-12-28): what, who, why (marked as
   the program's word, not KeyKnock's), one line of buttons. Few styles: heading, text, small grey text; blue is only the main button (`look::main_button`), at the lower right of
   every window. All else is behind "Details". A warning that changes the answer (KeyKnock can not see which program asks, red lines of a change) is never hidden there.
   "Allow once" is blue, but the focus is on "Deny": Enter allows nothing, because the window comes up while the owner types.
