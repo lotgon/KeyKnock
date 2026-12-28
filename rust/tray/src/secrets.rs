@@ -8,6 +8,7 @@ use chrono::{DateTime, FixedOffset, Local};
 use eframe::egui::{self, RichText, ScrollArea, TextEdit, Ui};
 use egui_extras::{Column, TableBuilder};
 use keyknock_core::{AccessEvent, Host, Overview, Permission, RecordInfo, RecordView, SshKeyView, SshServer, matches};
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
@@ -17,6 +18,8 @@ use std::time::{Duration, Instant};
 const PAUSE: Duration = Duration::from_secs(3);
 /// It is tried again by itself, and each time is a line in the log.
 const PAUSE_AFTER_PROBLEM: Duration = Duration::from_secs(10);
+
+const COPY: &str = "Copy the name";
 
 pub struct SecretsWindow {
     link: Link,
@@ -29,8 +32,10 @@ pub struct SecretsWindow {
     seen: Option<u64>,
     looked: Option<Instant>,
     all: Option<Overview>,
-    /// The page with the SSH keys.
-    ssh: bool,
+    page: Page,
+    sort: By,
+    /// The order is turned round.
+    is_reversed: bool,
     filter: String,
     /// Only those nobody has read in 30 days.
     unused: bool,
@@ -39,9 +44,27 @@ pub struct SecretsWindow {
     work: Work<SecretsWindow>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Page {
+    All,
+    /// Without the SSH keys.
+    Secrets,
+    /// With their servers.
+    SshKeys,
+}
+
+/// The columns of the list. By name the records stand under their companies.
+#[derive(Clone, Copy, PartialEq)]
+enum By {
+    Name,
+    About,
+    LastRead,
+    Programs,
+}
+
 impl SecretsWindow {
     pub fn new(link: Link, host: Arc<Host>, home: PathBuf, news: Arc<AtomicU64>) -> SecretsWindow {
-        SecretsWindow { link, host, home, news, seen: None, looked: None, all: None, ssh: false, filter: String::new(), unused: false, chosen: None, work: Work::default() }
+        SecretsWindow { link, host, home, news, seen: None, looked: None, all: None, page: Page::All, sort: By::Name, is_reversed: false, filter: String::new(), unused: false, chosen: None, work: Work::default() }
     }
 
     fn look_again(&mut self, ui: &Ui) {
@@ -58,32 +81,59 @@ impl SecretsWindow {
         self.work.start(&self.link, ui, "", async move { host.overview(&home).await }, move |w, all| (w.all, w.seen) = (Some(all), Some(news)));
     }
 
-    fn list(&mut self, ui: &mut Ui, all: &Overview, permissions: &[Permission]) {
+    fn rows<'a>(&self, all: &'a Overview, permissions: &[Permission]) -> Vec<Row<'a>> {
         let lower = self.filter.to_lowercase();
         let words: Vec<_> = lower.split_whitespace().collect();
-        let mut rows = vec![];
         let company = |r: &RecordView| r.info.name.split_once('/').map(|(company, _)| company.to_owned());
         let (in_company, alone): (Vec<_>, Vec<_>) = all.records.iter().partition(|r| company(r).is_some());
-        for r in in_company.into_iter().chain(alone) {
+        let is_wanted = |r: &&RecordView| {
             let text = format!("{}\n{}", r.info.name, r.info.about).to_lowercase();
-            if !words.iter().all(|word| text.contains(word)) || self.unused && r.used.reads_in_month > 0 {
-                continue;
-            }
+            words.iter().all(|word| text.contains(word)) && (!self.unused || r.used.reads_in_month == 0) && (self.page != Page::Secrets || r.info.ssh_key.is_empty())
+        };
+        let mut records: Vec<_> = in_company.into_iter().chain(alone).filter(is_wanted).collect();
+        match self.sort {
+            By::Name => {}
+            By::About => records.sort_by_cached_key(|r| (r.info.about.is_empty(), r.info.about.to_lowercase())),
+            By::LastRead => records.sort_by_key(|r| Reverse(r.used.last_read.as_ref().map(|e| e.time))),
+            By::Programs => records.sort_by_cached_key(|r| match programs(&may_read(permissions, &r.info)) {
+                0 if r.info.asks => Reverse(None),
+                n => Reverse(Some(n)),
+            }),
+        }
+        if self.is_reversed {
+            records.reverse();
+        }
+        if self.sort != By::Name {
+            return records.into_iter().map(|r| Row::Record(r, String::new())).collect();
+        }
+        let mut rows = vec![];
+        for r in records {
             let company = company(r).unwrap_or_default();
             if !matches!(rows.last(), Some(Row::Record(_, last)) if *last == company) {
                 rows.push(Row::Company(company.clone()));
             }
             rows.push(Row::Record(r, company));
         }
+        rows
+    }
+
+    fn list(&mut self, ui: &mut Ui, all: &Overview, permissions: &[Permission]) {
+        let rows = self.rows(all, permissions);
         if rows.is_empty() {
             ui.label(RichText::new(if all.records.is_empty() { "No secrets yet. The first one:  kk set acme/jira#password" } else { "None like that." }).weak());
             return;
         }
+        let names = (ui.available_width() * 0.25).clamp(210.0, 360.0);
         let table = TableBuilder::new(ui).striped(false).auto_shrink([false, false]).sense(egui::Sense::click());
-        let table = table.column(Column::exact(210.0).clip(true)).column(Column::remainder().at_least(80.0).clip(true)).column(Column::exact(100.0).clip(true)).column(Column::exact(160.0).clip(true));
+        let table = table.column(Column::exact(names).clip(true)).column(Column::remainder().at_least(80.0).clip(true)).column(Column::exact(100.0).clip(true)).column(Column::exact(160.0).clip(true));
         let table = table.header(26.0, |mut header| {
-            for name in ["Secret", "What it is", "Last read", "Reads without asking"] {
-                header.col(|ui| _ = ui.label(RichText::new(name).weak()));
+            for (name, by) in [("Secret", By::Name), ("What it is", By::About), ("Last read", By::LastRead), ("Reads without asking", By::Programs)] {
+                header.col(|ui| {
+                    let arrow = (self.sort == by).then_some(self.is_reversed);
+                    if look::column(ui, name, arrow).clicked() {
+                        (self.sort, self.is_reversed) = (by, self.sort == by && !self.is_reversed);
+                    }
+                });
             }
         });
         let (mut clicked, mut history) = (None, false);
@@ -104,10 +154,14 @@ impl SecretsWindow {
                     };
                     row.col(|ui| _ = ui.horizontal(|ui| {
                         ui.add_space(14.0);
+                        if !r.info.ssh_key.is_empty() {
+                            look::key(ui, "SSH key");
+                        }
                         let short = name.strip_prefix(&format!("{company}/")).unwrap_or(name);
                         let label = look::one_line(ui, short).interact(egui::Sense::click());
                         label.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
                         click(&label);
+                        self.menu(&label, name);
                     }));
                     row.col(|ui| _ = look::one_line(ui, RichText::new(&r.info.about).weak()));
                     row.col(|ui| _ = match &r.used.last_read {
@@ -121,6 +175,7 @@ impl SecretsWindow {
                         n => ui.label(format!("{n} programs")),
                     });
                     click(&row.response());
+                    self.menu(&row.response(), name);
                 }
             });
         });
@@ -130,6 +185,20 @@ impl SecretsWindow {
             }
             self.chosen = Some(name);
         }
+    }
+
+    /// With the right mouse button.
+    fn menu(&self, on: &egui::Response, name: &str) {
+        on.context_menu(|ui| {
+            if ui.button(COPY).clicked() {
+                ui.ctx().copy_text(name.into());
+                ui.close();
+            }
+            if ui.button("History").clicked() {
+                self.link.send(Msg::History(name.into()));
+                ui.close();
+            }
+        });
     }
 
     fn ssh_keys(&self, ui: &mut Ui, all: &Overview, permissions: &[Permission]) {
@@ -168,13 +237,24 @@ impl SecretsWindow {
 
     fn ssh_key(&self, ui: &mut Ui, key: &SshKeyView) {
         ui.horizontal(|ui| {
-            ui.label(look::bold(self.key_name(key))).on_hover_text(&key.fingerprint);
+            let name = look::bold(self.key_name(key));
             match &key.record {
-                Some(record) => if ui.link("History").clicked() {
-                    self.link.send(Msg::History(record.clone()));
-                },
-                None if key.fingerprint.is_empty() => look::notable(ui, "only a file, and without its .pub file nobody can tell which key it is"),
-                None => look::notable(ui, "only a file, KeyKnock does not ask about it"),
+                Some(record) => {
+                    let name = ui.link(name).on_hover_text(format!("Its history\n{}", key.fingerprint));
+                    self.menu(&name, record);
+                    if name.clicked() | ui.link("History").clicked() {
+                        self.link.send(Msg::History(record.clone()));
+                    }
+                    if ui.link(COPY).clicked() {
+                        ui.ctx().copy_text(record.clone());
+                    }
+                    return;
+                }
+                None => _ = ui.label(name).on_hover_text(&key.fingerprint),
+            }
+            match key.fingerprint.is_empty() {
+                true => look::notable(ui, "only a file, and without its .pub file nobody can tell which key it is"),
+                false => look::notable(ui, "only a file, KeyKnock does not ask about it"),
             }
         });
         if !key.about.is_empty() {
@@ -236,6 +316,9 @@ impl SecretsWindow {
         let pressed = look::bottom(ui, &Default::default(), false, &["History", "Value..."]);
         look::let_copy(ui);
         look::page(ui, &r.info.name, false, |ui| {
+            if ui.link(COPY).clicked() {
+                ui.ctx().copy_text(r.info.name.clone());
+            }
             if r.info.about.is_empty() {
                 look::hint(ui, "No description. An agent or you can add one:  kk describe");
             } else {
@@ -291,7 +374,7 @@ impl SecretsWindow {
 
 enum Row<'a> {
     Company(String),
-    /// With its company.
+    /// With the company it stands under, or none.
     Record(&'a RecordView, String),
 }
 
@@ -349,19 +432,20 @@ impl Window for SecretsWindow {
             });
             return true;
         };
-        if let Some(r) = all.records.iter().find(|r| !self.ssh && Some(&r.info.name) == self.chosen.as_ref()) {
+        if let Some(r) = all.records.iter().find(|r| self.page != Page::SshKeys && Some(&r.info.name) == self.chosen.as_ref()) {
             let side = egui::Frame::new().fill(ui.visuals().extreme_bg_color);
             egui::Panel::right("details").exact_size(320.0).resizable(false).frame(side).show(ui, |ui| self.details(ui, r, all.since, &permissions));
         }
         egui::CentralPanel::default_margins().frame(egui::Frame::new().inner_margin(10)).show(ui, |ui| {
             ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 32.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if !self.ssh {
+                if self.page != Page::SshKeys {
                     ui.checkbox(&mut self.unused, "Not read in 30 days");
                 }
-                let hint = if self.ssh { "Filter: key or server" } else { "Filter: name or description" };
+                let hint = if self.page == Page::SshKeys { "Filter: key or server" } else { "Filter: name or description" };
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.selectable_value(&mut self.ssh, false, "Secrets");
-                    if ui.selectable_value(&mut self.ssh, true, "SSH keys").clicked() {
+                    ui.selectable_value(&mut self.page, Page::All, "All");
+                    ui.selectable_value(&mut self.page, Page::Secrets, "Secrets");
+                    if ui.selectable_value(&mut self.page, Page::SshKeys, "SSH keys").clicked() {
                         self.seen = None; // the settings of ssh may be others now
                     }
                     ui.add(TextEdit::singleline(&mut self.filter).hint_text(hint).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)));
@@ -370,7 +454,7 @@ impl Window for SecretsWindow {
             if self.work.line.1 {
                 look::problem(ui, &self.work.line.0);
             }
-            if self.ssh {
+            if self.page == Page::SshKeys {
                 self.ssh_keys(ui, &all, &permissions);
             } else {
                 self.list(ui, &all, &permissions);

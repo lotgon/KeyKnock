@@ -115,6 +115,30 @@ pub fn one_line(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> Response {
     ui.add(Label::new(text).truncate())
 }
 
+/// The name of a column that sorts the list, with an arrow when it does now. `Some(true)`: turned round.
+pub fn column(ui: &mut Ui, name: &str, arrow: Option<bool>) -> Response {
+    let label = ui.add(Label::new(RichText::new(name).weak()).selectable(false).sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand);
+    if let Some(is_reversed) = arrow {
+        let (at, tip) = (label.rect.right_center() + egui::vec2(10.0, 0.0), if is_reversed { -3.0 } else { 3.0 });
+        let corners = vec![at + egui::vec2(-4.0, -tip), at + egui::vec2(4.0, -tip), at + egui::vec2(0.0, tip)];
+        ui.painter().add(egui::Shape::convex_polygon(corners, ui.visuals().weak_text_color(), egui::Stroke::NONE));
+    }
+    label
+}
+
+/// A small picture of a key: the fonts have none.
+pub fn key(ui: &mut Ui, meaning: &str) {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+    let line = egui::Stroke::new(1.6, color(ui, Tone::Notable));
+    let at = |x, y| rect.min + egui::vec2(x, y);
+    ui.painter().circle_stroke(at(4.5, 8.0), 3.3, line);
+    for (from, to) in [(at(7.8, 8.0), at(15.5, 8.0)), (at(11.5, 8.0), at(11.5, 11.5)), (at(14.7, 8.0), at(14.7, 11.5))] {
+        ui.painter().line_segment([from, to], line);
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, meaning));
+    response.on_hover_text(meaning);
+}
+
 /// A name in front of a text field. `true`: Enter was pressed in it.
 pub fn field(ui: &mut Ui, name: &str, text: &mut String, width: f32) -> (Response, bool) {
     any_field(ui, name, TextEdit::singleline(text), width)

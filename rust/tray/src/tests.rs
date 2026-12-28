@@ -86,6 +86,20 @@ impl Screen {
         self.steps();
     }
 
+    /// What the last click puts into the clipboard.
+    #[track_caller]
+    fn copied(&mut self) -> String {
+        for _ in 0..4 {
+            self.0.step();
+            for command in &self.0.output().platform_output.commands {
+                if let egui::OutputCommand::CopyText(text) = command {
+                    return text.clone();
+                }
+            }
+        }
+        panic!("nothing was copied");
+    }
+
     /// Slow work goes on in the background.
     #[track_caller]
     fn wait_for(&mut self, text: &str) {
@@ -716,6 +730,12 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     assert!(matches!(messages.try_recv(), Ok(Msg::History(filter)) if filter == "acme/jira"));
     screen.press("Value...");
     assert!(matches!(messages.try_recv(), Ok(Msg::Menu(Menu::Page))));
+    screen.0.get_by_label("Copy the name").click();
+    assert_eq!("acme/jira", screen.copied());
+    screen.0.get_by_role_and_label(egui::Role::Button, "web/hosting").click_secondary();
+    screen.steps();
+    screen.0.get_by_role_and_label(egui::Role::Button, "Copy the name").click();
+    assert_eq!("web/hosting", screen.copied());
 
     screen.0.get_by_role(egui::Role::TextInput).focus();
     screen.0.run_steps(2);
@@ -732,6 +752,29 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     screen.0.get_by_label("Not read in 30 days").click();
     screen.steps();
 
+    screen.0.set_size(egui::vec2(1100.0, 600.0)); // as it opens: all columns fit beside the details
+    screen.steps();
+
+    // by a column the companies are gone; the second click turns the order round
+    let in_order = |screen: &Screen, names: &[&str]| {
+        let tops: Vec<_> = names.iter().map(|name| screen.0.get_by_role_and_label(egui::Role::Button, name).rect().top()).collect();
+        tops.is_sorted()
+    };
+    assert!(in_order(&screen, &["acme/gitlab", "acme/jira", "web/hosting", "notes"]) && screen.has("Without a company"));
+    for (column, names) in [("What it is", ["acme/jira", "acme/gitlab"]), ("Last read", ["acme/jira", "acme/gitlab"]), ("Reads without asking", ["acme/jira", "acme/gitlab"]), ("Secret", ["acme/gitlab", "acme/jira"])] {
+        screen.0.get_by_label(column).click();
+        screen.steps();
+        assert!(in_order(&screen, &names) && screen.has("Without a company") == (column == "Secret"), "{column}");
+        if column != "Secret" {
+            assert!(in_order(&screen, &[names[1], "web/hosting"]), "{column}");
+        }
+        screen.0.get_by_label(column).click();
+        screen.steps();
+        assert!(in_order(&screen, &[names[1], names[0]]), "{column}, turned round");
+    }
+    screen.0.get_by_label("Secret").click();
+    screen.steps();
+
     // looking is no news
     assert_eq!(lines, all_lines(&host).len());
 
@@ -743,6 +786,7 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     host.history.add(&AccessEvent { signs: Some(signs), ..ago(2, "acme/web-ssh", "ssh.exe") }).unwrap();
     news.fetch_add(1, Ordering::Relaxed);
     screen.wait_for("acme/web-ssh");
+    assert_eq!(1, screen.0.get_all_by_label("SSH key").count());
     for (file, text) in [("web", "made up"), ("web.pub", public), ("nas", "made up")] {
         std::fs::write(home.join(".ssh").join(file), text).unwrap();
     }
@@ -752,6 +796,9 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     assert!(screen.has("Servers of the web shop") && screen.has("deploy@web.example.com") && screen.has("2 days ago") && screen.has("nobody"));
     assert!(screen.has("Also still a file, which programs can use without KeyKnock: ~/.ssh/web") && screen.has("~/.ssh/nas") && screen.has("which key it is"));
     assert!(!screen.has("Not read in 30 days") && !screen.has("web/hosting"));
+    screen.0.get_by_label("acme/web-ssh").click();
+    screen.steps();
+    assert!(matches!(messages.try_recv(), Ok(Msg::History(filter)) if filter == "acme/web-ssh"));
     screen.0.get_by_role(egui::Role::TextInput).focus();
     screen.0.run_steps(2);
     screen.0.get_by_role(egui::Role::TextInput).type_text("SHOP");
@@ -765,6 +812,10 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     screen.key(Key::Delete);
     screen.0.get_by_label("Secrets").click();
     screen.steps();
+    assert!(screen.has("acme/gitlab") && !screen.has("acme/web-ssh"));
+    screen.0.get_by_label("All").click();
+    screen.steps();
+    assert!(screen.has("acme/gitlab") && screen.has("acme/web-ssh"));
 
     // that neither, and a new record comes by itself
     assert_eq!(lines, all_lines(&host).len());
