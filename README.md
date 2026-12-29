@@ -175,7 +175,7 @@ kk run --why "weekly report" -- python report.py   # the program gets the variab
 ```powershell
 kk ssh add $HOME\.ssh\id_ed25519 --to acme/web-ssh   # stores the key; one with a passphrase asks for it, hidden
 kk ssh config                                        # once: leads ssh to KeyKnock, with lines at the beginning of ~/.ssh/config
-ssh deploy@web.example.com                           # KeyKnock asks: claude.exe wants to log in to web.example.com as the user deploy
+ssh deploy@web.example.com                           # KeyKnock asks about a login to a server: web.example.com, as the user deploy
 ```
 
 - Every connection has a challenge, a number that is new each time (in SSH it is the session id, which `ssh` and the server make together). KeyKnock signs it, and the server checks the signature with the public key.
