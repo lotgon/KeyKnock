@@ -50,7 +50,7 @@ pub fn kind(e: &AccessEvent) -> String {
 /// What a line is about: the server of a login, the record, or the account when there is none. An SSH key is never in it, see [`ssh_key`].
 pub fn subject(e: &AccessEvent) -> String {
     match &e.signs {
-        Some(Signs::Login { host, host_key, .. }) => match host.split(", ").next().unwrap_or_default() {
+        Some(Signs::Login { host, host_key, .. }) => match host.split(", ").find(|name| !is_address(name)).or(host.split(", ").next()).unwrap_or_default() {
             "" if host_key.is_empty() => "unknown server".into(),
             "" => host_key.clone(),
             name => name.into(),
@@ -59,6 +59,12 @@ pub fn subject(e: &AccessEvent) -> String {
         None if e.secret.is_empty() => e.who.clone(),
         None => e.what(),
     }
+}
+
+/// "192.0.2.7", "[192.0.2.7]:2222" or "fe80::1%4", as known_hosts has them: a name tells the owner more.
+fn is_address(name: &str) -> bool {
+    let inside = name.strip_prefix('[').and_then(|rest| rest.split_once(']')).map_or(name, |(inside, _)| inside);
+    inside.split('%').next().is_some_and(|address| address.parse::<std::net::IpAddr>().is_ok())
 }
 
 /// The user of a login.
@@ -243,6 +249,20 @@ mod tests {
         let said: Vec<_> = who_asks(&e).into_iter().filter(|(name, _)| name.starts_with("It says")).map(|(_, text)| text).collect();
         assert_eq!(["node", r"C:\work\shop\"], *said);
         assert_eq!("shop", folder_name(&e));
+    }
+
+    #[test]
+    fn a_server_is_called_by_its_name_and_not_by_its_address() {
+        let login = |host: &str| AccessEvent { signs: Some(Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: host.into() }), ..AccessEvent::new(AccessKind::Read, "default", "acme/web-ssh") };
+        for (names, shown) in [
+            ("web.example.com, web.lan", "web.example.com"),
+            ("192.0.2.7, [192.0.2.7]:2222, fe80::1%4, web.example.com", "web.example.com"),
+            ("192.0.2.7, [web.example.com]:2222", "[web.example.com]:2222"),
+            ("192.0.2.7, 192.0.2.8", "192.0.2.7"),
+            ("", "SHA256:made-up"),
+        ] {
+            assert_eq!(shown, subject(&login(names)), "{names}");
+        }
     }
 
     #[test]
