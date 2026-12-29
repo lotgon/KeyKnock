@@ -23,8 +23,8 @@ impl EventWindow {
 }
 
 const ABOUT_NAMES: &str = "The names come from the file known_hosts: ssh writes one there for every name you have used for this server.\n\
-    To remove a name, delete its line. ssh then asks about the server again when you use that name.\n\
-    To choose what KeyKnock shows large, write that name first in the upper line, with a comma after it.\n\
+    To remove a name, delete it: the whole line, or only the name when the line has more of them. ssh then asks about the server again when you use that name.\n\
+    To choose what KeyKnock shows large, write that name before all others in the upper line, with a comma after it.\n\
     It holds for new logins, not for this one.";
 
 fn edit_names(lines: &[usize]) -> String {

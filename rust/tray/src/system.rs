@@ -81,7 +81,7 @@ pub fn is_installed() -> bool {
 pub fn edit(file: &std::path::Path) {
     let (program, arguments): (&str, &[&str]) = if cfg!(windows) { ("notepad.exe", &[]) } else if cfg!(target_os = "macos") { ("open", &["-t"]) } else { ("xdg-open", &[]) };
     if let Err(x) = std::process::Command::new(program).args(arguments).arg(file).spawn() {
-        log::error(&format!("Could not open {}", file.display()), &x);
+        keyknock_core::log::error(&format!("Could not open {}", file.display()), &x);
     }
 }
 
