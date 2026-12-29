@@ -419,7 +419,7 @@ impl Window for SettingsWindow {
                 self.doing = Doing::Password(String::new());
             }
         }
-        let needs_owner = [(Page::Backups, self.backups_need_owner()), (Page::Outside, self.host.outside().is_some_and(|o| o.is_problem))];
+        let needs_owner = [(Page::Backups, self.backups_need_owner()), (Page::Outside, self.host.outside().is_some_and(|o| o.problem().is_some()))];
         let mut chosen = wanted.is_some();
         let list = egui::Frame::new().fill(ui.visuals().extreme_bg_color).inner_margin(10);
         Panel::left("pages").exact_size(180.0).resizable(false).frame(list).show(ui, |ui| {

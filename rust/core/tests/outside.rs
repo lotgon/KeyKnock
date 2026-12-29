@@ -4,7 +4,7 @@ mod common;
 
 use axum::{Router, extract::State, http::{HeaderMap, StatusCode, Uri}};
 use common::{Store, no_bao, read, write};
-use keyknock_core::{AccessEvent, AccessKind, Answer, Error, Host, OutsidePlace};
+use keyknock_core::{AccessEvent, AccessKind, Answer, BackupState, Error, Failure, Host, OutsidePlace};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::SeqCst}};
 use std::time::{Duration, Instant};
@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 struct Place {
     is_down: AtomicBool,
+    /// Only the address for the heartbeat.
+    is_deaf: AtomicBool,
     /// The path, the header "Authorization" and the body.
     got: Mutex<Vec<(String, String, Value)>>,
     chats: Mutex<Vec<(i64, &'static str)>>,
@@ -23,6 +25,9 @@ async fn take(State(place): State<Arc<Place>>, uri: Uri, headers: HeaderMap, bod
         return (StatusCode::BAD_GATEWAY, "made-up failure".into());
     }
     let path = uri.path().to_owned();
+    if path.starts_with("/alive") && place.is_deaf.load(SeqCst) {
+        return (StatusCode::NOT_FOUND, String::new());
+    }
     let mut result = json!({});
     if path.ends_with("/getUpdates") {
         result = place.chats.lock().unwrap().iter().map(|(id, name)| json!({ "update_id": 1, "message": { "chat": { "id": id, "first_name": name } } })).collect();
@@ -118,7 +123,7 @@ async fn a_web_address_gets_every_line_in_order_and_no_value() {
     }
     wait_for(|| host.outside().unwrap().error.is_some()).await;
     let state = host.outside().unwrap();
-    assert_eq!((&*address, Some("it answered with status 502"), false), (&*state.place, state.error.as_deref(), state.is_problem));
+    assert_eq!((&*address, Some(Failure { text: "it answered with status 502".into(), lasts: false }), None), (&*state.place, state.error.clone(), state.problem()));
     host.stop().await;
     let host = store.start().await; // also over an end of KeyKnock
     place.is_down.store(false, SeqCst);
@@ -137,7 +142,7 @@ async fn a_web_address_gets_every_line_in_order_and_no_value() {
     assert_eq!("Read acme/after", place.lines()[count]);
 
     // the last line says that nothing comes any more
-    host.switch_off_outside().await.unwrap();
+    assert!(host.switch_off_outside().await.unwrap());
     assert_eq!("Admin the history is not copied to another place any more", place.lines().pop().unwrap());
     assert!(host.outside().is_none() && !store.data.has_secret("outside"));
     let count = place.lines().len();
@@ -192,6 +197,39 @@ async fn a_chat_of_telegram_gets_the_lines_together() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_heartbeat_that_fails_is_told_apart() {
+    if no_bao() {
+        return;
+    }
+    let store = Store::new(5).await;
+    let host = store.start().await;
+    let (place, address) = Place::start().await;
+    let alive = format!("{address}/alive");
+    place.is_deaf.store(true, SeqCst);
+    let error = host.switch_on_outside(OutsidePlace::web(&address, ""), &alive).await.unwrap_err().to_string();
+    assert_eq!(("The address for the heartbeat: it answered with status 404", "[]"), (&*error, &*place.all())); // nothing was promised
+    place.is_deaf.store(false, SeqCst);
+    host.switch_on_outside(OutsidePlace::web(&address, ""), &alive).await.unwrap();
+    wait_for(|| place.lines().len() == 1).await;
+    host.stop().await;
+
+    // the computer was off for three days: no false alarm about the backup
+    let now = chrono::Local::now().fixed_offset();
+    BackupState { last: Some(now - chrono::TimeDelta::days(3)), ..BackupState::new(store.root.join("backups")) }.save(&store.data).unwrap();
+    place.is_deaf.store(true, SeqCst);
+    let host = store.start().await;
+    wait_for(|| host.outside().unwrap().heartbeat_error.is_some()).await;
+    tokio::time::sleep(Duration::from_secs(3)).await; // tried again after 2
+    let state = host.outside().unwrap();
+    assert_eq!((0, None, "it answered with status 404"), (place.of("alert").len(), state.error, &*state.heartbeat_error.unwrap().text));
+
+    place.is_down.store(true, SeqCst);
+    assert!(!host.switch_off_outside().await.unwrap());
+    assert_eq!(None, host.outside());
+    host.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_lost_note_or_a_damaged_target_is_not_silent() {
     if no_bao() {
         return;
@@ -210,8 +248,8 @@ async fn a_lost_note_or_a_damaged_target_is_not_silent() {
     store.data.save_secret("outside", "made-up damage").unwrap();
     let host = store.start().await;
     let state = host.outside().unwrap();
-    assert!(state.is_problem && state.error.unwrap().contains("can not be read"));
-    host.switch_off_outside().await.unwrap();
+    assert!(state.problem().is_some() && state.error.unwrap().text.contains("can not be read"));
+    assert!(!host.switch_off_outside().await.unwrap());
     assert_eq!(None, host.outside());
     host.stop().await;
 }

@@ -65,10 +65,29 @@ pub struct Outside {
     /// Without anything secret.
     pub place: String,
     pub heartbeat: Option<String>,
+    /// The lines do not get through.
+    pub error: Option<Failure>,
+    pub heartbeat_error: Option<Failure>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
     /// What went wrong at the last try.
-    pub error: Option<String>,
-    /// It lasts, so the owner has to look at it.
-    pub is_problem: bool,
+    pub text: String,
+    /// The owner has to look at it.
+    pub lasts: bool,
+}
+
+impl Outside {
+    /// For the icon: what the owner has to look at.
+    pub fn problem(&self) -> Option<&'static str> {
+        let lasts = |failure: &Option<Failure>| failure.as_ref().is_some_and(|f| f.lasts);
+        match () {
+            _ if lasts(&self.error) => Some("The copy of the history does not get out"),
+            _ if lasts(&self.heartbeat_error) => Some("The heartbeat does not get out"),
+            _ => None,
+        }
+    }
 }
 
 /// How far the history has been sent.
@@ -299,6 +318,20 @@ impl Place {
     }
 }
 
+/// When to warn that the last backup is too old: once a day, and not while KeyKnock makes up for the days the computer was off.
+#[derive(Default)]
+struct OldBackup {
+    since: Option<Instant>,
+    warned: Option<Instant>,
+}
+
+impl OldBackup {
+    fn needs_warning(&mut self, is_old: bool, now: Instant) -> bool {
+        self.since = if is_old { self.since.or(Some(now)) } else { None };
+        self.since.is_some_and(|since| now - since >= PATIENCE) && self.warned.is_none_or(|last| now - last > Duration::from_secs(24 * 3600))
+    }
+}
+
 /// A person does not need these in a chat: the line that follows says it too.
 fn is_repeated(e: &AccessEvent) -> bool {
     match e.kind {
@@ -339,9 +372,12 @@ fn next_message<'a>(place: &Place, lines: &[(&'a AccessEvent, u64)]) -> (usize, 
 impl Host {
     /// `None`: the history stays on this computer only.
     pub fn outside(&self) -> Option<Outside> {
-        let errors = self.outgoing.errors.lock().unwrap().clone();
+        let [error, heartbeat_error] = self.outgoing.errors.lock().unwrap().clone().map(|e| e.map(|(since, text)| Failure { text, lasts: since.elapsed() >= PATIENCE }));
         Some(match self.outgoing.target.lock().unwrap().as_ref()? {
-            Err(x) => Outside { place: "unknown".into(), heartbeat: None, error: Some(format!("what KeyKnock knows about it can not be read, switch it off and on again: {x}")), is_problem: true },
+            Err(x) => {
+                let text = format!("what KeyKnock knows about it can not be read, switch it off and on again: {x}");
+                Outside { place: "unknown".into(), heartbeat: None, error: Some(Failure { text, lasts: true }), heartbeat_error: None }
+            }
             Ok(target) => Outside {
                 place: target.place.title(),
                 heartbeat: match &target.place {
@@ -349,8 +385,8 @@ impl Host {
                     Place::Web { .. } => Some(target.place.title()),
                     Place::Telegram { .. } => None,
                 },
-                error: errors.iter().flatten().next().map(|(_, error)| error.clone()),
-                is_problem: errors.iter().flatten().any(|(since, _)| since.elapsed() >= PATIENCE),
+                error,
+                heartbeat_error,
             },
         })
     }
@@ -361,11 +397,12 @@ impl Host {
         if !target.heartbeat.is_empty() {
             check_address(&target.heartbeat)?;
         }
-        let hello = Message { kind: "hello", text: "KeyKnock sends its history here from now on.".into(), event: None, is_loud: true };
-        target.place.send(&hello).await?;
+        // before the first message, which promises that more will come
         if !target.heartbeat.is_empty() {
             expect_success(HTTP.get(&*target.heartbeat)).await.map_err(|x| Error::State(format!("The address for the heartbeat: {x}")))?;
         }
+        let hello = Message { kind: "hello", text: "KeyKnock sends its history here from now on.".into(), event: None, is_loud: true };
+        target.place.send(&hello).await?;
         let title = target.place.title();
         {
             let _sending = self.outgoing.sending.lock().await;
@@ -378,23 +415,25 @@ impl Host {
         self.record_outside(&format!("a copy of the history goes to {title}"))
     }
 
-    /// The last line that goes out says so.
-    pub async fn switch_off_outside(&self) -> Result<()> {
+    /// The last line that goes out says so. `false`: it did not get there.
+    pub async fn switch_off_outside(&self) -> Result<bool> {
         self.record_outside("the history is not copied to another place any more")?;
         let last = async {
-            while self.send_next().await? {}
+            while self.send_next().await? {
+                sleep(self.outgoing.target().map_or(Duration::ZERO, |target| target.place.pause())).await;
+            }
             Result::Ok(())
         };
-        match timeout(Duration::from_secs(15), last).await {
-            Ok(Ok(())) => {}
-            Ok(Err(x)) => log::error("The last lines did not reach the place outside", &x),
-            Err(_) => log::warn("The last lines did not reach the place outside in time"),
+        let done = timeout(Duration::from_secs(30), last).await.unwrap_or_else(|_| Err(Error::State("it took too long".into())));
+        if let Err(x) = &done {
+            log::error("The last lines did not reach the place outside", x);
         }
+        let arrived = done.is_ok() && self.outgoing.target().is_some();
         let _sending = self.outgoing.sending.lock().await;
         self.data.delete_secret(TARGET)?;
         self.outgoing.set(None, None);
         self.ui.state_changed();
-        Ok(())
+        Ok(arrived)
     }
 
     fn record_outside(&self, text: &str) -> Result<()> {
@@ -480,7 +519,7 @@ impl Host {
     pub(crate) async fn send_heartbeats(self: Arc<Self>) {
         let out = &self.outgoing;
         let mut retry = FIRST_RETRY;
-        let mut warned: Option<Instant> = None;
+        let mut old_backup = OldBackup::default();
         loop {
             let Some(target) = out.target() else {
                 out.changed[ALIVE].notified().await;
@@ -488,26 +527,54 @@ impl Host {
             };
             let done = async {
                 match &target.place {
-                    _ if !target.heartbeat.is_empty() => expect_success(HTTP.get(&*target.heartbeat)).await?,
-                    Place::Web { .. } => target.place.send(&Message { kind: "heartbeat", text: format!("KeyKnock {} runs", env!("CARGO_PKG_VERSION")), event: None, is_loud: false }).await?,
-                    Place::Telegram { .. } => {}
+                    _ if !target.heartbeat.is_empty() => expect_success(HTTP.get(&*target.heartbeat)).await,
+                    Place::Web { .. } => target.place.send(&Message { kind: "heartbeat", text: format!("KeyKnock {} runs", env!("CARGO_PKG_VERSION")), event: None, is_loud: false }).await,
+                    Place::Telegram { .. } => Ok(()),
                 }
-                // a backup that failed is in the history, one that did not even begin is not
-                let now = Local::now().fixed_offset();
-                if let Some(backup) = self.backup().filter(|b| b.error.is_none() && b.is_problem(now))
-                    && warned.is_none_or(|last| last.elapsed() > Duration::from_secs(24 * 3600))
-                {
-                    target.place.send(&Message::alert(backup.text(now))).await?;
-                    warned = Some(Instant::now());
-                }
-                Ok(())
             }
             .await;
+            // a backup that failed is in the history, one that did not even begin is not
+            let now = Local::now().fixed_offset();
+            let old = self.backup().filter(|b| b.error.is_none() && b.is_problem(now));
+            if old_backup.needs_warning(old.is_some(), Instant::now()) && let Some(backup) = old {
+                match target.place.send(&Message::alert(backup.text(now))).await {
+                    Ok(()) => old_backup.warned = Some(Instant::now()),
+                    Err(x) => log::error("The warning about the backup could not be sent", &x),
+                }
+            }
             let wait = self.note_outside(ALIVE, done.as_ref().copied(), &mut retry);
             tokio::select! {
                 _ = sleep(if done.is_ok() { HEARTBEAT } else { wait }) => {}
                 _ = out.changed[ALIVE].notified() => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_old_backup_is_worth_a_warning_when_it_stays_old() {
+        let (start, hour) = (Instant::now(), Duration::from_secs(3600));
+        let mut old = OldBackup::default();
+        assert!(!old.needs_warning(true, start)); // the computer was off
+        assert!(!old.needs_warning(false, start + HEARTBEAT)); // made up for
+        assert!(!old.needs_warning(true, start + hour));
+        assert!(old.needs_warning(true, start + hour + HEARTBEAT));
+        assert!(old.needs_warning(true, start + hour + HEARTBEAT * 2)); // the first could not be sent
+        old.warned = Some(start + hour + HEARTBEAT * 2);
+        assert!(!old.needs_warning(true, start + hour * 20));
+        assert!(old.needs_warning(true, start + hour * 26));
+    }
+
+    #[test]
+    fn a_failure_that_lasts_is_named_by_what_fails() {
+        let failure = |lasts| Some(Failure { text: "made-up".into(), lasts });
+        let state = |error, heartbeat_error| Outside { place: String::new(), heartbeat: None, error, heartbeat_error }.problem();
+        assert_eq!((None, None), (state(None, None), state(failure(false), failure(false))));
+        assert_eq!(Some("The heartbeat does not get out"), state(failure(false), failure(true)));
+        assert_eq!(Some("The copy of the history does not get out"), state(failure(true), failure(true)));
     }
 }

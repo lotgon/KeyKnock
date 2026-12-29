@@ -250,9 +250,10 @@ impl App {
     fn show_state(&self) {
         let (Some(tray), Some(host)) = (&self.tray, &self.host) else { return };
         let now = chrono::Local::now().fixed_offset();
+        let outside = host.outside().and_then(|o| o.problem());
         match host.backup() {
             _ if self.quiet.chosen => tray.set(Look::Quiet, "KeyKnock. Do not disturb: every question is refused"),
-            _ if host.outside().is_some_and(|o| o.is_problem) => tray.set(Look::Warning, "KeyKnock. The copy of the history does not get out, see the settings"),
+            state if state.as_ref().is_none_or(|s| !s.is_problem(now)) && outside.is_some() => tray.set(Look::Warning, &format!("KeyKnock. {}, see the settings", outside.unwrap_or_default())),
             Some(state) => tray.set(if state.is_problem(now) { Look::Warning } else { Look::Usual }, &format!("KeyKnock. {}", state.text(now))),
             None => tray.set(Look::Usual, "KeyKnock. Backups are off"),
         }

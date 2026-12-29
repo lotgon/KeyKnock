@@ -3,7 +3,7 @@
 use crate::look;
 use crate::settings::SettingsWindow;
 use eframe::egui::Ui;
-use keyknock_core::{Outside, OutsidePlace};
+use keyknock_core::{Failure, Outside, OutsidePlace};
 use zeroize::Zeroizing;
 
 const WIDTH: f32 = 330.0;
@@ -52,14 +52,21 @@ impl OutsideForm {
     }
 }
 
+fn failure(ui: &mut Ui, what: &str, failure: &Option<Failure>) {
+    match failure {
+        Some(Failure { text, lasts: true }) => look::problem(ui, format!("{what} does not get through: {text}")),
+        Some(Failure { text, .. }) => look::notable(ui, format!("{what} did not get through just now, KeyKnock tries it again: {text}")),
+        None => {}
+    }
+}
+
 /// `true`: switch it off.
 fn state(ui: &mut Ui, outside: &Outside) -> bool {
     ui.label(look::bold(format!("On: {}", outside.place)));
-    match &outside.error {
-        Some(error) if outside.is_problem => look::problem(ui, format!("It does not get through: {error}")),
-        Some(error) => look::notable(ui, format!("It did not get through just now, KeyKnock tries it again: {error}")),
-        None => _ = ui.label("Everything was sent."),
+    if outside.error.is_none() {
+        ui.label("Everything was sent.");
     }
+    failure(ui, "The history", &outside.error);
     if outside.error.is_some() {
         look::hint(ui, "Nothing is lost: the lines wait in the history of this computer. Programs get their secrets meanwhile.");
     }
@@ -67,6 +74,7 @@ fn state(ui: &mut Ui, outside: &Outside) -> bool {
         Some(address) => format!("Heartbeat every five minutes: {address}"),
         None => "No heartbeat: nobody notices when KeyKnock does not run.".into(),
     });
+    failure(ui, "The heartbeat", &outside.heartbeat_error);
     ui.add_space(4.0);
     let pressed = ui.button("Switch off").clicked();
     look::hint(ui, "For another place switch it off first. That is the last line the old place gets.");
@@ -96,7 +104,10 @@ impl SettingsWindow {
         }
         let host = self.host.clone();
         if outside.is_some() {
-            return self.work.start(&self.link, ui, "Sending the last lines...", async move { host.switch_off_outside().await }, |w, ()| w.work.note("The history stays on this computer only."));
+            return self.work.start(&self.link, ui, "Sending the last lines...", async move { host.switch_off_outside().await }, |w, arrived| {
+                let last = if arrived { "" } else { " The place was not told: the last lines did not get there." };
+                w.work.note(format!("The history stays on this computer only.{last}"));
+            });
         }
         let (place, heartbeat) = (self.outside_form.place(), self.outside_form.heartbeat.clone());
         self.work.start(&self.link, ui, "Sending a test...", async move { host.switch_on_outside(place, &heartbeat).await }, |w, ()| {
