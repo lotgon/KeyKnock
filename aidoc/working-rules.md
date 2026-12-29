@@ -100,7 +100,8 @@ Every new code path that can fail writes to it (`log::info`, `log::warn`, `log::
   A red check "review" means that there was no proper review: do not merge then, nothing else stops it. Push finished work, not every step: each push is a review that uses up the limit. Drafts and forks get none.
 - Issues, their comments and pull requests are public. Write them in English, without private
   details. Close an issue only when the owner agrees it is done.
-- Do not create releases, tags, topics or repository settings changes unless the issue asks.
+- Do not create releases, tags, topics or repository settings changes unless the issue asks. A new version comes onto the owner's PC without a release (owner, 2026-12-29): take the installer that CI built
+  for the pull request (`gh run download <run> --name installer`), compare its checksum, and start it when the owner is at the screen.
 
 ## Language
 

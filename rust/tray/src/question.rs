@@ -210,6 +210,26 @@ fn these(records: &[String]) -> &'static str {
     if records.len() == 1 { "this record" } else { "these records" }
 }
 
+/// For whom the answers beside "Allow once" hold: the buttons do not tell, and the owner took "always" for "for every program".
+fn kept_for(e: &AccessEvent, records: &[String], choices: &[(String, Answer)]) -> Option<String> {
+    let has = |wanted: Answer| choices.iter().any(|(_, answer)| *answer == wanted);
+    if !has(Answer::SecretForAnHour) {
+        return None;
+    }
+    let answers = if has(Answer::Always) { "\"Always\" and \"1 hour\" are" } else { "\"1 hour\" is" };
+    // what runs behind a shell can not be told apart
+    let app = if e.go_between { format!("what runs through {}", texts::head(&e.app).name) } else { texts::head(&e.app).name };
+    let what = match &e.signs {
+        Some(Signs::Login { user, host, .. }) if host.is_empty() => format!("for the user {user} on this server with this key"),
+        Some(Signs::Login { user, .. }) => format!("for the user {user} on {} with this key", texts::subject(e)),
+        Some(signs) => format!("for {} with this key", signs.what()),
+        None => format!("for {}", these(records)),
+    };
+    let company = choices.iter().find(|(_, answer)| *answer == Answer::CompanyForAnHour).and_then(|(text, _)| text.split(' ').next());
+    let company = company.map(|all| format!(" \"{all}\" is for everything there.")).unwrap_or_default();
+    Some(format!("{answers} only for {app}, and only {what}.{company}"))
+}
+
 impl Ask {
     pub fn new(question: ReadQuestion, seconds: u64) -> Ask {
         let mut choices = vec![];
@@ -328,6 +348,10 @@ impl Window for Ask {
         };
         self.details.show(ui, e, &[], &note);
         until(ui, left);
+        if let Some(text) = kept_for(e, records, &self.choices) {
+            ui.add_space(2.0);
+            look::hint(ui, text);
+        }
         let chosen = choices(ui, Answer::Deny, picture, ("Allow once", Answer::Once), self.choices.clone(), calm);
         match chosen {
             None => true,

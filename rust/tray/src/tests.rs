@@ -194,6 +194,13 @@ fn a_question_offers_only_what_can_hold() {
     let (screen, _answer) = ask("claude.exe", &["acme/jira", "acme/gitlab"], true, 60);
     assert!(screen.has("wants to read 2 secrets") && screen.has("acme/gitlab") && screen.has("Jira of Acme, read only") && screen.has("For 1 hour") && screen.has("acme/* for 1 hour"));
     assert!(!screen.has("Always allow"));
+    // for whom it holds
+    assert!(screen.has("\"1 hour\" is only for claude.exe, and only for these records. \"acme/*\" is for everything there."));
+    let (screen, _answer) = ask("claude.exe", &["acme/jira"], false, 60);
+    assert!(screen.has("\"Always\" and \"1 hour\" are only for claude.exe, and only for this record.") && !screen.has("everything there"));
+    let (reply, _answer) = Reply::new();
+    let question = ReadQuestion { event: AccessEvent { go_between: true, ..event("bash.exe") }, records: vec!["acme/jira".into()], about: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply };
+    assert!(Screen::new(Ask::new(question, 60)).has("only for what runs through bash.exe"));
     // of a server this would be all there is
     let (reply, _answer) = Reply::new();
     let question = ReadQuestion { event: event("claude.exe"), records: vec!["acme/jira on the server acme".into()], about: Default::default(), on_server: true, every_time: true, may_remember: true, waits: Waits::default(), reply };
@@ -202,7 +209,7 @@ fn a_question_offers_only_what_can_hold() {
     let (screen, _answer) = ask("claude.exe", &["acme/jira", "web/gitlab"], true, 60);
     assert!(!screen.has("/* for 1 hour"));
     let (screen, _answer) = ask("", &["acme/jira"], false, 60);
-    assert!(screen.has("Allow once") && !screen.has("1 hour") && !screen.has("Always allow") && screen.has("can be allowed only once"));
+    assert!(screen.has("Allow once") && !screen.has("1 hour") && !screen.has("only for") && !screen.has("Always allow") && screen.has("can be allowed only once"));
 }
 
 fn ask_to_sign(signs: Signs) -> Screen {
@@ -219,10 +226,11 @@ fn a_login_shows_the_user_and_the_server() {
     let mut screen = login("SHA256:made-up", "web.example.com");
     assert!(screen.has("wants to log in to a server") && screen.has("web.example.com") && screen.has("as the user deploy") && screen.has("acme/web-ssh") && screen.draws("log in") && screen.has("The web server") && screen.has("Always allow"));
     assert!(!screen.has("acme/* for 1 hour") && !screen.has("no reason given") && !screen.has("made-up"));
+    assert!(screen.has("\"Always\" and \"1 hour\" are only for claude.exe, and only for the user deploy on web.example.com with this key."));
     screen.press("Details");
     assert!(screen.has("SHA256:made-up") && screen.has("this key, this user and this server only"));
     let screen = login("SHA256:made-up", "");
-    assert!(screen.has("unknown") && screen.has("as the user deploy") && screen.has("Its key is SHA256:made-up") && screen.has("Always allow"));
+    assert!(screen.has("unknown") && screen.has("as the user deploy") && screen.has("Its key is SHA256:made-up") && screen.has("Always allow") && screen.has("for the user deploy on this server"));
     let screen = login("", "");
     assert!(screen.has("did not say to which server") && screen.has("Allow once") && !screen.has("1 hour") && !screen.has("Always allow"));
     assert!(ask_to_sign(Signs::File { namespace: "git".into() }).has("a commit or a tag of git"));
