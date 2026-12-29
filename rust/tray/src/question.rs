@@ -225,8 +225,8 @@ fn kept_for(e: &AccessEvent, records: &[String], choices: &[(String, Answer)]) -
         Some(signs) => format!("for {} with this key", signs.what()),
         None => format!("for {}", these(records)),
     };
-    let company = choices.iter().find(|(_, answer)| *answer == Answer::CompanyForAnHour).and_then(|(text, _)| text.split(' ').next());
-    let company = company.map(|all| format!(" \"{all}\" is for everything there.")).unwrap_or_default();
+    let company = choices.iter().find(|(_, answer)| *answer == Answer::CompanyForAnHour).and_then(|(text, _)| text.strip_suffix(" for 1 hour"));
+    let company = company.map(|all| format!(" \"{all}\" is also only for {app}, but for every record there.")).unwrap_or_default();
     Some(format!("{answers} only for {app}, and only {what}.{company}"))
 }
 
