@@ -1,8 +1,8 @@
 //! The questions to the owner. Closing one, or waiting too long, gives nothing and changes nothing.
 
 use crate::texts::{self, Tone};
-use crate::{look, windows::Window};
-use eframe::egui::{self, Button, Grid, Key, RichText, ScrollArea, Ui, ViewportCommand};
+use crate::{look::{self, Picture}, windows::Window};
+use eframe::egui::{self, Button, Key, RichText, ScrollArea, Ui, ViewportCommand};
 use keyknock_core::{AccessEvent, Answer, ChangeQuestion, ReadQuestion, SecretRef, Signs, Stage, TokenAnswer, TokenKind, TokenQuestion, Waits, company};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -60,7 +60,7 @@ fn until(ui: &mut Ui, left: Option<u64>) {
 
 /// The buttons at the bottom: what goes further at the left, "Deny" and the main button at the right. "Deny" has the focus,
 /// so that a stray Enter or Space allows nothing, and Esc presses it too.
-fn choices<T>(ui: &mut Ui, no: T, yes: (&str, T), more: Vec<(String, T)>, calm: Duration) -> Option<T> {
+fn choices<T>(ui: &mut Ui, no: T, picture: Picture, yes: (&str, T), more: Vec<(String, T)>, calm: Duration) -> Option<T> {
     const HIGH: f32 = 34.0;
     let mut chosen = None;
     ui.add_space(4.0);
@@ -82,7 +82,7 @@ fn choices<T>(ui: &mut Ui, no: T, yes: (&str, T), more: Vec<(String, T)>, calm: 
     ui.horizontal(|ui| {
         row(ui, beside, &mut chosen);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let main = ui.add_enabled_ui(may, |ui| look::main_button(ui, Button::new(look::bold(yes.0)).min_size(egui::vec2(100.0, HIGH))));
+            let main = ui.add_enabled_ui(may, |ui| look::main_button(ui, Button::new((picture.in_button(), look::bold(yes.0))).min_size(egui::vec2(100.0, HIGH))));
             if main.inner.clicked() {
                 chosen = Some(yes.1);
             }
@@ -100,8 +100,11 @@ fn choices<T>(ui: &mut Ui, no: T, yes: (&str, T), more: Vec<(String, T)>, calm: 
 }
 
 /// The first line: which program wants what. The fields below tell the rest.
-fn head(ui: &mut Ui, e: &AccessEvent, wants: &str) {
-    ui.add(egui::Label::new(RichText::new(format!("{} wants to {wants}", texts::head(&e.app).name)).weak()).wrap());
+fn head(ui: &mut Ui, picture: Picture, e: &AccessEvent, wants: &str) {
+    ui.horizontal(|ui| {
+        picture.show(ui);
+        ui.add(egui::Label::new(RichText::new(format!("{} wants to {wants}", texts::head(&e.app).name)).weak()).wrap());
+    });
     ui.add_space(4.0);
 }
 
@@ -256,10 +259,15 @@ impl Window for Ask {
                 look::hint(ui, about);
             }
         };
+        let picture = match &e.signs {
+            None => Picture::Read,
+            Some(Signs::Login { .. }) => Picture::LogIn,
+            Some(Signs::File { .. }) => Picture::Sign,
+        };
         let mut note = None;
         if let Some(signs) = &e.signs {
             let asked = texts::asks_to_sign(signs);
-            head(ui, e, asked.wants);
+            head(ui, picture, e, asked.wants);
             field(ui, asked.name, |ui| {
                 big(ui, &asked.what);
                 if let Signs::Login { user, .. } = signs {
@@ -272,13 +280,13 @@ impl Window for Ask {
             });
             note = asked.note;
         } else if let [record] = &records[..] {
-            head(ui, e, "read a secret");
+            head(ui, picture, e, "read a secret");
             field(ui, "Secret", |ui| {
                 big(ui, record);
                 about(ui, record);
             });
         } else {
-            head(ui, e, &format!("read {} secrets", records.len()));
+            head(ui, picture, e, &format!("read {} secrets", records.len()));
             field(ui, "Secrets", |ui| {
                 // every name can be reached: the list scrolls when it is long
                 ScrollArea::vertical().max_height(130.0).auto_shrink([false, true]).show(ui, |ui| {
@@ -320,7 +328,7 @@ impl Window for Ask {
         };
         self.details.show(ui, e, &[], &note);
         until(ui, left);
-        let chosen = choices(ui, Answer::Deny, ("Allow once", Answer::Once), self.choices.clone(), calm);
+        let chosen = choices(ui, Answer::Deny, picture, ("Allow once", Answer::Once), self.choices.clone(), calm);
         match chosen {
             None => true,
             Some(answer) => {
@@ -361,19 +369,18 @@ impl Window for AskChange {
             return false;
         }
         let lines = &question.lines;
-        head(ui, &question.event, &if lines.len() == 1 { "make a change".into() } else { format!("make {} changes", lines.len()) });
+        head(ui, Picture::Change, &question.event, &if lines.len() == 1 { "make a change".into() } else { format!("make {} changes", lines.len()) });
         field(ui, if lines.len() == 1 { "Change" } else { "Changes" }, |ui| {
             ScrollArea::vertical().max_height(230.0).auto_shrink([false, true]).show(ui, |ui| {
-                Grid::new("lines").num_columns(2).min_col_width(110.0).spacing([14.0, 6.0]).show(ui, |ui| {
-                    for line in lines {
-                        for text in [&line.action, &line.what] {
-                            let text = if line.weakens { look::bold(text).color(look::color(ui, Tone::Bad)) } else { RichText::new(text) };
-                            // not cut off: the owner has to see all of it
-                            ui.add(egui::Label::new(text).wrap());
-                        }
-                        ui.end_row();
-                    }
-                });
+                for line in lines {
+                    let bad = look::color(ui, Tone::Bad);
+                    let (action, what) = (RichText::new(&line.action), RichText::new(&line.what));
+                    let (action, what) = if line.weakens { (look::bold(&line.action).color(bad), look::bold(&line.what).color(bad)) } else { (action.small().weak(), what) };
+                    // not cut off: the owner has to see all of it
+                    ui.add(egui::Label::new(action).wrap());
+                    ui.add(egui::Label::new(what).wrap());
+                    ui.add_space(5.0);
+                }
             });
         });
         if lines.iter().any(|l| l.weakens) {
@@ -387,7 +394,7 @@ impl Window for AskChange {
         self.details.show(ui, &question.event, &[], "KeyKnock does exactly this, once. Values are not shown. Closing the window means no.");
         until(ui, left);
         let allow = if lines.len() == 1 { "Allow" } else { "Allow all" };
-        let chosen = choices(ui, false, (allow, true), vec![], calm);
+        let chosen = choices(ui, false, Picture::Change, (allow, true), vec![], calm);
         match chosen {
             None => true,
             Some(answer) => {
@@ -450,7 +457,7 @@ impl AskToken {
         }
         let q = &self.question;
         let (kind, name) = (q.wanted.kind, token_name(q.wanted.kind));
-        head(ui, &q.event, &if kind.is_pasted() { format!("save a new {name}") } else { format!("make a new {name}") });
+        head(ui, Picture::New, &q.event, &if kind.is_pasted() { format!("save a new {name}") } else { format!("make a new {name}") });
         who(ui, &q.event);
         why(ui, &q.event);
         // Enter in a field takes the focus away, and the next one would be for "Deny"
@@ -519,7 +526,7 @@ impl AskToken {
         }
         self.details.show(ui, &q.event, &tools, "Closing the window means no.");
         until(ui, left);
-        let chosen = choices(ui, false, (if kind.is_pasted() { "Save" } else { "Create" }, true), vec![], calm);
+        let chosen = choices(ui, false, Picture::New, (if kind.is_pasted() { "Save" } else { "Create" }, true), vec![], calm);
         match chosen {
             None => return true,
             Some(true) if record.is_none() => return true,

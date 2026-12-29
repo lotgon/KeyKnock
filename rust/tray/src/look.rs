@@ -139,6 +139,77 @@ pub fn key(ui: &mut Ui, meaning: &str) {
     response.on_hover_text(meaning);
 }
 
+/// What a question is about. Drawn, because the fonts have no such letters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Picture {
+    /// An eye.
+    Read,
+    /// A pencil.
+    Change,
+    /// An arrow through a door.
+    LogIn,
+    /// A signature on its line.
+    Sign,
+    /// A plus.
+    New,
+}
+
+impl Picture {
+    /// In the text of a button, in its colour.
+    pub fn in_button(self) -> egui::Atom<'static> {
+        egui::Atom::paint(egui::vec2(16.0, 16.0), move |ui, args| self.draw(ui, args.rect, args.fallback_text_color))
+    }
+
+    pub fn show(self, ui: &mut Ui) {
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
+        self.draw(ui, rect, ui.visuals().text_color());
+        let meaning = match self {
+            Picture::Read => "read",
+            Picture::Change => "change",
+            Picture::LogIn => "log in",
+            Picture::Sign => "sign",
+            Picture::New => "new",
+        };
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, meaning));
+    }
+
+    /// On a field of 16 x 16.
+    fn draw(self, ui: &Ui, rect: egui::Rect, color: Color32) {
+        use egui::epaint::{CubicBezierShape, QuadraticBezierShape};
+        let scale = rect.width() / 16.0;
+        let at = |(x, y): (f32, f32)| rect.min + egui::vec2(x, y) * scale;
+        let stroke = egui::Stroke::new(1.5 * scale, color);
+        let lines = |points: &[(f32, f32)]| _ = ui.painter().line(points.iter().copied().map(at).collect(), stroke);
+        match self {
+            Picture::Read => {
+                for lid in [1.5, 14.5] {
+                    ui.painter().add(QuadraticBezierShape::from_points_stroke([(1.0, 8.0), (8.0, lid), (15.0, 8.0)].map(at), false, Color32::TRANSPARENT, stroke));
+                }
+                ui.painter().circle_filled(at((8.0, 8.0)), 2.2 * scale, color);
+            }
+            Picture::Change => {
+                lines(&[(2.0, 14.0), (3.0, 10.2), (10.9, 2.3), (13.7, 5.1), (5.8, 13.0), (2.0, 14.0)]);
+                lines(&[(8.8, 4.4), (11.6, 7.2)]);
+            }
+            Picture::LogIn => {
+                lines(&[(8.5, 2.0), (14.0, 2.0), (14.0, 14.0), (8.5, 14.0)]);
+                lines(&[(1.5, 8.0), (10.0, 8.0)]);
+                lines(&[(7.0, 5.0), (10.0, 8.0), (7.0, 11.0)]);
+            }
+            Picture::Sign => {
+                for part in [[(1.5, 10.5), (5.0, -1.0), (9.0, 1.0), (6.0, 9.0)], [(6.0, 9.0), (5.0, 12.5), (9.0, 4.5), (9.8, 7.5)], [(9.8, 7.5), (10.4, 10.0), (12.5, 9.0), (14.5, 7.0)]] {
+                    ui.painter().add(CubicBezierShape::from_points_stroke(part.map(at), false, Color32::TRANSPARENT, stroke));
+                }
+                lines(&[(1.5, 14.0), (14.5, 14.0)]);
+            }
+            Picture::New => {
+                lines(&[(8.0, 2.5), (8.0, 13.5)]);
+                lines(&[(2.5, 8.0), (13.5, 8.0)]);
+            }
+        }
+    }
+}
+
 /// A name in front of a text field. `true`: Enter was pressed in it.
 pub fn field(ui: &mut Ui, name: &str, text: &mut String, width: f32) -> (Response, bool) {
     any_field(ui, name, TextEdit::singleline(text), width)

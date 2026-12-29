@@ -233,7 +233,7 @@ async fn change(o: &Options, command: &str, changes: &[Change]) -> Result<Vec<St
     match waiting(door()?.change(&order(o, command), changes)).await {
         Ok(ChangeOutcome::Done(names)) => Ok(names),
         Ok(ChangeOutcome::Refused(AccessKind::Denied)) => Err(refused("the owner denied it, nothing was changed")),
-        Ok(ChangeOutcome::Refused(_)) => Err(refused("no answer from the owner, nothing was changed")),
+        Ok(ChangeOutcome::Refused(_)) => Err(refused("no answer from the owner, nothing was changed. KeyKnock gives none itself while it is not to disturb, such as during a game")),
         Err(x @ (Error::BadInput(_) | Error::BadRecordName(_))) => Err(usage(format!("{x}\nNothing was changed."))),
         Err(x) => Err(x.into()),
     }
@@ -545,7 +545,7 @@ async fn new_token(o: Options) -> Result<i32> {
             Ok(0)
         }
         TokenOutcome::Refused(AccessKind::Denied) => Err(refused("the owner denied or stopped it, there is no new token")),
-        TokenOutcome::Refused(_) => Err(refused("no answer from the owner, there is no new token")),
+        TokenOutcome::Refused(_) => Err(refused("no answer from the owner, there is no new token. KeyKnock gives none itself while it is not to disturb, such as during a game")),
     }
 }
 
