@@ -51,7 +51,7 @@ Last updated: 2026-12-28. Update this file in the same commit as the work.
 | `kk set --from-env NAME`: moves a value from another tool without showing it | manual run on the demo store |
 | No value in the history file | test and manual run |
 | OpenBao keeps working after refused questions | test (write and read after refusals) |
-| Questions as named fields (secret or server, key, who, why), for all kinds of questions | tests of the windows; every kind seen as a picture, dark; the owner chose it from a picture. Not on the owner's PC yet |
+| Questions as named fields (secret or server, key, who, why), for all kinds of questions | tests of the windows; every kind seen as a picture, dark; the owner chose it from a picture. On the owner's PC since 0.3.4 |
 | Details of one line, with a click in the corner window or in the history | tests of the windows; seen as pictures, dark. On the owner's PC since 0.3.3 |
 | Corner window | seen by the owner on 2026-12-21 (demo on made-up data); at the owner's wish it is now semi-transparent (opacity 0.75) |
 | Nightly backup, the phrase, the weekly restore check, `kk backup`, `kk restore` (issues 4, 5) | tests against a real OpenBao: only the phrase opens the file; a changed file, a missing folder and a backup that does not open are noticed; a restore from file and phrase alone gives back values, ask rules and clients, with a new owner password; a program that reads from the copy during the check gets no value. The windows and the `kk` commands: driven on a temporary store and seen as pictures. The schedule itself (03:00, after a night off) only as a calculation. Not used by the owner yet |
@@ -95,7 +95,7 @@ The README says so in its status note; keep that note true.
 
 ## Repository state
 
-- Releases, unsigned, each with the owner's OK: `v0.2.0` (2026-12-26), `v0.2.1` (2026-12-27), `v0.3.0` (2026-12-27, SSH agent), `v0.3.1` (2026-12-28, keys of the agent of before), `v0.3.2` (2026-12-28, page "SSH keys", sorting and copying in the secrets window), `v0.3.3` (2026-12-28, a click in the corner window shows details; on the owner's PC since then). No topics.
+- Releases, unsigned, each with the owner's OK: `v0.2.0` (2026-12-26), `v0.2.1` (2026-12-27), `v0.3.0` (2026-12-27, SSH agent), `v0.3.1` (2026-12-28, keys of the agent of before), `v0.3.2` (2026-12-28, page "SSH keys", sorting and copying in the secrets window), `v0.3.3` (2026-12-28, a click in the corner window shows details), `v0.3.4` (2026-12-29, questions as named fields, SSH keys in a window of their own; on the owner's PC since then). No topics.
 - CI: `rust.yml` (Windows, Linux, macOS), `installer.yml`, `claude-review.yml`.
 
 ## Issues
