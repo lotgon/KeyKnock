@@ -52,6 +52,10 @@ impl Screen {
         self.0.query_all_by_label_contains(text).next().is_some()
     }
 
+    fn draws(&self, picture: &str) -> bool {
+        self.0.query_all_by_role_and_label(egui::Role::Image, picture).next().is_some()
+    }
+
     #[track_caller]
     fn press(&mut self, button: &str) {
         self.0.get_by_role_and_label(egui::Role::Button, button).click();
@@ -149,7 +153,7 @@ fn finds_its_icon_in_the_list_of_windows() {
 fn a_question_takes_one_answer() {
     let (mut screen, mut answer) = ask("claude.exe", &["acme/jira"], false, 60);
     assert!(screen.has("claude.exe") && screen.has("claude.exe wants to read a secret") && screen.has("acme/jira") && screen.has("tests") && screen.has("in its own words"));
-    assert!(screen.has("Jira of Acme, read only"));
+    assert!(screen.has("Jira of Acme, read only") && screen.draws("read"));
     assert!(!screen.has("acme/* for") && !screen.has("Started by"));
     assert!(!screen.has("only its name"));
     let fake = if cfg!(windows) { r"C:\temp\claude.exe (signed by Example)" } else { "/tmp/claude.exe (signed by Example)" };
@@ -213,7 +217,7 @@ fn ask_to_sign(signs: Signs) -> Screen {
 fn a_login_shows_the_user_and_the_server() {
     let login = |host_key: &str, host: &str| ask_to_sign(Signs::Login { user: "deploy".into(), host_key: host_key.into(), host: host.into() });
     let mut screen = login("SHA256:made-up", "web.example.com");
-    assert!(screen.has("wants to log in to a server") && screen.has("web.example.com") && screen.has("as the user deploy") && screen.has("acme/web-ssh") && screen.has("The web server") && screen.has("Always allow"));
+    assert!(screen.has("wants to log in to a server") && screen.has("web.example.com") && screen.has("as the user deploy") && screen.has("acme/web-ssh") && screen.draws("log in") && screen.has("The web server") && screen.has("Always allow"));
     assert!(!screen.has("acme/* for 1 hour") && !screen.has("no reason given") && !screen.has("made-up"));
     screen.press("Details");
     assert!(screen.has("SHA256:made-up") && screen.has("this key, this user and this server only"));
@@ -222,6 +226,7 @@ fn a_login_shows_the_user_and_the_server() {
     let screen = login("", "");
     assert!(screen.has("did not say to which server") && screen.has("Allow once") && !screen.has("1 hour") && !screen.has("Always allow"));
     assert!(ask_to_sign(Signs::File { namespace: "git".into() }).has("a commit or a tag of git"));
+    assert!(ask_to_sign(Signs::File { namespace: "git".into() }).draws("sign"));
     assert!(ask_to_sign(Signs::File { namespace: "file".into() }).has("something for \"file\""));
 }
 
@@ -260,7 +265,7 @@ fn a_change_shows_every_line() {
         let (reply, mut answer) = Reply::new();
         let lines = vec![line("New record", "acme/jira", false), line("Stop asking", "*/prod-*", true)];
         let mut screen = Screen::new(AskChange::new(ChangeQuestion { event: event("kk.exe"), lines, waits: Waits::default(), reply }, 60));
-        assert!(screen.has("kk.exe wants to make 2 changes") && screen.has("tests") && screen.has("in its own words") && screen.has("*/prod-*") && screen.has("The red, bold lines weaken"));
+        assert!(screen.has("kk.exe wants to make 2 changes") && screen.has("tests") && screen.has("in its own words") && screen.has("*/prod-*") && screen.has("The red, bold lines weaken") && screen.draws("change"));
         std::thread::sleep(A_WHILE);
         screen.steps();
         screen.press(button);
@@ -294,7 +299,7 @@ fn ask_token(kind: TokenKind) -> Token {
 #[test]
 fn a_new_token_is_named_by_the_owner_and_never_shown() {
     let Token { mut screen, mut answer, stage, stop } = ask_token(TokenKind::Claude);
-    assert!(screen.has("wants to make a new Claude token") && screen.has("Reviews of pull requests") && screen.has("GitHub secret CLAUDE_TOKEN of acme/shop") && screen.has("in place of the one there"));
+    assert!(screen.draws("new") && screen.has("wants to make a new Claude token") && screen.has("Reviews of pull requests") && screen.has("GitHub secret CLAUDE_TOKEN of acme/shop") && screen.has("in place of the one there"));
     assert!(!screen.has("knows no signature"));
     screen.press("Details");
     assert!(screen.has("Copied by") && screen.has("gh.exe (signed by Example)") && screen.has("Made by"));
