@@ -9,7 +9,8 @@ use tokio::runtime::Handle;
 pub enum Msg {
     Event(AccessEvent),
     Problem(String),
-    BackupChanged,
+    /// Of the backups or of the copy outside.
+    StateChanged,
     Ask(ReadQuestion),
     Change(ChangeQuestion),
     Token(TokenQuestion),
@@ -96,8 +97,8 @@ impl keyknock_core::Ui for Link {
         self.send(Msg::Problem(text.into()));
     }
 
-    fn backup_changed(&self) {
-        self.send(Msg::BackupChanged);
+    fn state_changed(&self) {
+        self.send(Msg::StateChanged);
     }
 
     fn ask(&self, question: ReadQuestion) {

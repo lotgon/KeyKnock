@@ -1,0 +1,513 @@
+//! A copy of the history in a place outside this computer. Whoever reads a secret here can clean up here, but not there.
+//!
+//! The history itself is the queue: KeyKnock keeps how far it has been sent. So nothing gets lost while the place does not
+//! answer or KeyKnock does not run, everything arrives in order, and a line can arrive twice.
+
+use crate::gate::TRAY_USER;
+use crate::texts::{self, Tone};
+use crate::{AccessEvent, AccessKind, DataFolder, Error, Host, Result, last_cause, log};
+use chrono::{DateTime, FixedOffset, Local};
+use reqwest::header::{HeaderName, HeaderValue};
+use reqwest::{RequestBuilder, Url, redirect::Policy};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
+use tokio::{sync::Notify, time::{Instant, sleep, timeout}};
+use zeroize::Zeroizing;
+
+type Time = DateTime<FixedOffset>;
+
+/// Where the messages go, encrypted like every key: an address can be a secret too.
+const TARGET: &str = "outside";
+const SENT: &str = "outside.json";
+
+const HEARTBEAT: Duration = Duration::from_secs(5 * 60);
+/// A short failure of the network is not worth the owner's attention.
+const PATIENCE: Duration = Duration::from_secs(3 * 60);
+const FIRST_RETRY: Duration = Duration::from_secs(2);
+
+/// The server of Telegram's bots.
+pub const TELEGRAM: &str = "https://api.telegram.org";
+/// It takes 4096 of these (UTF-16) in a message.
+const LONGEST_MESSAGE: usize = 4000;
+
+#[derive(Clone, Serialize, Deserialize)]
+pub enum Place {
+    Telegram {
+        server: String,
+        token: Zeroizing<String>,
+        /// Empty: the only one that has written to the bot.
+        chat: String,
+        /// What Telegram calls it.
+        #[serde(default)]
+        name: String,
+    },
+    /// Every line is posted there as JSON.
+    Web {
+        address: Zeroizing<String>,
+        /// "Authorization: Bearer ...", or empty.
+        header: Zeroizing<String>,
+    },
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Target {
+    place: Place,
+    /// Asked for every five minutes, so that somebody notices when that stops. Empty: a web address gets it itself.
+    heartbeat: Zeroizing<String>,
+}
+
+/// What the owner sees about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outside {
+    /// Without anything secret.
+    pub place: String,
+    pub heartbeat: Option<String>,
+    /// What went wrong at the last try.
+    pub error: Option<String>,
+    /// It lasts, so the owner has to look at it.
+    pub is_problem: bool,
+}
+
+/// How far the history has been sent.
+#[derive(Clone, Serialize, Deserialize)]
+struct Sent {
+    position: u64,
+    /// The time of the last line that was sent.
+    last: Time,
+    /// The file is read from its beginning again, and lines up to `last` are known there.
+    again: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Outgoing {
+    /// `Err`: there is one, but it can not be read.
+    target: Mutex<Option<std::result::Result<Target, String>>>,
+    sent: Mutex<Option<Sent>>,
+    /// Since when it goes wrong, and why: the lines, the heartbeat.
+    errors: Mutex<[Option<(Instant, String)>; 2]>,
+    /// A new line.
+    news: Notify,
+    /// Another target.
+    changed: [Notify; 2],
+    /// Held while something is sent or the target changes.
+    sending: tokio::sync::Mutex<()>,
+}
+
+const LINES: usize = 0;
+const ALIVE: usize = 1;
+
+impl Outgoing {
+    pub fn load(data: &DataFolder) -> Outgoing {
+        if !data.has_secret(TARGET) {
+            return Outgoing::default();
+        }
+        let target = data.load_secret(TARGET).and_then(|text| serde_json::from_str(&text).map_err(|_| Error::Damaged("the file is damaged")));
+        // a missing note is like a history that was cut: it is said there
+        let lost = || Sent { position: u64::MAX, last: Local::now().fixed_offset(), again: false };
+        let sent = data.load_json(SENT).inspect_err(|x| log::error("It is not known which lines were sent", x)).ok().flatten().unwrap_or_else(lost);
+        Outgoing { target: Mutex::new(Some(target.map_err(|x| x.to_string()))), sent: Mutex::new(Some(sent)), ..Outgoing::default() }
+    }
+
+    pub fn has_news(&self) {
+        self.news.notify_one();
+    }
+
+    fn target(&self) -> Option<Target> {
+        self.target.lock().unwrap().as_ref().and_then(|t| t.clone().ok())
+    }
+
+    fn set(&self, target: Option<Target>, sent: Option<Sent>) {
+        *self.target.lock().unwrap() = target.map(Ok);
+        *self.sent.lock().unwrap() = sent;
+        *self.errors.lock().unwrap() = Default::default();
+        self.changed.iter().for_each(Notify::notify_one);
+    }
+}
+
+struct Message<'a> {
+    kind: &'static str,
+    text: String,
+    event: Option<&'a AccessEvent>,
+    /// The phone may ring.
+    is_loud: bool,
+}
+
+impl Message<'_> {
+    fn alert(text: impl Into<String>) -> Message<'static> {
+        Message { kind: "alert", text: text.into(), event: None, is_loud: true }
+    }
+}
+
+/// The name of this computer: one place can get the lines of several.
+static COMPUTER: LazyLock<String> = LazyLock::new(|| {
+    let asked = || std::process::Command::new("hostname").output().ok().map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned());
+    std::env::var("COMPUTERNAME").ok().or_else(asked).filter(|name| !name.is_empty()).unwrap_or("this computer".into())
+});
+
+static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    // a redirect could take the header elsewhere
+    reqwest::Client::builder().redirect(Policy::none()).connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(30)).build().expect("an HTTP client")
+});
+
+/// The status and the body. The address may hold a secret and is in no error.
+async fn send(request: RequestBuilder) -> Result<(u16, String)> {
+    let failed = |x: reqwest::Error| Error::Connection(last_cause(&x.without_url()));
+    let response = request.send().await.map_err(failed)?;
+    let status = response.status().as_u16();
+    Ok((status, response.text().await.map_err(failed)?))
+}
+
+async fn expect_success(request: RequestBuilder) -> Result<()> {
+    match send(request).await? {
+        (200..300, _) => Ok(()),
+        (status, _) => Err(Error::State(format!("it answered with status {status}"))),
+    }
+}
+
+/// https only: on the way anybody could read which secrets there are. To 127.0.0.1 there is no way.
+fn check_address(text: &str) -> Result<Url> {
+    let bad = |why: &str| Err(Error::BadInput(format!("Bad address: {why}.")));
+    match Url::parse(text.trim()) {
+        Ok(url) if matches!((url.scheme(), url.host_str()), ("https", Some(_)) | ("http", Some("127.0.0.1"))) => Ok(url),
+        Ok(_) => bad("it has to begin with https:// (http:// only for 127.0.0.1)"),
+        Err(_) => bad("it has to be a whole one, such as https://log.example.com/keyknock"),
+    }
+}
+
+/// The part of an address that is no secret.
+fn site(address: &str) -> String {
+    Url::parse(address).map_or(String::new(), |url| url.origin().ascii_serialization())
+}
+
+fn header(text: &str) -> Result<Option<(HeaderName, HeaderValue)>> {
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+    let parsed = text.split_once(':').and_then(|(name, value)| Some((name.trim().parse().ok()?, HeaderValue::from_str(value.trim()).ok()?)));
+    let (name, mut value) = parsed.ok_or(Error::BadInput("The header has to look like \"Authorization: Bearer ...\".".into()))?;
+    value.set_sensitive(true);
+    Ok(Some((name, value)))
+}
+
+/// Calls a method of Telegram's bots.
+async fn telegram(server: &str, token: &str, method: &str, body: Value) -> Result<Value> {
+    let (status, answer) = send(HTTP.post(format!("{server}/bot{token}/{method}")).json(&body)).await?;
+    let answer: Value = serde_json::from_str(&answer).unwrap_or_default();
+    if status == 200 && answer["ok"] == true {
+        return Ok(answer["result"].clone());
+    }
+    let why = answer["description"].as_str().map_or(format!("status {status}"), crate::one_line);
+    Err(Error::State(format!("Telegram says: {why}")))
+}
+
+/// The chats that have written to the bot, with their names.
+async fn chats(server: &str, token: &str) -> Result<BTreeMap<String, String>> {
+    let updates = telegram(server, token, "getUpdates", json!({})).await?;
+    let mut chats = BTreeMap::new();
+    for update in updates.as_array().into_iter().flatten() {
+        for kind in ["message", "channel_post", "my_chat_member"] {
+            let chat = &update[kind]["chat"];
+            if let Some(id) = chat["id"].as_i64() {
+                let name = ["title", "first_name", "username"].iter().find_map(|name| chat[name].as_str()).unwrap_or("without a name");
+                chats.insert(id.to_string(), crate::one_line(name));
+            }
+        }
+    }
+    Ok(chats)
+}
+
+impl Place {
+    pub fn telegram(token: &str, chat: &str) -> Place {
+        Place::Telegram { server: TELEGRAM.into(), token: Zeroizing::new(token.trim().into()), chat: chat.trim().into(), name: String::new() }
+    }
+
+    pub fn web(address: &str, header: &str) -> Place {
+        Place::Web { address: Zeroizing::new(address.trim().into()), header: Zeroizing::new(header.trim().into()) }
+    }
+
+    /// With nothing secret in it.
+    fn title(&self) -> String {
+        match self {
+            Place::Telegram { chat, name, .. } if name.is_empty() => format!("Telegram, chat {chat}"),
+            Place::Telegram { chat, name, .. } => format!("Telegram, {name} (chat {chat})"),
+            Place::Web { address, .. } => site(address),
+        }
+    }
+
+    /// Whether it can be right, and for Telegram which chat it is.
+    async fn checked(self) -> Result<Place> {
+        match self {
+            Place::Web { address, header: text } => {
+                check_address(&address)?;
+                header(&text)?;
+                Ok(Place::Web { address, header: text })
+            }
+            Place::Telegram { server, token, chat, .. } => {
+                // it becomes a part of an address
+                let is_token = token.split_once(':').is_some_and(|(id, key)| !key.is_empty() && !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) && key.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)));
+                if !is_token {
+                    return Err(Error::BadInput("This is not the token of a bot. @BotFather gives it, it looks like 123456:ABC-DEF.".into()));
+                }
+                check_address(&server)?;
+                if !chat.is_empty() {
+                    return Ok(Place::Telegram { server, token, chat, name: String::new() });
+                }
+                let mut chats = chats(&server, &token).await?;
+                match (chats.len(), chats.pop_first()) {
+                    (1, Some((chat, name))) => Ok(Place::Telegram { server, token, chat, name }),
+                    (_, None) => Err(Error::BadInput("Nobody has written to this bot yet. Open it in Telegram, press Start or write anything, and try again.".into())),
+                    (_, Some(first)) => {
+                        let all: Vec<_> = [first].into_iter().chain(chats).map(|(chat, name)| format!("{chat} ({name})")).collect();
+                        Err(Error::BadInput(format!("Several chats have written to this bot. Type the number of yours: {}", all.join(", "))))
+                    }
+                }
+            }
+        }
+    }
+
+    async fn send(&self, message: &Message<'_>) -> Result<()> {
+        match self {
+            Place::Telegram { server, token, chat, .. } => {
+                let body = json!({
+                    "chat_id": chat,
+                    "text": format!("{}\n{}", *COMPUTER, message.text),
+                    "disable_notification": !message.is_loud,
+                    "link_preview_options": { "is_disabled": true },
+                });
+                telegram(server, token, "sendMessage", body).await.map(drop)
+            }
+            Place::Web { address, header: text } => {
+                let mut body = json!({ "type": message.kind, "computer": *COMPUTER, "time": Local::now().fixed_offset(), "text": message.text });
+                if let Some(event) = message.event {
+                    body["event"] = serde_json::to_value(event).expect("always JSON");
+                }
+                let mut request = HTTP.post(&**address).json(&body);
+                if let Some((name, value)) = header(text)? {
+                    request = request.header(name, value);
+                }
+                expect_success(request).await
+            }
+        }
+    }
+
+    /// Telegram takes about one message in a second, and for a group twenty in a minute.
+    fn pause(&self) -> Duration {
+        if matches!(self, Place::Telegram { .. }) { Duration::from_secs(3) } else { Duration::ZERO }
+    }
+}
+
+/// A person does not need these in a chat: the line that follows says it too.
+fn is_repeated(e: &AccessEvent) -> bool {
+    match e.kind {
+        AccessKind::Ask | AccessKind::AskChange | AccessKind::AllowedByGrant => true,
+        AccessKind::Allowed => !e.always && e.until.is_none(),
+        _ => false,
+    }
+}
+
+fn is_loud(e: &AccessEvent) -> bool {
+    texts::tone(e.kind) == Tone::Bad || e.kind == AccessKind::Admin
+}
+
+/// As many of these lines as go into one message, and that message; `None` when there is nothing to say.
+fn next_message<'a>(place: &Place, lines: &[(&'a AccessEvent, u64)]) -> (usize, Option<Message<'a>>) {
+    let Some((first, _)) = lines.first() else { return (0, None) };
+    if matches!(place, Place::Web { .. }) {
+        return (1, Some(Message { kind: "history", text: texts::line(first), event: Some(first), is_loud: is_loud(first) }));
+    }
+    let mut message = Message { kind: "history", text: String::new(), event: None, is_loud: false };
+    let mut count = 0;
+    for (e, _) in lines {
+        if !is_repeated(e) {
+            let line = texts::line(e);
+            let length = |text: &str| text.encode_utf16().count();
+            if !message.text.is_empty() && length(&message.text) + length(&line) > LONGEST_MESSAGE - 200 {
+                break; // room for the name of the computer
+            }
+            message.text += if message.text.is_empty() { "" } else { "\n" };
+            message.text += &line;
+            message.is_loud |= is_loud(e);
+        }
+        count += 1;
+    }
+    (count, (!message.text.is_empty()).then_some(message))
+}
+
+impl Host {
+    /// `None`: the history stays on this computer only.
+    pub fn outside(&self) -> Option<Outside> {
+        let errors = self.outgoing.errors.lock().unwrap().clone();
+        Some(match self.outgoing.target.lock().unwrap().as_ref()? {
+            Err(x) => Outside { place: "unknown".into(), heartbeat: None, error: Some(format!("what KeyKnock knows about it can not be read, switch it off and on again: {x}")), is_problem: true },
+            Ok(target) => Outside {
+                place: target.place.title(),
+                heartbeat: match &target.place {
+                    _ if !target.heartbeat.is_empty() => Some(site(&target.heartbeat)),
+                    Place::Web { .. } => Some(target.place.title()),
+                    Place::Telegram { .. } => None,
+                },
+                error: errors.iter().flatten().next().map(|(_, error)| error.clone()),
+                is_problem: errors.iter().flatten().any(|(since, _)| since.elapsed() >= PATIENCE),
+            },
+        })
+    }
+
+    /// Sends a first message, and only when it arrived the history follows from now on.
+    pub async fn switch_on_outside(&self, place: Place, heartbeat: &str) -> Result<()> {
+        let target = Target { place: place.checked().await?, heartbeat: Zeroizing::new(heartbeat.trim().into()) };
+        if !target.heartbeat.is_empty() {
+            check_address(&target.heartbeat)?;
+        }
+        let hello = Message { kind: "hello", text: "KeyKnock sends its history here from now on.".into(), event: None, is_loud: true };
+        target.place.send(&hello).await?;
+        if !target.heartbeat.is_empty() {
+            expect_success(HTTP.get(&*target.heartbeat)).await.map_err(|x| Error::State(format!("The address for the heartbeat: {x}")))?;
+        }
+        let title = target.place.title();
+        {
+            let _sending = self.outgoing.sending.lock().await;
+            let sent = Sent { position: self.history.size()?, last: Local::now().fixed_offset(), again: false };
+            self.data.save_json(SENT, &sent)?;
+            self.data.save_secret(TARGET, &Zeroizing::new(serde_json::to_string(&target).expect("always JSON")))?;
+            self.outgoing.set(Some(target), Some(sent));
+        }
+        self.ui.state_changed();
+        self.record_outside(&format!("a copy of the history goes to {title}"))
+    }
+
+    /// The last line that goes out says so.
+    pub async fn switch_off_outside(&self) -> Result<()> {
+        self.record_outside("the history is not copied to another place any more")?;
+        let last = async {
+            while self.send_next().await? {}
+            Result::Ok(())
+        };
+        match timeout(Duration::from_secs(15), last).await {
+            Ok(Ok(())) => {}
+            Ok(Err(x)) => log::error("The last lines did not reach the place outside", &x),
+            Err(_) => log::warn("The last lines did not reach the place outside in time"),
+        }
+        let _sending = self.outgoing.sending.lock().await;
+        self.data.delete_secret(TARGET)?;
+        self.outgoing.set(None, None);
+        self.ui.state_changed();
+        Ok(())
+    }
+
+    fn record_outside(&self, text: &str) -> Result<()> {
+        self.record(AccessEvent { program: "KeyKnock".into(), ..AccessEvent::new(AccessKind::Admin, TRAY_USER, text) }).map(drop)
+    }
+
+    /// One message with the next lines. `true`: there can be more.
+    async fn send_next(&self) -> Result<bool> {
+        let _sending = self.outgoing.sending.lock().await;
+        let Some(target) = self.outgoing.target() else { return Ok(false) };
+        let Some(mut sent) = self.outgoing.sent.lock().unwrap().clone() else { return Ok(false) };
+        let keep = |sent: Sent| {
+            self.data.save_json(SENT, &sent)?;
+            *self.outgoing.sent.lock().unwrap() = Some(sent);
+            Ok(true)
+        };
+        let Some(lines) = self.history.after(sent.position, 100)? else {
+            log::warn("The history is shorter than what was sent of it");
+            target.place.send(&Message::alert("The history on that computer was cut, or KeyKnock lost its note about what it had sent. Lines may be missing here.")).await?;
+            return keep(Sent { position: 0, again: true, ..sent });
+        };
+        let Some((_, end)) = lines.last() else { return Ok(false) };
+        let is_known = |e: &AccessEvent| sent.again && e.time <= sent.last;
+        // a damaged line is left out, as in the window
+        let new: Vec<_> = lines.iter().filter_map(|(e, end)| Some((e.as_ref().filter(|e| !is_known(e))?, *end))).collect();
+        let (count, message) = next_message(&target.place, &new);
+        if let Some(message) = message {
+            target.place.send(&message).await?;
+        }
+        sent.position = if count == new.len() { *end } else { new[count - 1].1 };
+        if let Some((e, _)) = count.checked_sub(1).map(|at| new[at]) {
+            (sent.last, sent.again) = (e.time, false);
+        }
+        keep(sent)
+    }
+
+    /// Keeps what went wrong, and tells the owner's windows. Returns how long to wait before the next try.
+    fn note_outside(&self, what: usize, done: std::result::Result<(), &Error>, retry: &mut Duration) -> Duration {
+        let mut errors = self.outgoing.errors.lock().unwrap();
+        let had = errors[what].take();
+        let Err(x) = done else {
+            drop(errors);
+            *retry = FIRST_RETRY;
+            if had.is_some() {
+                log::info("The place outside answers again");
+                self.ui.state_changed();
+            }
+            return Duration::ZERO;
+        };
+        if had.as_ref().is_none_or(|(_, before)| *before != x.to_string()) {
+            log::error(if what == LINES { "The history could not be sent" } else { "The heartbeat could not be sent" }, x);
+        }
+        errors[what] = Some((had.map_or_else(Instant::now, |(since, _)| since), x.to_string()));
+        drop(errors);
+        self.ui.state_changed();
+        let wait = *retry;
+        *retry = (wait * 2).min(HEARTBEAT);
+        wait
+    }
+
+    pub(crate) async fn send_outside(self: Arc<Self>) {
+        let out = &self.outgoing;
+        let mut retry = FIRST_RETRY;
+        loop {
+            let done = self.send_next().await;
+            if out.target().is_none() {
+                out.changed[LINES].notified().await;
+                continue;
+            }
+            let wait = self.note_outside(LINES, done.as_ref().map(drop), &mut retry);
+            match done {
+                Ok(true) => sleep(out.target().map_or(Duration::ZERO, |target| target.place.pause())).await,
+                Ok(false) => out.news.notified().await,
+                Err(_) => tokio::select! {
+                    _ = sleep(wait) => {}
+                    _ = out.changed[LINES].notified() => {}
+                },
+            }
+        }
+    }
+
+    /// Nobody can say of themselves that they do not run any more, so somebody outside has to miss this.
+    pub(crate) async fn send_heartbeats(self: Arc<Self>) {
+        let out = &self.outgoing;
+        let mut retry = FIRST_RETRY;
+        let mut warned: Option<Instant> = None;
+        loop {
+            let Some(target) = out.target() else {
+                out.changed[ALIVE].notified().await;
+                continue;
+            };
+            let done = async {
+                match &target.place {
+                    _ if !target.heartbeat.is_empty() => expect_success(HTTP.get(&*target.heartbeat)).await?,
+                    Place::Web { .. } => target.place.send(&Message { kind: "heartbeat", text: format!("KeyKnock {} runs", env!("CARGO_PKG_VERSION")), event: None, is_loud: false }).await?,
+                    Place::Telegram { .. } => {}
+                }
+                // a backup that failed is in the history, one that did not even begin is not
+                let now = Local::now().fixed_offset();
+                if let Some(backup) = self.backup().filter(|b| b.error.is_none() && b.is_problem(now))
+                    && warned.is_none_or(|last| last.elapsed() > Duration::from_secs(24 * 3600))
+                {
+                    target.place.send(&Message::alert(backup.text(now))).await?;
+                    warned = Some(Instant::now());
+                }
+                Ok(())
+            }
+            .await;
+            let wait = self.note_outside(ALIVE, done.as_ref().copied(), &mut retry);
+            tokio::select! {
+                _ = sleep(if done.is_ok() { HEARTBEAT } else { wait }) => {}
+                _ = out.changed[ALIVE].notified() => {}
+            }
+        }
+    }
+}

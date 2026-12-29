@@ -1,0 +1,217 @@
+//! The copy of the history outside this computer, against made-up places.
+
+mod common;
+
+use axum::{Router, extract::State, http::{HeaderMap, StatusCode, Uri}};
+use common::{Store, no_bao, read, write};
+use keyknock_core::{AccessEvent, AccessKind, Answer, Error, Host, OutsidePlace};
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::SeqCst}};
+use std::time::{Duration, Instant};
+
+/// A web address, and the bots of Telegram at the same one.
+#[derive(Default)]
+struct Place {
+    is_down: AtomicBool,
+    /// The path, the header "Authorization" and the body.
+    got: Mutex<Vec<(String, String, Value)>>,
+    chats: Mutex<Vec<(i64, &'static str)>>,
+}
+
+async fn take(State(place): State<Arc<Place>>, uri: Uri, headers: HeaderMap, body: String) -> (StatusCode, String) {
+    if place.is_down.load(SeqCst) {
+        return (StatusCode::BAD_GATEWAY, "made-up failure".into());
+    }
+    let path = uri.path().to_owned();
+    let mut result = json!({});
+    if path.ends_with("/getUpdates") {
+        result = place.chats.lock().unwrap().iter().map(|(id, name)| json!({ "update_id": 1, "message": { "chat": { "id": id, "first_name": name } } })).collect();
+    } else {
+        let header = headers.get("authorization").map_or("", |h| h.to_str().unwrap()).to_owned();
+        place.got.lock().unwrap().push((path.clone(), header, serde_json::from_str(&body).unwrap_or_default()));
+    }
+    if path.contains("wrong") {
+        return (StatusCode::UNAUTHORIZED, json!({ "ok": false, "description": "Unauthorized" }).to_string());
+    }
+    (StatusCode::OK, json!({ "ok": true, "result": result }).to_string())
+}
+
+impl Place {
+    async fn start() -> (Arc<Place>, String) {
+        let place = Arc::new(Place::default());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(axum::serve(listener, Router::new().fallback(take).with_state(place.clone())).into_future());
+        (place, address)
+    }
+
+    /// The bodies of this type that came until now.
+    fn of(&self, kind: &str) -> Vec<Value> {
+        self.got.lock().unwrap().iter().filter(|(_, _, body)| body["type"] == kind).map(|(_, _, body)| body.clone()).collect()
+    }
+
+    fn lines(&self) -> Vec<String> {
+        self.of("history").iter().map(|body| format!("{} {}", body["event"]["Kind"].as_str().unwrap(), body["event"]["Secret"].as_str().unwrap())).collect()
+    }
+
+    fn all(&self) -> String {
+        format!("{:?}", self.got.lock().unwrap())
+    }
+}
+
+#[track_caller]
+fn wait_for(what: impl Fn() -> bool) -> impl Future<Output = ()> {
+    let at = std::panic::Location::caller();
+    async move {
+        let start = Instant::now();
+        while !what() {
+            assert!(start.elapsed() < Duration::from_secs(30), "it did not come: {at}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+
+fn made_up(host: &Host, secret: &str) {
+    host.history.add(&AccessEvent::new(AccessKind::Read, "default", secret)).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_web_address_gets_every_line_in_order_and_no_value() {
+    if no_bao() {
+        return;
+    }
+    let store = Store::new(5).await;
+    store.owner.say(Answer::Once);
+    let host = store.start().await;
+    write(&store.page(&host).await, "acme/before", "fake-value-0").await;
+    let (place, address) = Place::start().await;
+    assert_eq!(None, host.outside());
+
+    // nothing is switched on when the first message does not arrive
+    place.is_down.store(true, SeqCst);
+    let web = || OutsidePlace::web(&format!("{address}/hidden-part"), "Authorization: Bearer made-up-header");
+    assert_eq!(Err(Error::State("it answered with status 502".into())), host.switch_on_outside(web(), "").await);
+    place.is_down.store(false, SeqCst);
+    for bad in ["http://example.com/x", "example.com", ""] {
+        assert!(matches!(host.switch_on_outside(OutsidePlace::web(bad, ""), "").await, Err(Error::BadInput(_))), "{bad}");
+    }
+    assert!(matches!(host.switch_on_outside(OutsidePlace::web(&address, "no header"), "").await, Err(Error::BadInput(_))));
+    assert_eq!(None, host.outside());
+    assert_eq!("[]", place.all());
+
+    host.switch_on_outside(web(), "").await.unwrap();
+    wait_for(|| place.lines().len() == 1 && !place.of("heartbeat").is_empty()).await;
+    assert_eq!([format!("Admin a copy of the history goes to {address}")], *place.lines()); // and none from before
+    assert!(place.got.lock().unwrap().iter().all(|(path, header, _)| path == "/hidden-part" && header == "Bearer made-up-header"));
+    let page = store.page(&host).await;
+    write(&page, "acme/jira", "fake-value-1").await;
+    let program = store.login("default").await;
+    assert_eq!("fake-value-1", read(&program, "acme/jira").await);
+    wait_for(|| place.lines().iter().any(|l| l == "Read acme/jira")).await;
+    let texts: Vec<_> = place.of("history").iter().map(|b| b["text"].as_str().unwrap().to_owned()).collect();
+    assert!(texts.iter().any(|t| t.contains("read, you allowed it: acme/jira | ")), "{texts:?}");
+
+    // the place is down: reads go on, and everything comes later
+    place.is_down.store(true, SeqCst);
+    for _ in 0..3 {
+        assert_eq!("fake-value-1", read(&program, "acme/jira").await);
+    }
+    wait_for(|| host.outside().unwrap().error.is_some()).await;
+    let state = host.outside().unwrap();
+    assert_eq!((&*address, Some("it answered with status 502"), false), (&*state.place, state.error.as_deref(), state.is_problem));
+    host.stop().await;
+    let host = store.start().await; // also over an end of KeyKnock
+    place.is_down.store(false, SeqCst);
+    let sent = |host: &Host| host.history.last(100_000).unwrap().iter().rev().map(|e| format!("{:?} {}", e.kind, e.secret)).skip_while(|l| !l.starts_with("Admin a copy")).collect::<Vec<_>>();
+    wait_for(|| place.lines() == sent(&host) && host.outside().unwrap().error.is_none()).await;
+    assert!(place.lines().iter().filter(|l| *l == "Read acme/jira").count() == 4);
+
+    // somebody deletes the history: that is said, and what was sent does not come again
+    let count = place.lines().len();
+    let last = host.history.last(1).unwrap().remove(0);
+    std::fs::remove_file(store.data.history_file()).unwrap();
+    host.history.add(&last).unwrap();
+    made_up(&host, "acme/after");
+    assert_eq!("fake-value-1", read(&program, "acme/jira").await);
+    wait_for(|| place.of("alert").len() == 1 && place.lines().last().is_some_and(|l| l == "Read acme/jira") && place.lines().len() > count + 1).await;
+    assert_eq!("Read acme/after", place.lines()[count]);
+
+    // the last line says that nothing comes any more
+    host.switch_off_outside().await.unwrap();
+    assert_eq!("Admin the history is not copied to another place any more", place.lines().pop().unwrap());
+    assert!(host.outside().is_none() && !store.data.has_secret("outside"));
+    let count = place.lines().len();
+    assert_eq!("fake-value-1", read(&program, "acme/jira").await);
+    host.stop().await;
+    assert_eq!(count, place.lines().len());
+    assert!(!place.all().contains("fake-value"));
+    let left = std::fs::read_to_string(store.data.history_file()).unwrap() + &std::fs::read_to_string(store.data.root().join("outside.json")).unwrap();
+    assert!(!left.contains("hidden-part") && !left.contains("made-up-header"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_of_telegram_gets_the_lines_together() {
+    if no_bao() {
+        return;
+    }
+    let store = Store::new(5).await;
+    let host = store.start().await;
+    let (place, address) = Place::start().await;
+    let bot = |token: &str, chat: &str| match OutsidePlace::telegram(token, chat) {
+        OutsidePlace::Telegram { token, chat, name, .. } => OutsidePlace::Telegram { server: address.clone(), token, chat, name },
+        web => web,
+    };
+    let refused = async |place| host.switch_on_outside(place, "").await.unwrap_err().to_string();
+    assert!(refused(bot("../../x", "")).await.contains("not the token of a bot"));
+    assert_eq!("Telegram says: Unauthorized", refused(bot("1:wrong", "")).await);
+    assert!(refused(bot("1:made-up", "")).await.contains("Nobody has written to this bot yet"));
+    *place.chats.lock().unwrap() = vec![(7, "Anna"), (-8, "Ops")];
+    assert!(refused(bot("1:made-up", "")).await.contains("-8 (Ops), 7 (Anna)"));
+    place.chats.lock().unwrap().pop();
+    place.got.lock().unwrap().clear();
+
+    // the heartbeat has an address of its own, or there is none
+    host.switch_on_outside(bot("1:made-up", ""), &format!("{address}/alive/hidden-part")).await.unwrap();
+    let state = host.outside().unwrap();
+    assert_eq!(("Telegram, Anna (chat 7)", Some(&*address)), (&*state.place, state.heartbeat.as_deref()));
+    for n in 0..150 {
+        made_up(&host, &format!("acme/{n}-{}", "x".repeat(40)));
+    }
+    host.history.add(&AccessEvent::new(AccessKind::Ask, "default", "acme/asked")).unwrap();
+    host.history.add(&AccessEvent::new(AccessKind::Denied, "default", "acme/denied")).unwrap();
+    let messages = || place.got.lock().unwrap().iter().filter(|(path, ..)| path == "/bot1:made-up/sendMessage").map(|(_, _, body)| body.clone()).collect::<Vec<_>>();
+    wait_for(|| messages().last().is_some_and(|m| m["text"].as_str().unwrap().contains("DENIED: acme/denied"))).await;
+    let messages = messages();
+    let text = messages.iter().map(|m| m["text"].as_str().unwrap()).collect::<Vec<_>>().join("\n");
+    assert!((3..=8).contains(&messages.len()) && messages.iter().all(|m| m["chat_id"] == "7" && m["text"].as_str().unwrap().len() <= 4096), "{}", messages.len());
+    assert!((0..150).all(|n| text.matches(&format!("acme/{n}-")).count() == 1) && !text.contains("acme/asked"));
+    // only what needs a look makes a sound
+    assert_eq!((&json!(true), &json!(false)), (&messages[2]["disable_notification"], &messages.last().unwrap()["disable_notification"]));
+    assert!(place.got.lock().unwrap().iter().any(|(path, ..)| path == "/alive/hidden-part"));
+    host.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_note_or_a_damaged_target_is_not_silent() {
+    if no_bao() {
+        return;
+    }
+    let store = Store::new(5).await;
+    let host = store.start().await;
+    let (place, address) = Place::start().await;
+    host.switch_on_outside(OutsidePlace::web(&address, ""), "").await.unwrap();
+    wait_for(|| place.lines().len() == 1).await;
+    host.stop().await;
+    std::fs::remove_file(store.data.root().join("outside.json")).unwrap();
+    let host = store.start().await;
+    wait_for(|| place.of("alert").len() == 1).await;
+    host.stop().await;
+
+    store.data.save_secret("outside", "made-up damage").unwrap();
+    let host = store.start().await;
+    let state = host.outside().unwrap();
+    assert!(state.is_problem && state.error.unwrap().contains("can not be read"));
+    host.switch_off_outside().await.unwrap();
+    assert_eq!(None, host.outside());
+    host.stop().await;
+}

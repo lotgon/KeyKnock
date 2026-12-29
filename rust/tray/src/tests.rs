@@ -587,6 +587,37 @@ async fn the_settings_do_what_they_say() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_history_goes_to_another_place() {
+    if no_bao() {
+        return;
+    }
+    let store = Store::new(5).await;
+    let host = store.start().await;
+    let mut screen = Screen::new(SettingsWindow::new(link(), store.data.clone(), host.clone(), Wanted::default(), Arc::default()));
+    screen.press("Copy of the history");
+    screen.fill_hidden("Bot token", "made-up");
+    screen.press("Send a test and switch on");
+    screen.wait_for("This is not the token of a bot");
+    screen.0.get_by_label("Web address").click();
+    screen.steps();
+    assert!(!screen.has("Bot token"));
+    let port = setup::free_port();
+    let heard = impostor(port);
+    screen.fill("Address", &format!("http://127.0.0.1:{port}/hidden-part"));
+    screen.fill_hidden("Header", "Authorization: Bearer made-up-header");
+    screen.press("Send a test and switch on");
+    screen.wait_for("The first message has to be there now");
+    screen.wait_for("Everything was sent.");
+    assert!(screen.has(&format!("On: http://127.0.0.1:{port}")) && !screen.has("hidden-part") && screen.has("Heartbeat every five minutes"));
+    screen.press("Switch off");
+    screen.wait_for("The history stays on this computer only.");
+    assert!(screen.has("Send a test and switch on") && !screen.has("hidden-part") && host.outside().is_none());
+    let heard = heard.lock().unwrap().to_lowercase();
+    assert!(heard.contains("sends its history here from now on") && heard.contains("authorization: bearer made-up-header") && heard.contains("is not copied to another place any more"));
+    host.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_server_is_added_checked_changed_and_removed() {
     if no_bao() {
         return;

@@ -11,6 +11,7 @@ mod phrase_pages;
 mod question;
 mod quiet;
 mod secrets;
+mod outside_page;
 mod servers_page;
 mod settings;
 mod setup;
@@ -18,13 +19,12 @@ mod ssh_window;
 mod system;
 #[cfg(test)]
 mod tests;
-mod texts;
 mod windows;
 
 use corner::Corner;
 use eframe::egui::{self, ViewportBuilder, ViewportCommand, ViewportId};
 use icon::{Look, Tray};
-use keyknock_core::{AccessEvent, AccessKind, DataFolder, Error, Host, Result, log};
+use keyknock_core::{AccessEvent, AccessKind, DataFolder, Error, Host, Result, log, texts};
 use link::{Link, Menu, Msg};
 use quiet::Quiet;
 use settings::{Page, SettingsWindow, Wanted};
@@ -246,12 +246,13 @@ impl App {
         }
     }
 
-    /// The icon says how the backups are, or that the owner is not to be disturbed.
+    /// The icon says how the backups are, that the copy of the history does not get out, or that the owner is not to be disturbed.
     fn show_state(&self) {
         let (Some(tray), Some(host)) = (&self.tray, &self.host) else { return };
         let now = chrono::Local::now().fixed_offset();
         match host.backup() {
             _ if self.quiet.chosen => tray.set(Look::Quiet, "KeyKnock. Do not disturb: every question is refused"),
+            _ if host.outside().is_some_and(|o| o.is_problem) => tray.set(Look::Warning, "KeyKnock. The copy of the history does not get out, see the settings"),
             Some(state) => tray.set(if state.is_problem(now) { Look::Warning } else { Look::Usual }, &format!("KeyKnock. {}", state.text(now))),
             None => tray.set(Look::Usual, "KeyKnock. Backups are off"),
         }
@@ -262,7 +263,7 @@ impl App {
             Msg::Started(Ok(host)) => self.started(host),
             Msg::Started(Err(x)) => self.failed(&x),
             Msg::Problem(text) => self.quiet.note(&text),
-            Msg::BackupChanged => {
+            Msg::StateChanged => {
                 self.show_state();
                 self.windows.repaint(&self.link.ctx, Kind::Settings);
             }

@@ -19,6 +19,7 @@ mod locks;
 pub mod log;
 mod new_token;
 mod output_mask;
+mod outside;
 mod overview;
 mod permission;
 mod questions;
@@ -33,6 +34,7 @@ mod ssh_agent;
 mod ssh_servers;
 mod system;
 mod terminal;
+pub mod texts;
 
 pub use access_event::{AccessEvent, AccessKind, Reported, one_line};
 pub use backup_file::{BackupContent, BackupFile};
@@ -51,6 +53,7 @@ pub use keepass_file::{Entry as KeePassEntry, read as read_keepass_file, write a
 pub use locks::{KeyLock, StoreKey, StoreLocks, phrase};
 pub use new_token::{GitHubSecret, NewToken, Stage, TokenAnswer, TokenKind, TokenOutcome, TokenQuestion};
 pub use output_mask::OutputMask;
+pub use outside::{Outside, Place as OutsidePlace};
 pub use overview::{Overview, RecordUse, RecordView};
 pub use permission::{Permission, Signs, company};
 pub use questions::{Answer, ReadQuestion, Waits};

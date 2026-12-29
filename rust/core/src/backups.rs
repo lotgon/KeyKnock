@@ -140,7 +140,7 @@ impl Host {
     pub(crate) fn set_backup(&self, state: BackupState) -> Result<()> {
         state.save(&self.data)?;
         *self.backup.lock().unwrap() = Some(state);
-        self.ui.backup_changed();
+        self.ui.state_changed();
         Ok(())
     }
 
@@ -250,7 +250,7 @@ impl Host {
                 // a task of its own: when KeyKnock stops, `stop` waits for its end, so that nothing stays half made
                 let _ = tokio::spawn(async move { host.backup_now(false).await }).await; // a failure is shown already
             }
-            self.ui.backup_changed(); // "today" becomes "yesterday", and a backup becomes too old
+            self.ui.state_changed(); // "today" becomes "yesterday", and a backup becomes too old
         }
     }
 
