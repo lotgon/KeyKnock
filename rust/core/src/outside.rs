@@ -6,7 +6,7 @@
 use crate::gate::TRAY_USER;
 use crate::texts::{self, Tone};
 use crate::{AccessEvent, AccessKind, DataFolder, Error, Host, Result, last_cause, log};
-use chrono::{DateTime, FixedOffset, Local};
+use chrono::{DateTime, FixedOffset, Local, TimeDelta};
 use reqwest::header::{HeaderName, HeaderValue};
 use reqwest::{RequestBuilder, Url, redirect::Policy};
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,8 @@ const FIRST_RETRY: Duration = Duration::from_secs(2);
 pub const TELEGRAM: &str = "https://api.telegram.org";
 /// It takes 4096 of these (UTF-16) in a message.
 const LONGEST_MESSAGE: usize = 4000;
+/// Letters of one text. A program chooses the name of the record it asks for: a line too long for the place would hold up all that follow.
+const LONGEST_TEXT: usize = 1000;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub enum Place {
@@ -65,6 +67,8 @@ pub struct Outside {
     /// Without anything secret.
     pub place: String,
     pub heartbeat: Option<String>,
+    /// There are lines that were not sent yet.
+    pub is_waiting: bool,
     /// The lines do not get through.
     pub error: Option<Failure>,
     pub heartbeat_error: Option<Failure>,
@@ -125,7 +129,8 @@ impl Outgoing {
         }
         let target = data.load_secret(TARGET).and_then(|text| serde_json::from_str(&text).map_err(|_| Error::Damaged("the file is damaged")));
         // a missing note is like a history that was cut: it is said there
-        let lost = || Sent { position: u64::MAX, last: Local::now().fixed_offset(), again: false };
+        // sending all of a long history again would flood it, so only the last days, where lines can have waited
+        let lost = || Sent { position: u64::MAX, last: Local::now().fixed_offset() - TimeDelta::days(7), again: false };
         let sent = data.load_json(SENT).inspect_err(|x| log::error("It is not known which lines were sent", x)).ok().flatten().unwrap_or_else(lost);
         Outgoing { target: Mutex::new(Some(target.map_err(|x| x.to_string()))), sent: Mutex::new(Some(sent)), ..Outgoing::default() }
     }
@@ -157,6 +162,23 @@ struct Message<'a> {
 impl Message<'_> {
     fn alert(text: impl Into<String>) -> Message<'static> {
         Message { kind: "alert", text: text.into(), event: None, is_loud: true }
+    }
+}
+
+fn cut(text: &str) -> String {
+    match text.char_indices().nth(LONGEST_TEXT) {
+        Some((end, _)) => format!("{}\u{2026}", &text[..end]),
+        None => text.into(),
+    }
+}
+
+/// The same for every text in it.
+fn cut_all(value: &mut Value) {
+    match value {
+        Value::String(text) => *text = cut(text),
+        Value::Object(fields) => fields.values_mut().for_each(cut_all),
+        Value::Array(items) => items.iter_mut().for_each(cut_all),
+        _ => {}
     }
 }
 
@@ -302,6 +324,7 @@ impl Place {
                 let mut body = json!({ "type": message.kind, "computer": *COMPUTER, "time": Local::now().fixed_offset(), "text": message.text });
                 if let Some(event) = message.event {
                     body["event"] = serde_json::to_value(event).expect("always JSON");
+                    cut_all(&mut body["event"]);
                 }
                 let mut request = HTTP.post(&**address).json(&body);
                 if let Some((name, value)) = header(text)? {
@@ -349,13 +372,13 @@ fn is_loud(e: &AccessEvent) -> bool {
 fn next_message<'a>(place: &Place, lines: &[(&'a AccessEvent, u64)]) -> (usize, Option<Message<'a>>) {
     let Some((first, _)) = lines.first() else { return (0, None) };
     if matches!(place, Place::Web { .. }) {
-        return (1, Some(Message { kind: "history", text: texts::line(first), event: Some(first), is_loud: is_loud(first) }));
+        return (1, Some(Message { kind: "history", text: cut(&texts::line(first)), event: Some(first), is_loud: is_loud(first) }));
     }
     let mut message = Message { kind: "history", text: String::new(), event: None, is_loud: false };
     let mut count = 0;
     for (e, _) in lines {
         if !is_repeated(e) {
-            let line = texts::line(e);
+            let line = cut(&texts::line(e));
             let length = |text: &str| text.encode_utf16().count();
             if !message.text.is_empty() && length(&message.text) + length(&line) > LONGEST_MESSAGE - 200 {
                 break; // room for the name of the computer
@@ -373,10 +396,12 @@ impl Host {
     /// `None`: the history stays on this computer only.
     pub fn outside(&self) -> Option<Outside> {
         let [error, heartbeat_error] = self.outgoing.errors.lock().unwrap().clone().map(|e| e.map(|(since, text)| Failure { text, lasts: since.elapsed() >= PATIENCE }));
+        let sent = self.outgoing.sent.lock().unwrap().as_ref().map(|sent| sent.position);
+        let is_waiting = self.history.size().ok() != sent;
         Some(match self.outgoing.target.lock().unwrap().as_ref()? {
             Err(x) => {
                 let text = format!("what KeyKnock knows about it can not be read, switch it off and on again: {x}");
-                Outside { place: "unknown".into(), heartbeat: None, error: Some(Failure { text, lasts: true }), heartbeat_error: None }
+                Outside { place: "unknown".into(), heartbeat: None, is_waiting, error: Some(Failure { text, lasts: true }), heartbeat_error: None }
             }
             Ok(target) => Outside {
                 place: target.place.title(),
@@ -385,6 +410,7 @@ impl Host {
                     Place::Web { .. } => Some(target.place.title()),
                     Place::Telegram { .. } => None,
                 },
+                is_waiting,
                 error,
                 heartbeat_error,
             },
@@ -419,16 +445,18 @@ impl Host {
     pub async fn switch_off_outside(&self) -> Result<bool> {
         self.record_outside("the history is not copied to another place any more")?;
         let last = async {
-            while self.send_next().await? {
-                sleep(self.outgoing.target().map_or(Duration::ZERO, |target| target.place.pause())).await;
+            loop {
+                match self.send_next().await {
+                    Ok(false) => break,
+                    Ok(true) => sleep(self.outgoing.target().map_or(Duration::ZERO, |target| target.place.pause())).await,
+                    Err(x) => {
+                        log::error("The last lines did not reach the place outside yet", &x);
+                        sleep(Duration::from_secs(3)).await;
+                    }
+                }
             }
-            Result::Ok(())
         };
-        let done = timeout(Duration::from_secs(30), last).await.unwrap_or_else(|_| Err(Error::State("it took too long".into())));
-        if let Err(x) = &done {
-            log::error("The last lines did not reach the place outside", x);
-        }
-        let arrived = done.is_ok() && self.outgoing.target().is_some();
+        let arrived = timeout(Duration::from_secs(15), last).await.is_ok() && self.outgoing.target().is_some();
         let _sending = self.outgoing.sending.lock().await;
         self.data.delete_secret(TARGET)?;
         self.outgoing.set(None, None);
@@ -452,7 +480,7 @@ impl Host {
         };
         let Some(lines) = self.history.after(sent.position, 100)? else {
             log::warn("The history is shorter than what was sent of it");
-            target.place.send(&Message::alert("The history on that computer was cut, or KeyKnock lost its note about what it had sent. Lines may be missing here.")).await?;
+            target.place.send(&Message::alert("The history on that computer was cut, or KeyKnock lost its note about what it had sent. Lines may be missing here, and lines of the last days may come again.")).await?;
             return keep(Sent { position: 0, again: true, ..sent });
         };
         let Some((_, end)) = lines.last() else { return Ok(false) };
@@ -572,7 +600,7 @@ mod tests {
     #[test]
     fn a_failure_that_lasts_is_named_by_what_fails() {
         let failure = |lasts| Some(Failure { text: "made-up".into(), lasts });
-        let state = |error, heartbeat_error| Outside { place: String::new(), heartbeat: None, error, heartbeat_error }.problem();
+        let state = |error, heartbeat_error| Outside { place: String::new(), heartbeat: None, is_waiting: false, error, heartbeat_error }.problem();
         assert_eq!((None, None), (state(None, None), state(failure(false), failure(false))));
         assert_eq!(Some("The heartbeat does not get out"), state(failure(false), failure(true)));
         assert_eq!(Some("The copy of the history does not get out"), state(failure(true), failure(true)));

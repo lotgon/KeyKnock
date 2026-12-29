@@ -116,6 +116,12 @@ async fn a_web_address_gets_every_line_in_order_and_no_value() {
     let texts: Vec<_> = place.of("history").iter().map(|b| b["text"].as_str().unwrap().to_owned()).collect();
     assert!(texts.iter().any(|t| t.contains("read, you allowed it: acme/jira | ")), "{texts:?}");
 
+    // the longest name a program can think of does not hold up the others
+    made_up(&host, &"\u{1f600}".repeat(100_000));
+    assert_eq!("fake-value-1", read(&program, "acme/jira").await);
+    wait_for(|| place.lines().iter().filter(|l| *l == "Read acme/jira").count() == 2).await;
+    assert!(place.of("history").iter().all(|body| body.to_string().len() < 20_000));
+
     // the place is down: reads go on, and everything comes later
     place.is_down.store(true, SeqCst);
     for _ in 0..3 {
@@ -127,9 +133,9 @@ async fn a_web_address_gets_every_line_in_order_and_no_value() {
     host.stop().await;
     let host = store.start().await; // also over an end of KeyKnock
     place.is_down.store(false, SeqCst);
-    let sent = |host: &Host| host.history.last(100_000).unwrap().iter().rev().map(|e| format!("{:?} {}", e.kind, e.secret)).skip_while(|l| !l.starts_with("Admin a copy")).collect::<Vec<_>>();
+    let sent = |host: &Host| host.history.last(100_000).unwrap().iter().rev().map(|e| format!("{:?} {}", e.kind, if e.secret.chars().count() > 1000 { e.secret.chars().take(1000).chain(['\u{2026}']).collect() } else { e.secret.clone() })).skip_while(|l| !l.starts_with("Admin a copy")).collect::<Vec<_>>();
     wait_for(|| place.lines() == sent(&host) && host.outside().unwrap().error.is_none()).await;
-    assert!(place.lines().iter().filter(|l| *l == "Read acme/jira").count() == 4);
+    assert!(place.lines().iter().filter(|l| *l == "Read acme/jira").count() == 5);
 
     // somebody deletes the history: that is said, and what was sent does not come again
     let count = place.lines().len();
@@ -179,6 +185,7 @@ async fn a_chat_of_telegram_gets_the_lines_together() {
     host.switch_on_outside(bot("1:made-up", ""), &format!("{address}/alive/hidden-part")).await.unwrap();
     let state = host.outside().unwrap();
     assert_eq!(("Telegram, Anna (chat 7)", Some(&*address)), (&*state.place, state.heartbeat.as_deref()));
+    made_up(&host, &"\u{1f600}".repeat(100_000));
     for n in 0..150 {
         made_up(&host, &format!("acme/{n}-{}", "x".repeat(40)));
     }
@@ -188,7 +195,7 @@ async fn a_chat_of_telegram_gets_the_lines_together() {
     wait_for(|| messages().last().is_some_and(|m| m["text"].as_str().unwrap().contains("DENIED: acme/denied"))).await;
     let messages = messages();
     let text = messages.iter().map(|m| m["text"].as_str().unwrap()).collect::<Vec<_>>().join("\n");
-    assert!((3..=8).contains(&messages.len()) && messages.iter().all(|m| m["chat_id"] == "7" && m["text"].as_str().unwrap().len() <= 4096), "{}", messages.len());
+    assert!((3..=8).contains(&messages.len()) && messages.iter().all(|m| m["chat_id"] == "7" && m["text"].as_str().unwrap().encode_utf16().count() <= 4096), "{}", messages.len());
     assert!((0..150).all(|n| text.matches(&format!("acme/{n}-")).count() == 1) && !text.contains("acme/asked"));
     // only what needs a look makes a sound
     assert_eq!((&json!(true), &json!(false)), (&messages[2]["disable_notification"], &messages.last().unwrap()["disable_notification"]));
@@ -241,8 +248,9 @@ async fn a_lost_note_or_a_damaged_target_is_not_silent() {
     wait_for(|| place.lines().len() == 1).await;
     host.stop().await;
     std::fs::remove_file(store.data.root().join("outside.json")).unwrap();
+    made_up(&host, "acme/waited"); // it is not lost with the note
     let host = store.start().await;
-    wait_for(|| place.of("alert").len() == 1).await;
+    wait_for(|| place.of("alert").len() == 1 && place.lines().iter().any(|l| l == "Read acme/waited") && !host.outside().unwrap().is_waiting).await;
     host.stop().await;
 
     store.data.save_secret("outside", "made-up damage").unwrap();

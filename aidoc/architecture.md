@@ -213,12 +213,13 @@ Off until the owner switches it on, on the page "Copy of the history" of the set
 
 - **The history is the queue.** `outside.json` holds how far `history.jsonl` was sent (a position in the file, and the time of the last line). `Host::record` wakes the sender, which never holds up a read.
   So lines survive a dead network and an end of KeyKnock, arrive in order, and one can come twice (sent, and killed before the note).
-- **A shorter history** than what was sent, or a missing `outside.json`: an `alert`, then the file is read from its beginning, without the lines up to the last time that was sent. A history that was cut and is already longer again is not noticed.
-- Nothing is saved before a first message arrived (`switch_on_outside`). Switching off writes a line and tries for 30 seconds to send it; the page says when it did not get there.
+- **A shorter history** than what was sent, or a missing `outside.json`: an `alert`, then the file is read from its beginning, without the lines up to the last time that was sent (without the note: only those of the last 7 days). A history that was cut and is already longer again is not noticed.
+- Nothing is saved before a first message arrived (`switch_on_outside`). Switching off writes a line and tries for 15 seconds to send it; the page says when it did not get there.
 - **Telegram:** lines are put together into one message, at most one in three seconds; `Ask` and an answer that a read follows are left out (`is_repeated`). With sound only what is `Tone::Bad` or `Admin`.
   An empty chat is found with `getUpdates`, only when exactly one has written to the bot. The bot can delete its messages for 48 hours, so can a thief of the token: the page says so.
 - **Heartbeat** every 5 minutes: a GET to an address of its own, or a POST to the web address. The same loop warns once a day when a backup stays too old (`OldBackup`): after days with the computer off KeyKnock makes one within a minute, and that is no alarm.
 - A failure is tried again after 2 seconds, then ever later, up to 5 minutes. After 3 minutes (`PATIENCE`) the icon turns orange. A place that refuses a line gets the same line again: nothing is left out silently.
+- Every text is cut at 1000 letters (`cut`): a program chooses the name it asks for, and a line that the place refuses as too long would stop the copy for good.
 - https only, except to 127.0.0.1. No redirects. The address can be a secret, so windows, history and errors show only its host.
 - A program of the owner's account can read `outside.bin`, or end KeyKnock. The heartbeat makes the second visible.
 

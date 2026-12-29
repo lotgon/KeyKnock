@@ -64,7 +64,7 @@ fn failure(ui: &mut Ui, what: &str, failure: &Option<Failure>) {
 fn state(ui: &mut Ui, outside: &Outside) -> bool {
     ui.label(look::bold(format!("On: {}", outside.place)));
     if outside.error.is_none() {
-        ui.label("Everything was sent.");
+        ui.label(if outside.is_waiting { "Sending..." } else { "Everything was sent." });
     }
     failure(ui, "The history", &outside.error);
     if outside.error.is_some() {
