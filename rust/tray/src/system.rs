@@ -77,6 +77,14 @@ pub fn is_installed() -> bool {
     std::env::current_exe().is_ok_and(|me| me.with_file_name("unins000.exe").is_file())
 }
 
+/// Opens a text file for the owner. Not by its ending: known_hosts has none.
+pub fn edit(file: &std::path::Path) {
+    let (program, arguments): (&str, &[&str]) = if cfg!(windows) { ("notepad.exe", &[]) } else if cfg!(target_os = "macos") { ("open", &["-t"]) } else { ("xdg-open", &[]) };
+    if let Err(x) = std::process::Command::new(program).args(arguments).arg(file).spawn() {
+        keyknock_core::log::error(&format!("Could not open {}", file.display()), &x);
+    }
+}
+
 /// An older copy started with Windows, and now this one is installed.
 #[cfg(windows)]
 pub fn take_over_autostart() {

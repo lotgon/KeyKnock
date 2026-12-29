@@ -53,8 +53,9 @@ Last updated: 2026-12-29. Update this file in the same commit as the work.
 | OpenBao keeps working after refused questions | test (write and read after refusals) |
 | Questions as named fields (secret or server, key, who, why), for all kinds of questions | tests of the windows; every kind seen as a picture, dark; the owner chose it from a picture. On the owner's PC since 0.3.4; the owner saw one there on 2026-12-29: "not bad", and asked for pictures |
 | Pictures in the questions, before the first line and on the main button; the lines of a change under each other | tests of the windows; every kind seen as a picture, dark. On the owner's PC since 0.3.5 |
-| Lines about SSH logins: the server first, then the user, the key apart from both, in the corner, the details, the history and the permissions | tests of the windows; corner and details seen as pictures. Not on the owner's PC yet |
-| Windows that come up by themselves do not take the keyboard | the corner window of the installed 0.3.4 watched on the owner's PC on 2026-12-29, 10 seconds; the question has the same setting and was watched on made-up data before |
+| Lines about SSH logins: the server first, then the user, the key apart from both, in the corner, the details, the history and the permissions | tests of the windows; corner and details seen as pictures. On the owner's PC since 0.3.6 |
+| A link from the details of an SSH login to the names of the server in `known_hosts`, with the line numbers | tests; seen as a picture. Not on the owner's PC yet, and the editor was not opened by hand |
+| Windows that come up by themselves do not take the keyboard | the corner window of the installed 0.3.4 and 0.3.6 watched on the owner's PC on 2026-12-29, 10 seconds each; the question has the same setting and was watched on made-up data before |
 | Details of one line, with a click in the corner window or in the history | tests of the windows; seen as pictures, dark. On the owner's PC since 0.3.3 |
 | Corner window | seen by the owner on 2026-12-21 (demo on made-up data); at the owner's wish it is now semi-transparent (opacity 0.75) |
 | Nightly backup, the phrase, the weekly restore check, `kk backup`, `kk restore` (issues 4, 5) | tests against a real OpenBao: only the phrase opens the file; a changed file, a missing folder and a backup that does not open are noticed; a restore from file and phrase alone gives back values, ask rules and clients, with a new owner password; a program that reads from the copy during the check gets no value. The windows and the `kk` commands: driven on a temporary store and seen as pictures. The schedule itself (03:00, after a night off) only as a calculation. Not used by the owner yet |
@@ -98,7 +99,7 @@ The README says so in its status note; keep that note true.
 
 ## Repository state
 
-- Releases, unsigned, each with the owner's OK: `v0.2.0` (2026-12-26), `v0.2.1` (2026-12-27), `v0.3.0` (2026-12-27, SSH agent), `v0.3.1` (2026-12-28, keys of the agent of before), `v0.3.2` (2026-12-28, page "SSH keys", sorting and copying in the secrets window), `v0.3.3` (2026-12-28, a click in the corner window shows details), `v0.3.4` (2026-12-29, questions as named fields, SSH keys in a window of their own), `v0.3.5` (2026-12-29, pictures in the questions; on the owner's PC since then). No topics.
+- Releases, unsigned, each with the owner's OK: `v0.2.0` (2026-12-26), `v0.2.1` (2026-12-27), `v0.3.0` (2026-12-27, SSH agent), `v0.3.1` (2026-12-28, keys of the agent of before), `v0.3.2` (2026-12-28, page "SSH keys", sorting and copying in the secrets window), `v0.3.3` (2026-12-28, a click in the corner window shows details), `v0.3.4` (2026-12-29, questions as named fields, SSH keys in a window of their own), `v0.3.5` (2026-12-29, pictures in the questions), `v0.3.6` (2026-12-29, SSH logins with the server first; on the owner's PC since then). No topics.
 - CI: `rust.yml` (Windows, Linux, macOS), `installer.yml`, `claude-review.yml`.
 
 ## Issues

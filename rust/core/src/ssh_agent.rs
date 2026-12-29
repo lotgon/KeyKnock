@@ -272,11 +272,6 @@ fn meaning(data: &[u8], key: &[u8], bound: &Bound, known_hosts: impl Fn() -> Str
     Some(Signs::Login { user: line(user), host_key, host })
 }
 
-fn known_hosts() -> String {
-    let file = std::env::home_dir().map(|home| home.join(".ssh").join("known_hosts"));
-    file.and_then(|file| std::fs::read(file).ok()).map_or(String::new(), |text| String::from_utf8_lossy(&text).into_owned())
-}
-
 /// Ends when the program closes its end.
 async fn is_gone(stream: &mut (impl AsyncBufReadExt + Unpin)) {
     if stream.fill_buf().await.is_ok_and(|more| !more.is_empty()) {
@@ -499,7 +494,7 @@ impl Host {
         let mut wire = Wire(message);
         let (Some(key), Some(data), Some(flags)) = (wire.text(), wire.text(), wire.number()) else { return Ok(None) };
         let Some((record, _)) = self.known_keys().await?.into_iter().find(|(_, one)| one == key) else { return Ok(None) };
-        let Some(signs) = meaning(data, key, bound, known_hosts) else {
+        let Some(signs) = meaning(data, key, bound, ssh::known_hosts) else {
             log::warn(&format!("A program wants {record} to sign something that is neither a login nor a file: refused"));
             return Ok(None);
         };

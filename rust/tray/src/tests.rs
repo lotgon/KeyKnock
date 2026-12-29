@@ -702,7 +702,7 @@ async fn the_history_can_be_filtered() {
 async fn a_line_of_the_history_tells_all_that_is_known() {
     let (link, messages) = Link::new(egui::Context::default(), tokio::runtime::Handle::current());
     let read = AccessEvent { kind: AccessKind::Read, always: true, folder: "C:/work/shop".into(), program: "node".into(), why: "deploy the shop".into(), ..event("claude.exe (signed by Example)") };
-    let open = |e: &AccessEvent, count, is_covered| Screen::new(EventWindow::new(link.clone(), e.clone(), count, is_covered));
+    let open = |e: &AccessEvent, count, is_covered| Screen::new(EventWindow::new(link.clone(), e.clone(), count, is_covered, vec![23, 45]));
     let mut screen = open(&read, 3, true);
     for text in ["acme/jira", "read, always allowed, 3 times", "did not ask", "Last time", "claude.exe (signed by Example)", "bash < claude", "C:/work/shop", "deploy the shop"] {
         assert!(screen.has(text), "{text}");
@@ -718,11 +718,15 @@ async fn a_line_of_the_history_tells_all_that_is_known() {
     // a login: the server is what it is about, and the key and the other names stand on their own
     let server = Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: "web.example.com, web.lan".into() };
     let login = AccessEvent { signs: Some(server), secret: "acme/web-ssh".into(), ..read.clone() };
-    let screen = open(&login, 1, true);
+    let mut screen = open(&login, 1, true);
     for text in ["web.example.com", "logs in, always allowed", "User", "deploy", "SSH key", "acme/web-ssh", "Server", "web.example.com, web.lan", "Server ID", "SHA256:made-up"] {
         assert!(screen.0.query_by_label(text).is_some(), "{text}");
     }
-    assert!(!open(&read, 1, true).has("SSH key"));
+    // where the names come from, and the way there
+    screen.0.get_by_label("Change the names (known_hosts, lines 23 and 45)").click();
+    screen.steps();
+    assert!(screen.is_open() && matches!(messages.try_recv(), Ok(Msg::EditKnownHosts)));
+    assert!(!open(&read, 1, true).has("SSH key") && !open(&read, 1, true).has("known_hosts"));
     let mut screen = open(&AccessEvent { kind: AccessKind::Denied, always: false, ..read }, 1, false);
     assert!(screen.has("DENIED") && !screen.has("times") && !screen.has("did not ask") && !screen.has("Take back"));
     screen.press("Close");

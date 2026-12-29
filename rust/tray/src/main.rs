@@ -303,10 +303,15 @@ impl App {
             Msg::Details(e, count) => {
                 let (ctx, link) = (self.link.ctx.clone(), self.link.clone());
                 let is_covered = self.is_covered(&e);
+                let lines = texts::server_id(&e).map(keyknock_core::ssh::known_hosts_lines).unwrap_or_default();
                 self.windows.forget(Kind::Event); // another line may be in it
-                self.windows.show(&ctx, Kind::Event, "KeyKnock: details", [560.0, 320.0], || Box::new(details::EventWindow::new(link, *e, count, is_covered)));
+                self.windows.show(&ctx, Kind::Event, "KeyKnock: details", [560.0, 320.0], || Box::new(details::EventWindow::new(link, *e, count, is_covered, lines)));
                 ctx.send_viewport_cmd_to(windows::id(Kind::Event), ViewportCommand::Focus);
             }
+            Msg::EditKnownHosts => match keyknock_core::ssh::known_hosts_file() {
+                Some(file) if file.is_file() => system::edit(&file),
+                _ => self.quiet.note("There is no file known_hosts in the folder .ssh"),
+            },
             Msg::TakeBack(e) => {
                 if let Some(host) = self.host.clone() {
                     let link = self.link.clone();
