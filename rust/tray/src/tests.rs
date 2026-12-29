@@ -195,9 +195,11 @@ fn a_question_offers_only_what_can_hold() {
     assert!(screen.has("wants to read 2 secrets") && screen.has("acme/gitlab") && screen.has("Jira of Acme, read only") && screen.has("For 1 hour") && screen.has("acme/* for 1 hour"));
     assert!(!screen.has("Always allow"));
     // for whom it holds
-    assert!(screen.has("\"1 hour\" is only for claude.exe, and only for these records. \"acme/*\" is for everything there."));
+    assert!(screen.has("\"1 hour\" is only for claude.exe, and only for these records. \"acme/*\" is also only for claude.exe, but for every record there."));
+    let (screen, _answer) = ask("claude.exe", &["my corp/jira"], true, 60);
+    assert!(screen.has("\"my corp/*\" is also only for claude.exe"));
     let (screen, _answer) = ask("claude.exe", &["acme/jira"], false, 60);
-    assert!(screen.has("\"Always\" and \"1 hour\" are only for claude.exe, and only for this record.") && !screen.has("everything there"));
+    assert!(screen.has("\"Always\" and \"1 hour\" are only for claude.exe, and only for this record.") && !screen.has("every record there"));
     let (reply, _answer) = Reply::new();
     let question = ReadQuestion { event: AccessEvent { go_between: true, ..event("bash.exe") }, records: vec!["acme/jira".into()], about: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply };
     assert!(Screen::new(Ask::new(question, 60)).has("only for what runs through bash.exe"));
