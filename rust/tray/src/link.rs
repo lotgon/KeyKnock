@@ -23,6 +23,8 @@ pub enum Msg {
     SshUses(Box<AccessEvent>),
     /// All about one line of the history, and how often it came.
     Details(Box<AccessEvent>, u32),
+    /// The owner wants to change the names of a server.
+    EditKnownHosts,
     /// The next read like this one asks again.
     TakeBack(Box<AccessEvent>),
     /// OpenBao has ended, KeyKnock may end too.

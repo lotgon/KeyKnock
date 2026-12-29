@@ -12,11 +12,27 @@ pub struct EventWindow {
     count: u32,
     /// A permission lets it pass without a question, now.
     is_covered: bool,
+    /// Where the names of the server stand in known_hosts, now.
+    lines: Vec<usize>,
 }
 
 impl EventWindow {
-    pub fn new(link: Link, event: AccessEvent, count: u32, is_covered: bool) -> EventWindow {
-        EventWindow { link, event, count, is_covered }
+    pub fn new(link: Link, event: AccessEvent, count: u32, is_covered: bool, lines: Vec<usize>) -> EventWindow {
+        EventWindow { link, event, count, is_covered, lines }
+    }
+}
+
+const ABOUT_NAMES: &str = "The names come from the file known_hosts: ssh writes one there for every name you have used for this server.\n\
+    To remove a name, delete its line. ssh then asks about the server again when you use that name.\n\
+    To choose what KeyKnock shows large, write that name first in the upper line, with a comma after it.\n\
+    It holds for new logins, not for this one.";
+
+fn edit_names(lines: &[usize]) -> String {
+    let all: Vec<_> = lines.iter().map(usize::to_string).collect();
+    match all.split_last() {
+        None => "Open known_hosts".into(),
+        Some((one, [])) => format!("Change the name (known_hosts, line {one})"),
+        Some((last, others)) => format!("Change the names (known_hosts, lines {} and {last})", others.join(", ")),
     }
 }
 
@@ -51,7 +67,12 @@ impl Window for EventWindow {
                 let start = ui.cursor().left();
                 ui.label(RichText::new(name).weak());
                 ui.add_space((start + 100.0 - ui.cursor().left()).max(0.0));
-                ui.add(Label::new(text).wrap());
+                ui.vertical(|ui| {
+                    ui.add(Label::new(text).wrap());
+                    if name == "Server" && ui.link(edit_names(&self.lines)).on_hover_text(ABOUT_NAMES).clicked() {
+                        self.link.send(Msg::EditKnownHosts);
+                    }
+                });
             });
         }
         if e.go_between {

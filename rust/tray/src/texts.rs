@@ -77,12 +77,18 @@ pub fn ssh_key(e: &AccessEvent) -> Option<&str> {
     e.signs.as_ref().map(|_| e.secret.as_str())
 }
 
-/// All names of the server in known_hosts, when it has more than the one in [`subject`].
+/// All names that the server of a login had in known_hosts at that time.
 pub fn server_names(e: &AccessEvent) -> String {
     match &e.signs {
-        Some(Signs::Login { host, .. }) if host.contains(", ") => host.clone(),
+        Some(Signs::Login { host, host_key, .. }) if host.is_empty() && !host_key.is_empty() => "no name in known_hosts".into(),
+        Some(Signs::Login { host, .. }) => host.clone(),
         _ => String::new(),
     }
+}
+
+/// The fingerprint of the server's own key, when the program told it.
+pub fn server_id(e: &AccessEvent) -> Option<&str> {
+    if let Some(Signs::Login { host_key, .. }) = &e.signs { Some(host_key.as_str()).filter(|id| !id.is_empty()) } else { None }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,8 +171,8 @@ pub fn head(app: &str) -> Head {
 /// What KeyKnock knows about the program that asks, and apart from that what the program says.
 pub fn who_asks(e: &AccessEvent) -> Vec<(&'static str, String)> {
     let mut rows = vec![("Program", if e.app.is_empty() { "unknown".into() } else { e.app.clone() }), ("Started by", e.chain.clone()), ("Account", e.who.clone())];
-    if let Some(Signs::Login { host_key, .. }) = &e.signs {
-        rows.push(("Server ID", host_key.clone())); // not "key": the owner took it for his own
+    if let Some(id) = server_id(e) {
+        rows.push(("Server ID", id.into())); // not "key": the owner took it for his own
     }
     rows.extend([("It says: for", e.program.clone()), ("It says: in", e.folder.clone())]);
     rows.retain(|(_, text)| !text.is_empty());

@@ -54,6 +54,7 @@ Last updated: 2026-12-29. Update this file in the same commit as the work.
 | Questions as named fields (secret or server, key, who, why), for all kinds of questions | tests of the windows; every kind seen as a picture, dark; the owner chose it from a picture. On the owner's PC since 0.3.4; the owner saw one there on 2026-12-29: "not bad", and asked for pictures |
 | Pictures in the questions, before the first line and on the main button; the lines of a change under each other | tests of the windows; every kind seen as a picture, dark. On the owner's PC since 0.3.5 |
 | Lines about SSH logins: the server first, then the user, the key apart from both, in the corner, the details, the history and the permissions | tests of the windows; corner and details seen as pictures. Not on the owner's PC yet |
+| A link from the details of an SSH login to the names of the server in `known_hosts`, with the line numbers | tests; seen as a picture. Not on the owner's PC yet, and the editor was not opened by hand |
 | Windows that come up by themselves do not take the keyboard | the corner window of the installed 0.3.4 watched on the owner's PC on 2026-12-29, 10 seconds; the question has the same setting and was watched on made-up data before |
 | Details of one line, with a click in the corner window or in the history | tests of the windows; seen as pictures, dark. On the owner's PC since 0.3.3 |
 | Corner window | seen by the owner on 2026-12-21 (demo on made-up data); at the owner's wish it is now semi-transparent (opacity 0.75) |
