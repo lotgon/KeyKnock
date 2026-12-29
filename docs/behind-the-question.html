@@ -347,7 +347,7 @@ function picture(p, t) {
 
 /** A name at the left, and beside it what belongs to it: small lines below. */
 const field = (name, first, ...small) => `<dt>${name}</dt><dd>${first}${small.map(line => line ? `<small>${line}</small>` : "").join("")}</dd>`;
-const WHO = field("Who", "<b>claude.exe</b>", "signed by Anthropic, PBC", "says it works in web-shop");
+const WHO = field("Who", "<b>claude.exe</b>", "signed by Anthropic, PBC", isSsh ? "" : "says it works in web-shop");
 const why = reason => field("Why", `<q>${reason}</q>`, "in its own words, KeyKnock can not check it");
 
 function draw(now) {
@@ -383,7 +383,7 @@ function draw(now) {
     $("asker").innerHTML = arrow(WAYS.toYou[0], true) + number(320, 3, done.length, true) + you(true) + (isSsh ? keyknock(true) + put(349, 113, ICONS.challenge) : keyknock(true, "waits for you"));
     const button = (name, kind = "") => `<span class="${kind} ${isPressed && name === p.answer ? "pressed" : ""}" data-name="${name}">${name}</span>`;
     $("ask").innerHTML = `<header>KeyKnock asks you</header><main><div class="soft">claude.exe wants to ${isSsh ? "log in to a server" : "read a secret"}</div>
-      <dl>${isSsh ? field("Server", `<b class="big">${p.server}</b>`, `as the user ${p.user}`) + field("Key", p.record, p.about) + WHO // ssh can not tell why
+      <dl>${isSsh ? field("Server", `<b class="big">${p.server}</b>`, `as the user ${p.user}`) + field("Key", p.record, p.about) + WHO // ssh tells no folder and no reason
         : field("Secret", `<b class="big">${p.record}${isRemote ? " on the server work" : ""}</b>`, p.about) + WHO + why(p.why)}</dl><div class="soft">\u25b8 Details</div>
       <footer>${button("Always allow")}${button("For 1 hour")}<span class="gap"></span>${button("Deny")}${button("Allow once", "main")}</footer></main>`;
     $("ask").style.top = `${330 + 450 * (1 - open)}px`;
