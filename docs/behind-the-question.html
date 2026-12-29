@@ -51,9 +51,15 @@
   #ask header { padding: 7px 20px; background: #005fb8; color: #fff; font-size: 20px; font-weight: 600; }
   #ask main { padding: 14px 20px 16px; }
   #ask .soft { color: #5b636c; font-size: 15px; }
-  #ask h3 { margin: 6px 0 2px; font-size: 24px; font-weight: 600; }
-  #ask blockquote { margin: 5px 0 14px; padding: 3px 12px; border-left: 3px solid #a9aeb4; font-size: 17px; }
-  #ask footer { display: flex; gap: 10px; padding-top: 14px; border-top: 1px solid #c9ced3; }
+  #ask dl { display: grid; grid-template-columns: 62px 1fr; gap: 9px 10px; margin: 8px 0 10px; }
+  #ask dt { color: #5b636c; }
+  #ask dd { margin: 0; }
+  #ask dd b, #ask dd small, #ask q { display: block; }
+  #ask dd b { font-weight: 600; }
+  #ask dd .big { font-size: 24px; line-height: 1.2; }
+  #ask small { color: #5b636c; font-size: 15px; }
+  #ask q { margin-bottom: 2px; padding: 1px 10px; border-left: 3px solid #a9aeb4; font-size: 17px; quotes: none; }
+  #ask footer { display: flex; gap: 10px; margin-top: 10px; padding-top: 14px; border-top: 1px solid #c9ced3; }
   #ask footer span { padding: 6px 12px; border: 1px solid #a9aeb4; border-radius: 6px; background: #fff; white-space: nowrap; }
   #ask footer .gap { flex: 1; padding: 0; border: 0; background: none; }
   #ask footer .main { background: #005fb8; border-color: #005fb8; color: #fff; font-weight: 600; }
@@ -339,6 +345,11 @@ function picture(p, t) {
   return out.join("");
 }
 
+/** A name at the left, and beside it what belongs to it: small lines below. */
+const field = (name, first, ...small) => `<dt>${name}</dt><dd>${first}${small.map(line => line ? `<small>${line}</small>` : "").join("")}</dd>`;
+const WHO = field("Who", "<b>claude.exe</b>", "signed by Anthropic, PBC", "says it works in web-shop");
+const why = reason => field("Why", `<q>${reason}</q>`, "in its own words, KeyKnock can not check it");
+
 function draw(now) {
   const p = PARTS.findLast(part => now >= part.from), t = now - p.from;
   $("title").textContent = p.title;
@@ -371,9 +382,9 @@ function draw(now) {
   if (isOpen) {
     $("asker").innerHTML = arrow(WAYS.toYou[0], true) + number(320, 3, done.length, true) + you(true) + (isSsh ? keyknock(true) + put(349, 113, ICONS.challenge) : keyknock(true, "waits for you"));
     const button = (name, kind = "") => `<span class="${kind} ${isPressed && name === p.answer ? "pressed" : ""}" data-name="${name}">${name}</span>`;
-    $("ask").innerHTML = `<header>KeyKnock asks you</header><main><b>claude.exe</b> <span class="soft">&nbsp;signed by Anthropic, PBC</span><h3>${isSsh ? `Log in to ${p.server} as ${p.user}?` : `Read ${p.record}${isRemote ? " on the server work" : ""}?`}</h3>
-      ${isSsh ? `<div class="soft">With the key ${p.record}. The program gets the signature, not the key.</div>` : ""}${p.about ? `<div class="soft">${p.about}</div>` : ""}
-      ${isSsh ? "<br>" : `<div class="soft" style="margin-top: 10px">It says, in web-shop:</div><blockquote>${p.why}</blockquote>`}
+    $("ask").innerHTML = `<header>KeyKnock asks you</header><main><div class="soft">claude.exe wants to ${isSsh ? "log in to a server" : "read a secret"}</div>
+      <dl>${isSsh ? field("Server", `<b class="big">${p.server}</b>`, `as the user ${p.user}`) + field("Key", p.record, p.about) + WHO // ssh can not tell why
+        : field("Secret", `<b class="big">${p.record}${isRemote ? " on the server work" : ""}</b>`, p.about) + WHO + why(p.why)}</dl><div class="soft">\u25b8 Details</div>
       <footer>${button("Always allow")}${button("For 1 hour")}<span class="gap"></span>${button("Deny")}${button("Allow once", "main")}</footer></main>`;
     $("ask").style.top = `${330 + 450 * (1 - open)}px`;
   }
