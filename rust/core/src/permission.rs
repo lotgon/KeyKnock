@@ -24,11 +24,11 @@ impl PartialEq for Signs {
 }
 
 impl Signs {
-    /// "deploy@web.example.com".
+    /// "web.example.com (user deploy)": the server is what the owner looks for (his wish, 2026-12-29).
     pub fn what(&self) -> String {
         match self {
-            Signs::Login { user, host_key, .. } if host_key.is_empty() => format!("{user}@unknown server"),
-            Signs::Login { user, host_key, host } => format!("{user}@{}", if host.is_empty() { host_key } else { host }),
+            Signs::Login { user, host_key, .. } if host_key.is_empty() => format!("unknown server (user {user})"),
+            Signs::Login { user, host_key, host } => format!("{} (user {user})", if host.is_empty() { host_key } else { host }),
             Signs::File { namespace } => format!("signatures for {namespace}"),
         }
     }
@@ -72,10 +72,10 @@ impl Permission {
     }
 }
 
-/// "acme/jira", or "acme/jira on the server work": behind the same name here is another secret. Or "acme/web-ssh, deploy@web.example.com".
+/// "acme/jira", or "acme/jira on the server work": behind the same name here is another secret. Or "web.example.com (user deploy), key acme/web-ssh".
 pub(crate) fn what(record: &str, server: &str, signs: Option<&Signs>) -> String {
     if let Some(signs) = signs {
-        return format!("{record}, {}", signs.what());
+        return format!("{}, key {record}", signs.what());
     }
     match on_server(record) {
         Some((place, name)) if !server.is_empty() => format!("{name} on the server {place}"),

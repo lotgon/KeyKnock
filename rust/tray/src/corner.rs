@@ -34,7 +34,11 @@ struct Row {
 
 impl Row {
     fn height(&self) -> f32 {
-        if matches!(self.what, What::Note(_)) { 24.0 + 18.0 * NOTE_LINES as f32 + 8.0 } else { 54.0 }
+        match &self.what {
+            What::Note(_) => 24.0 + 18.0 * NOTE_LINES as f32 + 8.0,
+            What::Event(e, ..) if texts::login_as(e).is_some() => 74.0, // the user has a line of its own
+            What::Event(..) => 54.0,
+        }
     }
 }
 
@@ -173,15 +177,22 @@ fn event(ui: &mut Ui, e: &AccessEvent, count: u32, is_covered: bool, is_first: b
         }
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| look::one_line(ui, look::bold(name).size(15.0).color(Color32::WHITE)));
     });
+    let small = if let Some(user) = texts::login_as(e) {
+        look::one_line(ui, RichText::new(format!("user {user}")).size(15.0).color(Color32::WHITE));
+        12.0
+    } else {
+        13.0
+    };
     // a line of KeyKnock itself, such as a backup, has no program
     let who = if e.app.is_empty() && e.program.is_empty() { e.who.clone() } else { texts::app_name(&e.app) };
     let times = if count > 1 { format!(", {count} times") } else { String::new() };
     let folder = if e.folder.is_empty() { String::new() } else { format!("  ·  {}", texts::folder_name(e)) };
+    let key = texts::ssh_key(e).map_or(String::new(), |key| format!("  ·  key {key}"));
     ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
         ui.label(RichText::new(e.time.format("%H:%M:%S").to_string()).size(13.0).color(Color32::from_rgb(165, 170, 178)));
         ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
             let color = look::color(ui, texts::tone(e.kind));
-            look::one_line(ui, RichText::new(format!("{who} {}{times}{folder}", texts::kind(e))).size(13.0).color(color));
+            look::one_line(ui, RichText::new(format!("{who} {}{times}{key}{folder}", texts::kind(e))).size(small).color(color));
         });
     });
     click
@@ -336,6 +347,16 @@ mod tests {
         }
         screen.run_steps(4);
         assert_eq!(Some(Click::Close), screen.state_mut().1.take());
+    }
+
+    #[test]
+    fn a_login_says_the_server_first_and_the_key_below() {
+        let mut rows = Rows::default();
+        let server = keyknock_core::Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: "web.example.com, web.lan".into() };
+        rows.event(AccessEvent { signs: Some(server), ..read("acme/web-ssh") }, true);
+        let screen = screen(rows);
+        assert!(screen.query_by_label("web.example.com").is_some() && screen.query_by_label("user deploy").is_some());
+        assert!(screen.query_by_label("claude.exe logs in, always allowed  ·  key acme/web-ssh").is_some());
     }
 
     #[test]

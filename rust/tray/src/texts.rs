@@ -5,12 +5,20 @@ use std::path::Path;
 
 pub fn kind(e: &AccessEvent) -> String {
     let until = |text: &str| e.until.map(|u| format!("{text} until {}", u.with_timezone(&chrono::Local).format("%H:%M")));
-    let is_ssh = e.signs.is_some();
+    // the program did not get the key; whether the server let it in, KeyKnock does not see
+    let signed = match &e.signs {
+        Some(Signs::Login { .. }) => Some("logs in"),
+        Some(Signs::File { .. }) => Some("signed"),
+        None => None,
+    };
+    if let (AccessKind::Read, Some(signed)) = (e.kind, signed) {
+        return match () {
+            _ if e.always => format!("{signed}, always allowed"),
+            _ if e.asked => format!("{signed}, you allowed it"),
+            _ => until(&format!("{signed}, allowed")).unwrap_or(signed.into()),
+        };
+    }
     match e.kind {
-        // the program did not get the key
-        AccessKind::Read if is_ssh && e.always => "signed, always allowed",
-        AccessKind::Read if is_ssh && e.asked => "signed, you allowed it",
-        AccessKind::Read if is_ssh => return until("signed, allowed").unwrap_or("signed".into()),
         // why nobody was asked, or that somebody was
         AccessKind::Read if e.always => "read, always allowed",
         AccessKind::Read if e.asked => "read, you allowed it",
@@ -39,9 +47,36 @@ pub fn kind(e: &AccessEvent) -> String {
     .into()
 }
 
-/// What a line is about: the record, or the account when there is none.
+/// What a line is about: the server of a login, the record, or the account when there is none. An SSH key is never in it, see [`ssh_key`].
 pub fn subject(e: &AccessEvent) -> String {
-    if e.secret.is_empty() { e.who.clone() } else { e.what() }
+    match &e.signs {
+        Some(Signs::Login { host, host_key, .. }) => match host.split(", ").next().unwrap_or_default() {
+            "" if host_key.is_empty() => "unknown server".into(),
+            "" => host_key.clone(),
+            name => name.into(),
+        },
+        Some(signs) => signs.what(),
+        None if e.secret.is_empty() => e.who.clone(),
+        None => e.what(),
+    }
+}
+
+/// The user of a login.
+pub fn login_as(e: &AccessEvent) -> Option<&str> {
+    if let Some(Signs::Login { user, .. }) = &e.signs { Some(user) } else { None }
+}
+
+/// The record with the SSH key of a login or a signature.
+pub fn ssh_key(e: &AccessEvent) -> Option<&str> {
+    e.signs.as_ref().map(|_| e.secret.as_str())
+}
+
+/// All names of the server in known_hosts, when it has more than the one in [`subject`].
+pub fn server_names(e: &AccessEvent) -> String {
+    match &e.signs {
+        Some(Signs::Login { host, .. }) if host.contains(", ") => host.clone(),
+        _ => String::new(),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,7 +160,7 @@ pub fn head(app: &str) -> Head {
 pub fn who_asks(e: &AccessEvent) -> Vec<(&'static str, String)> {
     let mut rows = vec![("Program", if e.app.is_empty() { "unknown".into() } else { e.app.clone() }), ("Started by", e.chain.clone()), ("Account", e.who.clone())];
     if let Some(Signs::Login { host_key, .. }) = &e.signs {
-        rows.push(("Server key", host_key.clone()));
+        rows.push(("Server ID", host_key.clone())); // not "key": the owner took it for his own
     }
     rows.extend([("It says: for", e.program.clone()), ("It says: in", e.folder.clone())]);
     rows.retain(|(_, text)| !text.is_empty());

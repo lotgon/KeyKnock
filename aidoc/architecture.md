@@ -325,6 +325,8 @@ The details and why they are so: [rust.md](rust.md), "Tray and windows".
 
 - **Corner window**: bottom right, on top, never takes the focus, up to 5 rows, hides after 10 seconds. A row: the record, then account, what happened, program and
   the last part of the folder, and why nobody was asked. Colours: green read or allowed, amber ask or change, red denied or refused.
+  A login with an SSH key has the server in the first line, large, "user ..." in the second, and program and key small in the third (owner, 2026-12-29: which server matters most, and key and server were mixed up in one line).
+  Everywhere else it is "server (user name), key record"; the details have a field for each.
 - **Question window**: lower right, on top, without the focus; waits until it is answered. A picture (`look::Picture`: an eye for a read, a pencil for changes, an arrow into a door for a login, a signature, a plus for a new token) stands before the first line and on the main button (owner, 2026-12-29).
   The first line says which program wants what, and named fields tell the rest (owner, 2026-12-28): "Secret" or "Server" and "Key" (or "What" for a signature of git), "Who" (signer or folder, and the folder it says it works in), "Why" (in its own words). Then the warnings, Deny and Allow, the rest behind "Details". Changes and new tokens have the same fields.
 - **Secrets window** (issue 7): the records by company with description, last read and how many programs read without asking; a filter, "Not read in 30 days". Beside
