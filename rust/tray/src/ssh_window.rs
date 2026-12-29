@@ -11,7 +11,7 @@ use keyknock_core::{AccessEvent, Host, Overview, Permission, Signs, SshKeyView, 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, atomic::AtomicU64};
 
-const COLUMNS: [(&str, f32); 6] = [("Time", 140.0), ("Key", 180.0), ("Used for", 260.0), ("What", 170.0), ("Program", 130.0), ("Started by", 150.0)];
+const COLUMNS: [(&str, f32); 6] = [("Time", 140.0), ("Used for", 260.0), ("Key", 180.0), ("What", 170.0), ("Program", 130.0), ("Started by", 150.0)];
 
 /// Whose uses the owner wants to see: of a key, or of a key on one server.
 struct Chosen {
@@ -134,7 +134,7 @@ impl SshWindow {
         if let Some(chosen) = &self.chosen {
             let server = chosen.server.as_ref().map(|(name, _)| format!(" for {name}")).unwrap_or_default();
             let show_all = ui.horizontal(|ui| {
-                ui.label(format!("Only {}{server}", chosen.record));
+                ui.label(format!("Only{server} with the key {}", chosen.record));
                 ui.link("Show all").clicked()
             });
             if show_all.inner {
@@ -177,7 +177,7 @@ impl SshWindow {
 
 fn cells(e: &AccessEvent) -> [String; COLUMNS.len()] {
     let used_for = e.signs.as_ref().map(|signs| signs.what()).unwrap_or_default();
-    [e.time.format("%Y-%m-%d %H:%M:%S").to_string(), e.secret.clone(), used_for, texts::kind(e), texts::app_name(&e.app), e.chain.clone()]
+    [e.time.format("%Y-%m-%d %H:%M:%S").to_string(), used_for, e.secret.clone(), texts::kind(e), texts::app_name(&e.app), e.chain.clone()]
 }
 
 /// Gives back the server that was clicked.

@@ -715,6 +715,14 @@ async fn a_line_of_the_history_tells_all_that_is_known() {
     assert!(!screen.is_open() && matches!(messages.try_recv(), Ok(Msg::TakeBack(e)) if *e == read));
 
     assert!(!open(&read, 1, true).has("can not see which one asks") && open(&AccessEvent { go_between: true, ..read.clone() }, 1, true).has("can not see which one asks"));
+    // a login: the server is what it is about, and the key and the other names stand on their own
+    let server = Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: "web.example.com, web.lan".into() };
+    let login = AccessEvent { signs: Some(server), secret: "acme/web-ssh".into(), ..read.clone() };
+    let screen = open(&login, 1, true);
+    for text in ["web.example.com", "logs in, always allowed", "User", "deploy", "SSH key", "acme/web-ssh", "Server", "web.example.com, web.lan", "Server ID", "SHA256:made-up"] {
+        assert!(screen.0.query_by_label(text).is_some(), "{text}");
+    }
+    assert!(!open(&read, 1, true).has("SSH key"));
     let mut screen = open(&AccessEvent { kind: AccessKind::Denied, always: false, ..read }, 1, false);
     assert!(screen.has("DENIED") && !screen.has("times") && !screen.has("did not ask") && !screen.has("Take back"));
     screen.press("Close");
@@ -859,31 +867,31 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     // who used them: of one server, and of a key; a secret is not among them
     ssh.0.get_by_label("web").click();
     ssh.steps();
-    assert!(ssh.has("Used for") && ssh.has("Started by") && ssh.has("deploy@web.example.com") && ssh.has("ssh.exe") && ssh.has("bash < claude") && !ssh.has("signatures for git") && !ssh.has("other-key.exe"));
-    assert!(ssh.has("Only acme/web-ssh for web") && ssh.has("older.exe") && !ssh.has("as-root.exe"));
-    ssh.0.get_by_label("deploy@web.example.com").click();
+    assert!(ssh.has("Used for") && ssh.has("Started by") && ssh.has("web.example.com (user deploy)") && ssh.has("ssh.exe") && ssh.has("bash < claude") && !ssh.has("signatures for git") && !ssh.has("other-key.exe"));
+    assert!(ssh.has("Only for web with the key acme/web-ssh") && ssh.has("older.exe") && !ssh.has("as-root.exe"));
+    ssh.0.get_by_label("web.example.com (user deploy)").click();
     ssh.steps();
     assert!(matches!(ssh_messages.try_recv(), Ok(Msg::Details(e, 1)) if e.secret == "acme/web-ssh"));
     ssh.0.get_by_label("Keys").click();
     ssh.steps();
     ssh.0.get_by_label("acme/web-ssh").click();
     ssh.steps();
-    assert!(ssh.has("deploy@web.example.com") && ssh.has("signatures for git") && ssh.has("DENIED") && !ssh.has("acme/jira"));
+    assert!(ssh.has("web.example.com (user deploy)") && ssh.has("signatures for git") && ssh.has("DENIED") && !ssh.has("acme/jira"));
     assert!(!ssh.has("other-key.exe") && !ssh.has("only-asked.exe") && !ssh.has("taken-back.exe"));
     let top = |text| ssh.0.get_by_label(text).rect().top();
-    assert!(top("signatures for git") < top("deploy@web.example.com"), "the newest first");
+    assert!(top("signatures for git") < top("web.example.com (user deploy)"), "the newest first");
     // from the corner window
     *wanted.lock().unwrap() = Some(AccessEvent { signs: Some(Signs::File { namespace: "git".into() }), ..ago(1, "acme/web-ssh", "git.exe") });
     ssh.steps();
-    assert!(ssh.has("Only acme/web-ssh for signatures for git") && ssh.has("DENIED") && !ssh.has("deploy@web.example.com"));
+    assert!(ssh.has("Only for signatures for git with the key acme/web-ssh") && ssh.has("DENIED") && !ssh.has("web.example.com (user deploy)"));
     ssh.0.get_by_label("Show all").click();
     ssh.steps();
-    assert!(ssh.has("deploy@web.example.com") && ssh.has("other-key.exe") && !ssh.has("Only acme"));
+    assert!(ssh.has("web.example.com (user deploy)") && ssh.has("other-key.exe") && !ssh.has("Only for"));
     ssh.0.get_by_role(egui::Role::TextInput).focus();
     ssh.0.run_steps(2);
     ssh.0.get_by_role(egui::Role::TextInput).type_text("no such");
     ssh.steps();
-    assert!(ssh.has("None like that") && !ssh.has("deploy@web.example.com"));
+    assert!(ssh.has("None like that") && !ssh.has("web.example.com (user deploy)"));
 
     // that neither, and a new record comes by itself
     assert_eq!(lines, all_lines(&host).len());

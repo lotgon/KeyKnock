@@ -141,7 +141,7 @@ async fn ssh_logs_in_with_a_key_that_no_program_gets() {
 
     // a login: the owner sees the user and the server, and decides
     assert_eq!(SUCCESS, ssh.bind("one", &web, false).await);
-    let of_deploy = format!("acme/web-ssh, deploy@{}", fingerprint(&web));
+    let of_deploy = format!("{} (user deploy), key acme/web-ssh", fingerprint(&web));
     let data = login("one", "deploy", public);
     owner.say(Answer::Deny);
     assert!(ssh.sign(&data, public).await.is_none());
@@ -165,14 +165,14 @@ async fn ssh_logs_in_with_a_key_that_no_program_gets() {
     assert!(ssh.sign(&login("two", "deploy", public), public).await.is_none());
     owner.question();
     assert!(ssh.sign(&[&b"SSHSIG"[..], &text("git"), &text("")].concat(), public).await.is_none());
-    assert_eq!(["acme/web-ssh, signatures for git"], *owner.question().records);
+    assert_eq!(["signatures for git, key acme/web-ssh"], *owner.question().records);
 
     // a server that is not proven: only once, whatever the answer. Another session is another server
     owner.say(Answer::Always);
     for session in ["three", "one"] {
         assert!(ssh.sign(&login(session, "deploy", public), public).await.is_some());
         let q = owner.question();
-        assert_eq!((&["acme/web-ssh, deploy@unknown server".to_owned()][..], false), (&*q.records, q.may_remember));
+        assert_eq!((&["unknown server (user deploy), key acme/web-ssh".to_owned()][..], false), (&*q.records, q.may_remember));
     }
     assert_eq!(1, host.permissions().len());
 

@@ -44,7 +44,8 @@ impl Window for EventWindow {
         }
         ui.add_space(4.0);
         let time = e.time.format("%Y-%m-%d %H:%M:%S").to_string();
-        let rows = [(if self.count > 1 { "Last time" } else { "Time" }, time)].into_iter().chain(texts::who_asks(e)).chain([("It says: why", e.why.clone())]);
+        let of_ssh = [("Server", texts::server_names(e)), ("User", texts::login_as(e).unwrap_or_default().to_owned()), ("SSH key", texts::ssh_key(e).unwrap_or_default().into())];
+        let rows = of_ssh.into_iter().chain([(if self.count > 1 { "Last time" } else { "Time" }, time)]).chain(texts::who_asks(e)).chain([("It says: why", e.why.clone())]);
         for (name, text) in rows.filter(|(_, text)| !text.is_empty()) {
             ui.horizontal_top(|ui| {
                 let start = ui.cursor().left();
