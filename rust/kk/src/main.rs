@@ -233,7 +233,7 @@ async fn change(o: &Options, command: &str, changes: &[Change]) -> Result<Vec<St
     match waiting(door()?.change(&order(o, command), changes)).await {
         Ok(ChangeOutcome::Done(names)) => Ok(names),
         Ok(ChangeOutcome::Refused(AccessKind::Denied)) => Err(refused("the owner denied it, nothing was changed")),
-        Ok(ChangeOutcome::Refused(_)) => Err(refused("no answer from the owner, nothing was changed. KeyKnock gives none itself while it is not to disturb, such as during a game")),
+        Ok(ChangeOutcome::Refused(_)) => Err(refused(format!("no answer from the owner, nothing was changed. {QUIET}"))),
         Err(x @ (Error::BadInput(_) | Error::BadRecordName(_))) => Err(usage(format!("{x}\nNothing was changed."))),
         Err(x) => Err(x.into()),
     }
@@ -314,7 +314,10 @@ async fn values(order: &Order, secrets: &[String], wanted: &[Variable]) -> Resul
         ReadOutcome::Values(values) => Ok(values),
         ReadOutcome::NotAllowed(records) => Err(refused(format!("client '{}' may not read: {}. Nothing was started.", order.client, records.join(", ")))),
         ReadOutcome::Missing { names, elsewhere } => Err(Stop { code: 4, text: missing_text(&names, &elsewhere, wanted) }),
-        ReadOutcome::Refused(records) => Err(refused(format!("{}. Nothing was started.", refusals(&records)))),
+        ReadOutcome::Refused(records) => {
+            let quiet = if records.iter().any(|(_, kind)| *kind == AccessKind::NoAnswer) { format!(" {QUIET}") } else { String::new() };
+            Err(refused(format!("{}. Nothing was started.{quiet}", refusals(&records))))
+        }
         ReadOutcome::ServerFailed { server, records, why, kind } => {
             let code = match kind {
                 AccessKind::RefusedByServer => 5,
@@ -325,6 +328,9 @@ async fn values(order: &Order, secrets: &[String], wanted: &[Variable]) -> Resul
         }
     }
 }
+
+/// Why there can be no answer although the owner saw no question.
+const QUIET: &str = "While it is not to disturb, such as during a game, KeyKnock refuses without asking.";
 
 fn refusals(records: &[(String, AccessKind)]) -> String {
     let one = |(record, kind): &(String, AccessKind)| match kind {
@@ -545,7 +551,7 @@ async fn new_token(o: Options) -> Result<i32> {
             Ok(0)
         }
         TokenOutcome::Refused(AccessKind::Denied) => Err(refused("the owner denied or stopped it, there is no new token")),
-        TokenOutcome::Refused(_) => Err(refused("no answer from the owner, there is no new token. KeyKnock gives none itself while it is not to disturb, such as during a game")),
+        TokenOutcome::Refused(_) => Err(refused(format!("no answer from the owner, there is no new token. {QUIET}"))),
     }
 }
 

@@ -359,7 +359,7 @@ async fn a_program_gets_its_secrets_and_nobody_sees_them() {
     // a record that asks: nothing without the owner's yes, and kk says what it waits for
     let admin = ["--file", "b.env", "--only", "ADMIN"];
     let output = kk.show("ADMIN", &admin).await;
-    has(&output, 5, &["waiting for the owner's answer", "no answer about acme/jira-admin. Nothing was started."]);
+    has(&output, 5, &["waiting for the owner's answer", "no answer about acme/jira-admin. Nothing was started. While it is not to disturb"]);
     owner.say(Answer::Deny);
     let output = kk.show("ADMIN", &admin).await;
     has(&output, 5, &["the owner denied acme/jira-admin"]);
@@ -508,7 +508,7 @@ async fn changes_go_through_the_owner() {
     assert_eq!(vec!["new record: many/one#password", "new record: many/one#user", "new record: many/two#value"], owner.change_question());
 
     // no, and no answer
-    for (answer, text) in [(Some(false), "the owner denied it, nothing was changed"), (None, "no answer from the owner, nothing was changed")] {
+    for (answer, text) in [(Some(false), "the owner denied it, nothing was changed"), (None, "no answer from the owner, nothing was changed. While it is not to disturb")] {
         *owner.change.lock().unwrap() = answer;
         has(&kk.with(&value, &["set", "made/never", "--from-env", "KK_TEST_VALUE"]).await, 5, &[text]);
     }
