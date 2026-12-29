@@ -36,7 +36,7 @@ impl Row {
     fn height(&self) -> f32 {
         match &self.what {
             What::Note(_) => 24.0 + 18.0 * NOTE_LINES as f32 + 8.0,
-            What::Event(e, ..) if texts::login_as(e).is_some() => 74.0, // the user has a line of its own
+            What::Event(e, ..) if has_own_line(e) => 76.0,
             What::Event(..) => 54.0,
         }
     }
@@ -159,40 +159,54 @@ impl Rows {
     }
 }
 
+/// The name gets the whole first line, and the buttons stand below it: of a login the server must be read, and a long name
+/// would be cut off beside the buttons.
+fn has_own_line(e: &AccessEvent) -> bool {
+    texts::login_as(e).is_some() || texts::subject(e).chars().count() > 26
+}
+
 fn event(ui: &mut Ui, e: &AccessEvent, count: u32, is_covered: bool, is_first: bool) -> Option<Click> {
-    let name = &texts::subject(e);
+    const WEAK: Color32 = Color32::from_rgb(165, 170, 178);
     let mut click = None;
-    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 22.0), Layout::right_to_left(Align::Center), |ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        ui.spacing_mut().button_padding = Vec2::new(8.0, 1.0);
-        let mut button = |text: &str| ui.add(Button::new(RichText::new(text).size(12.0)).min_size(Vec2::new(0.0, 20.0))).clicked();
-        if is_first && button("×") {
-            click = Some(Click::Close);
-        }
-        if button("History") {
-            click = Some(Click::History(e.clone().into()));
-        }
-        if is_covered && button("Take back") {
-            click = Some(Click::TakeBack(e.clone().into()));
-        }
-        ui.with_layout(Layout::left_to_right(Align::Center), |ui| look::one_line(ui, look::bold(name).size(15.0).color(Color32::WHITE)));
-    });
-    let small = if let Some(user) = texts::login_as(e) {
-        look::one_line(ui, RichText::new(format!("user {user}")).size(15.0).color(Color32::WHITE));
-        12.0
-    } else {
-        13.0
+    // from the right to the left; the text gets what is left
+    let mut line = |ui: &mut Ui, close: bool, others: bool, text: RichText| {
+        ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 22.0), Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.spacing_mut().button_padding = Vec2::new(8.0, 1.0);
+            let mut button = |text: &str| ui.add(Button::new(RichText::new(text).size(12.0)).min_size(Vec2::new(0.0, 20.0))).clicked();
+            if close && button("×") {
+                click = Some(Click::Close);
+            }
+            if others && button("History") {
+                click = Some(Click::History(e.clone().into()));
+            }
+            if others && is_covered && button("Take back") {
+                click = Some(Click::TakeBack(e.clone().into()));
+            }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| look::one_line(ui, text));
+        });
     };
+    let name = look::bold(texts::subject(e)).size(15.0).color(Color32::WHITE);
+    let mut folder = texts::folder_name(e).to_owned();
+    if has_own_line(e) {
+        line(ui, is_first, false, name);
+        let second = match texts::login_as(e) {
+            Some(user) => RichText::new(format!("user {user}")).size(15.0).color(Color32::WHITE),
+            None => RichText::new(std::mem::take(&mut folder)).size(13.0).color(WEAK),
+        };
+        line(ui, false, true, second);
+    } else {
+        line(ui, is_first, true, name);
+    }
     // a line of KeyKnock itself, such as a backup, has no program
     let who = if e.app.is_empty() && e.program.is_empty() { e.who.clone() } else { texts::app_name(&e.app) };
     let times = if count > 1 { format!(", {count} times") } else { String::new() };
-    let folder = if e.folder.is_empty() { String::new() } else { format!("  ·  {}", texts::folder_name(e)) };
-    let key = texts::ssh_key(e).map_or(String::new(), |key| format!("  ·  key {key}"));
+    let folder = if folder.is_empty() { folder } else { format!("  ·  {folder}") };
     ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-        ui.label(RichText::new(e.time.format("%H:%M:%S").to_string()).size(13.0).color(Color32::from_rgb(165, 170, 178)));
+        ui.label(RichText::new(e.time.format("%H:%M:%S").to_string()).size(13.0).color(WEAK));
         ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
             let color = look::color(ui, texts::tone(e.kind));
-            look::one_line(ui, RichText::new(format!("{who} {}{times}{key}{folder}", texts::kind(e))).size(small).color(color));
+            look::one_line(ui, RichText::new(format!("{who} {}{times}{folder}", texts::kind(e))).size(13.0).color(color));
         });
     });
     click
@@ -350,13 +364,25 @@ mod tests {
     }
 
     #[test]
-    fn a_login_says_the_server_first_and_the_key_below() {
+    fn a_login_says_the_server_and_the_user_and_nothing_is_cut_off() {
         let mut rows = Rows::default();
-        let server = keyknock_core::Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: "web.example.com, web.lan".into() };
-        rows.event(AccessEvent { signs: Some(server), ..read("acme/web-ssh") }, true);
+        let login = |user: &str, host: &str| AccessEvent { signs: Some(keyknock_core::Signs::Login { user: user.into(), host_key: format!("SHA256:{host}"), host: host.into() }), ..read("acme/ssh-key-of-somebody") };
+        for _ in 0..3 {
+            rows.event(login("git", "git.example.com, git.lan"), true);
+        }
+        rows.event(login("deploy", "a-server-with-a-long-name.eu.example.com"), true);
+        rows.event(AccessEvent { folder: "C:/work/web-shop".into(), ..read("acme/production-database-password") }, true);
+        rows.event(read("acme/jira"), true);
         let screen = screen(rows);
-        assert!(screen.query_by_label("web.example.com").is_some() && screen.query_by_label("user deploy").is_some());
-        assert!(screen.query_by_label("claude.exe logs in, always allowed  ·  key acme/web-ssh").is_some());
+        for text in ["git.example.com", "user git", "claude.exe logs in, always allowed, 3 times", "a-server-with-a-long-name.eu.example.com", "user deploy", "acme/production-database-password", "web-shop", "acme/jira"] {
+            let found = screen.query_by_label(text).unwrap_or_else(|| panic!("{text}"));
+            // as wide as it wants to be
+            let size = if text.starts_with("claude") || text == "web-shop" { 13.0 } else { 15.0 };
+            let wanted = screen.ctx.fonts_mut(|f| f.layout_no_wrap(text.into(), FontId::proportional(size), Color32::WHITE).size().x);
+            assert!(found.rect().width() >= wanted - 1.0, "{text}: {} of {wanted}", found.rect().width());
+        }
+        // the key is in the details
+        assert!(screen.query_by_label_contains("ssh-key").is_none());
     }
 
     #[test]
