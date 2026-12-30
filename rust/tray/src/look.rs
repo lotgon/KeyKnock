@@ -248,11 +248,26 @@ pub fn hidden_field(ui: &mut Ui, name: &str, text: &mut String, width: f32) -> (
 }
 
 fn any_field(ui: &mut Ui, name: &str, edit: TextEdit, width: f32) -> (Response, bool) {
-    let label = ui.allocate_ui_with_layout(egui::vec2(110.0, 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+    let label = name_of_field(ui, name);
+    finish(ui, label, edit, width)
+}
+
+/// A name in front of a list to choose from.
+pub fn list(ui: &mut Ui, name: &str, chosen: &str, width: f32, entries: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        let label = name_of_field(ui, name);
+        let list = egui::ComboBox::from_id_salt(name).width(width).selected_text(chosen).show_ui(ui, entries);
+        list.response.labelled_by(label.id);
+    });
+}
+
+fn name_of_field(ui: &mut Ui, name: &str) -> Response {
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    ui.allocate_ui_with_layout(egui::vec2(110.0, 30.0), layout, |ui| {
         ui.set_min_width(110.0);
         ui.label(name)
-    });
-    finish(ui, label.inner, edit, width)
+    })
+    .inner
 }
 
 fn finish(ui: &mut Ui, label: Response, edit: TextEdit, width: f32) -> (Response, bool) {

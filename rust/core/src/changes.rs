@@ -171,6 +171,23 @@ impl Host {
         }
     }
 
+    /// A new record on this computer. Only for the owner in KeyKnock's own window: nobody is asked.
+    pub async fn add_record(&self, name: &str, about: &str, value: &str) -> Result<SecretRef> {
+        let secret = SecretRef { place: Some(SecretRef::HERE.into()), ..self.only_here(SecretRef { place: Some(SecretRef::HERE.into()), ..name.trim().parse()? })? };
+        let mut changes = vec![Change::Set { secret: secret.to_string(), value: Zeroizing::new(value.trim().into()) }];
+        if !about.trim().is_empty() {
+            changes.push(Change::Describe { record: secret.written(), text: about.trim().into(), only_new: false });
+        }
+        let _changing = self.changing.lock().await;
+        let steps = self.plan(changes).await?;
+        if steps.iter().any(|step| matches!(step.act, Act::Fields { known: Some(_), .. })) {
+            return Err(Error::BadInput(format!("There is a record {} already. Choose it in the list, or take another name.", secret.name)));
+        }
+        let event = AccessEvent { program: "KeyKnock".into(), ..AccessEvent::new(AccessKind::Write, TRAY_USER, &secret.name) };
+        self.carry(&event, steps).await?;
+        Ok(secret)
+    }
+
     /// Does what the owner allowed. Gives back the names of what was changed.
     pub(crate) async fn carry(&self, e: &AccessEvent, steps: Vec<Step>) -> Result<Vec<String>> {
         let _writing = self.writing.lock().await;

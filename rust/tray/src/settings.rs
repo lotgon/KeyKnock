@@ -7,9 +7,9 @@ use crate::{look, system, windows::Window};
 use chrono::{DateTime, FixedOffset, Local};
 use eframe::egui::{self, Panel, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
-use crate::outside_page::OutsideForm;
+use crate::outside_page::{NewSecret, OutsideForm};
 use crate::servers_page::ServerForm;
-use keyknock_core::{DataFolder, Host, Permission, ServerInfo, Settings, log};
+use keyknock_core::{DataFolder, Host, Permission, SecretRef, ServerInfo, Settings, log};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
 use zeroize::{Zeroize, Zeroizing};
@@ -45,6 +45,8 @@ pub(crate) enum Doing {
     Server(Box<ServerForm>),
     /// Asks once more before this one is removed.
     RemoveServer(String),
+    /// A token or a key for the copy of the history.
+    NewSecret(NewSecret),
 }
 
 impl Drop for Doing {
@@ -84,6 +86,8 @@ pub struct SettingsWindow {
     changed: ((Option<DateTime<FixedOffset>>, u64), usize),
     chosen: Vec<Permission>,
     pub(crate) outside_form: OutsideForm,
+    /// Where a token or a key can come from.
+    pub(crate) records: Vec<SecretRef>,
     /// `None`: not read yet, or it failed.
     pub(crate) servers: Option<Vec<Result<ServerInfo, String>>>,
     /// See [`Settings::default_place`].
@@ -105,6 +109,7 @@ impl SettingsWindow {
             changed: Default::default(),
             chosen: vec![],
             outside_form: OutsideForm::default(),
+            records: vec![],
             servers: None,
             default_place: String::new(),
             work: Work::default(),
@@ -439,11 +444,15 @@ impl Window for SettingsWindow {
         if chosen && self.page == Page::Servers {
             self.load_servers(ui);
         }
+        if chosen && self.page == Page::Outside {
+            self.load_records(ui);
+        }
         match (&self.doing, self.page) {
             (Doing::Readable(_), _) => self.readable(ui),
             (Doing::Password(_), _) => self.password(ui),
             (Doing::Server(_), _) => self.server_form(ui),
             (Doing::RemoveServer(_), _) => self.remove_server(ui),
+            (Doing::NewSecret(_), _) => self.new_secret(ui),
             (_, Page::General) => self.general(ui),
             (_, Page::Backups) => self.backups(ui),
             (_, Page::Phrase) => self.phrase(ui),

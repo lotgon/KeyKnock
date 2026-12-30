@@ -223,8 +223,10 @@ Off until the owner switches it on, on the page "Copy of the history" of the set
 - **Heartbeat** every 5 minutes: a GET to an address of its own, or a POST to the web address. The same loop warns once a day when a backup stays too old (`OldBackup`): after days with the computer off KeyKnock makes one within a minute, and that is no alarm.
 - A failure is tried again after 2 seconds, then ever later, up to 5 minutes. After 3 minutes (`PATIENCE`) the icon turns orange. A place that refuses a line gets the same line again: nothing is left out silently.
 - Every text is cut at 1000 letters (`cut`): a program chooses the name it asks for, and a line that the place refuses as too long would stop the copy for good.
+- **The token or the key out of a record** (`filled`): the place then holds `kk:my@acme/hsm` in place of the value, and `outside.bin` has no key in it. KeyKnock reads the record without a question (the owner chose it in KeyKnock's own window),
+  once after a start and once after each change of the record, and keeps the value in memory: a read for every message would be a line in the history, which is a message again. Only records of this computer. The page offers no field for the value itself: "Add a new one..." opens a form that saves a new record (`Host::add_record`, without a question, never over one that is there) and chooses it. The address is no secret and is typed. The header of a web address is still typed.
 - https only, except to 127.0.0.1. No redirects. The address can be a secret, so windows, history and errors show only its host.
-- **No wall against a program of the owner's account.** It can read `outside.bin`, or end KeyKnock, change `outside.json` or `outside.bin` and start it again: then the copy is silently off. The heartbeat shows only a KeyKnock that stays ended, not a quick restart.
+- **No wall against a program of the owner's account.** It can read `outside.bin`, put the name of any record in it with an address of its own and restart KeyKnock (it could read the store itself just as well, see "past the questions" above), or end KeyKnock, change `outside.json` or `outside.bin` and start it again: then the copy is silently off. The heartbeat shows only a KeyKnock that stays ended, not a quick restart.
 
 ## Data folder
 
@@ -238,7 +240,7 @@ Administrators, SYSTEM.
 | `clients.json` | client name → list of records it may read (`default` → `*`) |
 | `keys\lock.bin`, `keys\tray.bin`, `keys\client-<name>.bin`, `keys\open.bin` | the locks of the store (see above), password of the tray user, password of each client; encrypted with DPAPI for the Windows user. `door.bin`: the key of the door, new at every start |
 | `backup.json` | backup folder, last backup, last check, last error. No key |
-| `keys\outside.bin`, `outside.json` | where the copy of the history goes (token, address, header; under DPAPI); how far it was sent. Not in a backup |
+| `keys\outside.bin`, `outside.json` | where the copy of the history goes (token or key, or the record that holds it, address, header; under DPAPI); how far it was sent. Not in a backup |
 | `history.jsonl` | one JSON line per event: Time, Kind, Who (account), Secret (the record), App and Chain (seen by KeyKnock), Program, Why, Folder (what the client says), RequestId, Until, Always, Signs (an SSH signature: user, fingerprint and names of the server, or what a file is for). Never a value. Lines before 2026-12-23 have no App: their Program may be either |
 | `ssh/agent.sock`, `ssh/git<U+F07C>bash.conf` | the way in for the ssh of Git Bash, new at every start; the settings that lead it there |
 | `openbao.hcl`, the raft data folder, `openbao-server.log` | OpenBao's own files. The config has no keys in it. When `vault.db` is gone from a store that was set up (`DataFolder::is_lost`), KeyKnock does not start OpenBao, which would begin an empty store, and offers the restore |
