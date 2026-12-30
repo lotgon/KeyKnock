@@ -5,15 +5,17 @@
 
 use crate::gate::TRAY_USER;
 use crate::hsm::{self, Hsm};
+use crate::setup::{self, DEFAULT_CLIENT, Fields};
+use crate::ssh::SSH_FIELD;
 use crate::texts::{self, Tone};
-use crate::{AccessEvent, AccessKind, DataFolder, Error, Host, Result, last_cause, log};
+use crate::{AccessEvent, AccessKind, DataFolder, Error, Host, Result, SecretRef, last_cause, log, door::Order};
 use chrono::{DateTime, FixedOffset, Local, TimeDelta};
 use reqwest::header::{HeaderName, HeaderValue};
 use reqwest::{RequestBuilder, Url, redirect::Policy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, atomic::{AtomicBool, Ordering}};
 use std::time::Duration;
 use tokio::{sync::Notify, time::{Instant, sleep, timeout}};
 use zeroize::Zeroizing;
@@ -77,6 +79,8 @@ pub struct Outside {
     /// The lines do not get through.
     pub error: Option<Failure>,
     pub heartbeat_error: Option<Failure>,
+    /// The record that holds the token or the key.
+    pub record: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,6 +128,10 @@ pub(crate) struct Outgoing {
     changed: [Notify; 2],
     /// Held while something is sent or the target changes.
     sending: tokio::sync::Mutex<()>,
+    /// What was read from the record of the target, so that not every message is a read in the history.
+    value: tokio::sync::Mutex<Option<Zeroizing<String>>>,
+    /// The record has changed since then.
+    is_stale: AtomicBool,
 }
 
 const LINES: usize = 0;
@@ -142,7 +150,12 @@ impl Outgoing {
         Outgoing { target: Mutex::new(Some(target.map_err(|x| x.to_string()))), sent: Mutex::new(Some(sent)), ..Outgoing::default() }
     }
 
-    pub fn has_news(&self) {
+    pub fn has_news(&self, e: &AccessEvent) {
+        if matches!(e.kind, AccessKind::Write | AccessKind::Delete) && self.target().is_some_and(|t| t.place.record().is_some_and(|r| r.name == e.secret)) {
+            self.is_stale.store(true, Ordering::SeqCst);
+            // a new key can be what a failing copy waits for
+            self.changed.iter().for_each(Notify::notify_one);
+        }
         self.news.notify_one();
     }
 
@@ -282,6 +295,20 @@ impl Place {
 
     pub fn web(address: &str, header: &str) -> Place {
         Place::Web { address: Zeroizing::new(address.trim().into()), header: Zeroizing::new(header.trim().into()) }
+    }
+
+    /// The token or the key: itself, or the record that holds it, "kk:acme/hsm".
+    fn hidden(&mut self) -> Option<&mut Zeroizing<String>> {
+        match self {
+            Place::Telegram { token, .. } => Some(token),
+            Place::Hsm(hsm) => Some(&mut hsm.key),
+            Place::Web { .. } => None,
+        }
+    }
+
+    /// The record that holds the token or the key. A name that is none is found when it is read.
+    fn record(&self) -> Option<SecretRef> {
+        self.clone().hidden().filter(|text| text.starts_with(SecretRef::SCHEME)).and_then(|text| text.parse().ok())
     }
 
     /// With nothing secret in it.
@@ -445,7 +472,7 @@ impl Host {
         Some(match self.outgoing.target.lock().unwrap().as_ref()? {
             Err(x) => {
                 let text = format!("what KeyKnock knows about it can not be read, switch it off and on again: {x}");
-                Outside { place: "unknown".into(), heartbeat: None, is_waiting, error: Some(Failure { text, lasts: true }), heartbeat_error: None }
+                Outside { place: "unknown".into(), heartbeat: None, is_waiting, error: Some(Failure { text, lasts: true }), heartbeat_error: None, record: None }
             }
             Ok(target) => Outside {
                 place: target.place.title(),
@@ -457,13 +484,60 @@ impl Host {
                 is_waiting,
                 error,
                 heartbeat_error,
+                record: target.place.record().map(|record| record.short()),
             },
         })
     }
 
+    /// The records a token or a key can come from, one entry for each field. Names, no values.
+    pub async fn records_for_outside(&self) -> Result<Vec<SecretRef>> {
+        let records = self.records_of(&Order { client: DEFAULT_CLIENT.into(), ..Order::default() }).await?;
+        let fields = records.into_iter().flat_map(|r| r.fields.into_iter().filter(|f| f != SSH_FIELD).map(move |field| SecretRef { place: Some(SecretRef::HERE.into()), name: r.name.clone(), field }));
+        Ok(fields.collect())
+    }
+
+    /// The token or key of the place, when a record holds it.
+    async fn filled(&self, mut place: Place) -> Result<Place> {
+        let Some(hidden) = place.hidden().filter(|text| text.starts_with(SecretRef::SCHEME)) else { return Ok(place) };
+        let secret = self.only_here(hidden.parse()?)?;
+        let mut value = self.outgoing.value.lock().await;
+        if self.outgoing.is_stale.swap(false, Ordering::SeqCst) || value.is_none() {
+            *value = None;
+            *value = Some(self.read_for_outside(&secret).await?);
+        }
+        hidden.clone_from(value.as_ref().expect("just read"));
+        drop(value);
+        Ok(place)
+    }
+
+    /// Nobody is asked: the owner chose the record in KeyKnock's own window. But it is a line in the history like every read.
+    async fn read_for_outside(&self, secret: &SecretRef) -> Result<Zeroizing<String>> {
+        let missing = || Error::State(format!("there is no {}#{} on this computer", secret.name, secret.field));
+        let event = Order { client: DEFAULT_CLIENT.into(), ..Order::default() }.event(AccessKind::Read, &secret.name);
+        let event = AccessEvent { program: "KeyKnock".into(), why: "To send the copy of the history".into(), ..event };
+        let mut bao = self.login_of(DEFAULT_CLIENT, &event).await?;
+        let read = async {
+            // tried again and again while it is missing, and this look leaves no line
+            match setup::fields(&bao, &secret.name).await? {
+                Fields::Names(names) if secret.field != SSH_FIELD && names.contains(&secret.field) => {}
+                _ => return Err(missing()),
+            }
+            let mut marked = bao.clone();
+            let _run = self.mark(&mut marked, &event, [secret.data_path()]);
+            let value = setup::read_secret(&marked, &secret.name).await?.and_then(|mut fields| fields.remove(&secret.field));
+            value.map(|value| Zeroizing::new(value.trim().to_owned())).ok_or_else(missing)
+        }
+        .await;
+        bao.logout().await;
+        read
+    }
+
     /// Sends a first message, and only when it arrived the history follows from now on.
-    pub async fn switch_on_outside(&self, place: Place, heartbeat: &str) -> Result<()> {
-        let target = Target { place: place.checked().await?, heartbeat: Zeroizing::new(heartbeat.trim().into()) };
+    /// The token or the key can be the name of a record that holds it, "kk:acme/hsm": then only that name is kept.
+    pub async fn switch_on_outside(&self, mut place: Place, heartbeat: &str) -> Result<()> {
+        let typed = place.hidden().cloned();
+        self.outgoing.is_stale.store(true, Ordering::SeqCst);
+        let mut target = Target { place: self.filled(place).await?.checked().await?, heartbeat: Zeroizing::new(heartbeat.trim().into()) };
         if !target.heartbeat.is_empty() {
             check_address(&target.heartbeat)?;
         }
@@ -474,6 +548,9 @@ impl Host {
         let hello = Message { kind: "hello", text: "KeyKnock sends its history here from now on.".into(), event: None, is_loud: true };
         target.place.send(&hello).await?;
         let title = target.place.title();
+        if let (Some(hidden), Some(typed)) = (target.place.hidden(), typed) {
+            *hidden = typed;
+        }
         {
             let _sending = self.outgoing.sending.lock().await;
             let sent = Sent { position: self.history.size()?, last: Local::now().fixed_offset(), again: false };
@@ -517,6 +594,7 @@ impl Host {
         let _sending = self.outgoing.sending.lock().await;
         let Some(target) = self.outgoing.target() else { return Ok(false) };
         let Some(mut sent) = self.outgoing.sent.lock().unwrap().clone() else { return Ok(false) };
+        let place = self.filled(target.place).await?;
         let keep = |sent: Sent| {
             self.data.save_json(SENT, &sent)?;
             *self.outgoing.sent.lock().unwrap() = Some(sent);
@@ -524,16 +602,16 @@ impl Host {
         };
         let Some(lines) = self.history.after(sent.position, 100)? else {
             log::warn("The history is shorter than what was sent of it");
-            target.place.send(&Message::alert("The history on that computer was cut, or KeyKnock lost its note about what it had sent. Lines may be missing here, and lines of the last days may come again.")).await?;
+            place.send(&Message::alert("The history on that computer was cut, or KeyKnock lost its note about what it had sent. Lines may be missing here, and lines of the last days may come again.")).await?;
             return keep(Sent { position: 0, again: true, ..sent });
         };
         let Some((_, end)) = lines.last() else { return Ok(false) };
         let is_known = |e: &AccessEvent| sent.again && e.time <= sent.last;
         // a damaged line is left out, as in the window
         let new: Vec<_> = lines.iter().filter_map(|(e, end)| Some((e.as_ref().filter(|e| !is_known(e))?, *end))).collect();
-        let (count, message) = next_message(&target.place, &new);
+        let (count, message) = next_message(&place, &new);
         if let Some(message) = message {
-            target.place.send(&message).await?;
+            place.send(&message).await?;
         }
         sent.position = if count == new.len() { *end } else { new[count - 1].1 };
         if let Some((e, _)) = count.checked_sub(1).map(|at| new[at]) {
@@ -595,9 +673,20 @@ impl Host {
         // what HSM knows: the last backup, its error, whether it stays old
         let mut told = None;
         loop {
-            let Some(target) = out.target() else {
+            let Some(mut target) = out.target() else {
                 out.changed[ALIVE].notified().await;
                 continue;
+            };
+            target.place = match self.filled(target.place).await {
+                Ok(place) => place,
+                Err(x) => {
+                    let wait = self.note_outside(ALIVE, Err(&x), &mut retry);
+                    tokio::select! {
+                        _ = sleep(wait) => {}
+                        _ = out.changed[ALIVE].notified() => {}
+                    }
+                    continue;
+                }
             };
             let mut done = async {
                 match &target.place {
@@ -658,7 +747,7 @@ mod tests {
     #[test]
     fn a_failure_that_lasts_is_named_by_what_fails() {
         let failure = |lasts| Some(Failure { text: "made-up".into(), lasts });
-        let state = |error, heartbeat_error| Outside { place: String::new(), heartbeat: None, is_waiting: false, error, heartbeat_error }.problem();
+        let state = |error, heartbeat_error| Outside { place: String::new(), heartbeat: None, is_waiting: false, error, heartbeat_error, record: None }.problem();
         assert_eq!((None, None), (state(None, None), state(failure(false), failure(false))));
         assert_eq!(Some("The heartbeat does not get out"), state(failure(false), failure(true)));
         assert_eq!(Some("The copy of the history does not get out"), state(failure(true), failure(true)));

@@ -36,6 +36,11 @@ impl SecretRef {
         self.place.as_ref().map_or(String::new(), |place| format!("{place}@")) + &self.name
     }
 
+    /// Without the place, and with the field only when it is another than "value".
+    pub fn short(&self) -> String {
+        if self.field == Self::DEFAULT_FIELD { self.name.clone() } else { format!("{}#{}", self.name, self.field) }
+    }
+
     /// As it was written, always with the field.
     pub fn full(&self) -> String {
         format!("{}#{}", self.written(), self.field)

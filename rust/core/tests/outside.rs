@@ -349,3 +349,49 @@ async fn hsm_shows_the_history_the_backup_and_that_keyknock_runs() {
     assert!(place.got.lock().unwrap().iter().all(|(_, key, _)| key == "made-up-key"));
     assert!(!place.all().contains("fake-value"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_key_of_the_place_can_stay_in_its_record() {
+    if no_bao() {
+        return;
+    }
+    let store = Store::new(5).await;
+    let host = store.start().await;
+    let (place, address) = Place::start().await;
+    let page = store.page(&host).await;
+    let hsm = |record: &str| OutsidePlace::hsm(&address, record);
+    let error = host.switch_on_outside(hsm("kk:acme/hsm"), "").await.unwrap_err();
+    assert_eq!("there is no acme/hsm#value on this computer", error.to_string());
+    write(&page, "acme/hsm", "another-key").await;
+    assert_eq!("HSM says: Invalid access key", host.switch_on_outside(hsm("kk:acme/hsm"), "").await.unwrap_err().to_string());
+    write(&page, "acme/hsm", "made-up-key").await;
+    assert_eq!(vec!["acme/hsm"], host.records_for_outside().await.unwrap().iter().map(|r| r.short()).collect::<Vec<_>>());
+    host.switch_on_outside(hsm("kk:acme/hsm"), "").await.unwrap();
+    assert_eq!(Some("acme/hsm".into()), host.outside().unwrap().record);
+    let kept = store.data.load_secret("outside").unwrap();
+    assert!(kept.contains("kk:acme/hsm") && !kept.contains("made-up-key"));
+
+    // one read for all the messages, and nobody was asked
+    let is_sent = |text: &str| place.got.lock().unwrap().iter().any(|(path, key, body)| path == "/api/sensors/string" && key == "made-up-key" && body["value"].as_str().unwrap().contains(text));
+    let reads = |host: &Host| host.history.last(1000).unwrap().iter().filter(|e| e.kind == AccessKind::Read && e.secret == "acme/hsm" && e.program == "KeyKnock").count();
+    let before = reads(&host);
+    for name in ["acme/one", "acme/two", "acme/three"] {
+        write(&page, name, "fake-value").await;
+        wait_for(|| is_sent(name)).await;
+    }
+    assert_eq!(before, reads(&host));
+    store.owner.no_question();
+
+    // another key is taken as soon as it is there
+    write(&page, "acme/hsm", "another-key").await;
+    wait_for(|| host.outside().unwrap().error.is_some()).await;
+    write(&page, "acme/hsm", "made-up-key").await;
+    wait_for(|| !host.outside().unwrap().is_waiting && host.outside().unwrap().error.is_none()).await;
+    host.stop().await;
+
+    let host = store.start().await;
+    write(&store.page(&host).await, "acme/after", "fake-value").await;
+    wait_for(|| is_sent("acme/after")).await;
+    host.stop().await;
+    assert!(!place.all().contains("fake-value"));
+}

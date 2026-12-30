@@ -204,6 +204,8 @@ ssh deploy@web.example.com                           # KeyKnock asks: log in to 
 Who gets into your computer can delete the history there. So KeyKnock can send every new line of it to another place at once. Open **Settings...** in the menu
 of the key icon, then **Copy of the history**. A first message has to arrive before anything is switched on.
 
+The token of the bot or the access key of HSM can stay in a record of KeyKnock: choose the record there. When you change it later, KeyKnock takes the new one.
+
 No secret value is ever sent. But the place learns the names of your secrets, programs, servers and folders, and what a program says it needs a secret for.
 
 - **Telegram:** write `/newbot` to [@BotFather](https://t.me/BotFather), it gives you the token of a bot. Open your new bot, press Start, and give KeyKnock the token.
@@ -220,6 +222,9 @@ No secret value is ever sent. But the place learns the names of your secrets, pr
   ```
 
   `type` is `hello` (the first message), `history`, `heartbeat`, or `alert` (the last backup is too old, or lines of the history disappeared). `event` is the line of `history.jsonl`. Answer with a status from 200 to 299.
+
+  [VictoriaLogs](https://docs.victoriametrics.com/victorialogs/) takes the lines as they are, at the address
+  `https://<server>/insert/jsonline?_msg_field=text&_time_field=time&_stream_fields=computer,type`.
 
 While the place does not answer, programs get their secrets as before, and the lines wait. Then all of them follow in order; now and then one comes twice.
 After three minutes the key icon turns orange.

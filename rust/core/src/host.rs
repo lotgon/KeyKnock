@@ -496,7 +496,7 @@ impl Host {
     /// When the line can not be saved, nothing may be given out.
     pub(crate) fn record(&self, e: AccessEvent) -> Result<AccessKind> {
         self.history.add(&e)?;
-        self.outgoing.has_news();
+        self.outgoing.has_news(&e);
         self.ui.event(&e);
         Ok(e.kind)
     }

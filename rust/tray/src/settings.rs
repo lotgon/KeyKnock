@@ -9,7 +9,7 @@ use eframe::egui::{self, Panel, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 use crate::outside_page::OutsideForm;
 use crate::servers_page::ServerForm;
-use keyknock_core::{DataFolder, Host, Permission, ServerInfo, Settings, log};
+use keyknock_core::{DataFolder, Host, Permission, SecretRef, ServerInfo, Settings, log};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
 use zeroize::{Zeroize, Zeroizing};
@@ -84,6 +84,8 @@ pub struct SettingsWindow {
     changed: ((Option<DateTime<FixedOffset>>, u64), usize),
     chosen: Vec<Permission>,
     pub(crate) outside_form: OutsideForm,
+    /// Where a token or a key can come from.
+    pub(crate) records: Vec<SecretRef>,
     /// `None`: not read yet, or it failed.
     pub(crate) servers: Option<Vec<Result<ServerInfo, String>>>,
     /// See [`Settings::default_place`].
@@ -105,6 +107,7 @@ impl SettingsWindow {
             changed: Default::default(),
             chosen: vec![],
             outside_form: OutsideForm::default(),
+            records: vec![],
             servers: None,
             default_place: String::new(),
             work: Work::default(),
@@ -438,6 +441,9 @@ impl Window for SettingsWindow {
         });
         if chosen && self.page == Page::Servers {
             self.load_servers(ui);
+        }
+        if chosen && self.page == Page::Outside {
+            self.load_records(ui);
         }
         match (&self.doing, self.page) {
             (Doing::Readable(_), _) => self.readable(ui),

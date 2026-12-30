@@ -594,8 +594,13 @@ async fn the_history_goes_to_another_place() {
     let store = Store::new(5).await;
     let host = store.start().await;
     let mut screen = Screen::new(SettingsWindow::new(link(), store.data.clone(), host.clone(), Wanted::default(), Arc::default()));
+    write(&store.page(&host).await, "acme/hsm", "made-up-key").await;
     screen.press("Copy of the history");
-    screen.fill_hidden("Bot token", "made-up");
+    screen.wait_until(|screen| !screen.0.get_by_role(egui::Role::ComboBox).accesskit_node().is_disabled());
+    screen.open_list();
+    screen.press("Type it here");
+    screen.steps();
+    screen.fill_hidden("Value", "made-up");
     screen.press("Send a test and switch on");
     screen.wait_for("This is not the token of a bot");
     screen.0.get_by_label("Web address").click();
@@ -616,12 +621,14 @@ async fn the_history_goes_to_another_place() {
     screen.steps();
     assert!(!screen.has("Heartbeat")); // it has a sensor for that
     screen.fill("Address", &format!("http://127.0.0.1:{port}"));
-    screen.fill_hidden("Access key", "made-up-key");
+    screen.open_list();
+    screen.press("acme/hsm");
+    screen.steps();
     screen.press("Send a test and switch on");
     screen.wait_for("Everything was sent.");
-    assert!(screen.has(&format!("On: HSM, http://127.0.0.1:{port}")) && !screen.has("made-up-key"));
+    assert!(screen.has(&format!("On: HSM, http://127.0.0.1:{port}")) && !screen.has("made-up-key") && screen.has("Its key is in the record acme/hsm."));
     let heard = heard.lock().unwrap().to_lowercase();
-    assert!(heard.contains("sends its history here from now on") && heard.contains("authorization: bearer made-up-header") && heard.contains("is not copied to another place any more"));
+    assert!(heard.contains("sends its history here from now on") && heard.contains("authorization: bearer made-up-header") && heard.contains("is not copied to another place any more") && heard.contains("key: made-up-key"));
     host.stop().await;
 }
 
