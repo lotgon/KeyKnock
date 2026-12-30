@@ -1,7 +1,7 @@
 //! HSM (Hierarchical Sensor Monitoring) as the place for the copy of the history: a server that shows sensors and warns when one
 //! turns bad or falls silent. Its access key only adds values, so nobody can take a line back with it.
 
-use crate::outside::{COMPUTER, HTTP, send};
+use crate::outside::{COMPUTER, HTTP, cut, send};
 use crate::{BackupState, Error, Result, one_line};
 use chrono::{DateTime, FixedOffset, SecondsFormat, Utc};
 use reqwest::header::HeaderValue;
@@ -47,7 +47,7 @@ impl Hsm {
 
     async fn value(&self, kind: &str, sensor: &str, value: Value, time: Time, status: u8, comment: &str) -> Result<()> {
         let time = time.with_timezone(&Utc).to_rfc3339_opts(SecondsFormat::Millis, true);
-        self.post(kind, json!({ "path": Self::path(sensor), "value": value, "time": time, "status": status, "comment": comment })).await
+        self.post(kind, json!({ "path": Self::path(sensor), "value": value, "time": time, "status": status, "comment": cut(comment) })).await
     }
 
     /// Tells it what the sensors are. Only when the copy is switched on: later the owner may have changed the rules there.

@@ -176,7 +176,7 @@ impl Message<'_> {
     }
 }
 
-fn cut(text: &str) -> String {
+pub(crate) fn cut(text: &str) -> String {
     match text.char_indices().nth(LONGEST_TEXT) {
         Some((end, _)) => format!("{}\u{2026}", &text[..end]),
         None => text.into(),
@@ -626,7 +626,7 @@ impl Host {
             let wait = self.note_outside(ALIVE, done.as_ref().copied(), &mut retry);
             tokio::select! {
                 _ = sleep(if done.is_ok() { HEARTBEAT } else { wait }) => {}
-                _ = out.backup_news.notified() => {}
+                _ = out.backup_news.notified(), if matches!(target.place, Place::Hsm(_)) => {}
                 _ = out.changed[ALIVE].notified() => told = None,
             }
         }

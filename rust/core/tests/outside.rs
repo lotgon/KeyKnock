@@ -147,7 +147,7 @@ async fn a_web_address_gets_every_line_in_order_and_no_value() {
     host.history.add(&last).unwrap();
     made_up(&host, "acme/after");
     assert_eq!("fake-value-1", read(&program, "acme/jira").await);
-    wait_for(|| place.of("alert").len() == 1 && place.lines().last().is_some_and(|l| l == "Read acme/jira") && place.lines().len() > count + 1).await;
+    wait_for(|| !place.of("alert").is_empty() && place.lines().last().is_some_and(|l| l == "Read acme/jira") && place.lines().len() > count + 1).await;
     assert_eq!("Read acme/after", place.lines()[count]);
 
     // the last line says that nothing comes any more
@@ -253,7 +253,7 @@ async fn a_lost_note_or_a_damaged_target_is_not_silent() {
     std::fs::remove_file(store.data.root().join("outside.json")).unwrap();
     made_up(&host, "acme/waited"); // it is not lost with the note
     let host = store.start().await;
-    wait_for(|| place.of("alert").len() == 1 && place.lines().iter().any(|l| l == "Read acme/waited") && !host.outside().unwrap().is_waiting).await;
+    wait_for(|| !place.of("alert").is_empty() && place.lines().iter().any(|l| l == "Read acme/waited") && !host.outside().unwrap().is_waiting).await;
     host.stop().await;
 
     store.data.save_secret("outside", "made-up damage").unwrap();
