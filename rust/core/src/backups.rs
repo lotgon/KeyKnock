@@ -140,6 +140,7 @@ impl Host {
     pub(crate) fn set_backup(&self, state: BackupState) -> Result<()> {
         state.save(&self.data)?;
         *self.backup.lock().unwrap() = Some(state);
+        self.outgoing.has_backup_news();
         self.ui.state_changed();
         Ok(())
     }

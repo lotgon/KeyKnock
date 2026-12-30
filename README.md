@@ -15,7 +15,7 @@ OpenBao keeps the secrets and checks the rights. KeyKnock makes every access vis
 - **Who really asks:** KeyKnock looks up the process, its parents and its signature (`kk < bash < claude.exe`,
   signed by Anthropic). A name that a program gives itself is shown only as what it says.
 - **A history** of every request, with a filter. No values in it, ever.
-- **A copy of the history outside the computer,** in a Telegram chat or at a web address: who gets hold of a secret here can not take back the message about it. Off until you switch it on.
+- **A copy of the history outside the computer,** in a Telegram chat, in the monitoring server HSM or at a web address: who gets hold of a secret here can not take back the message about it. Off until you switch it on.
 - **One place instead of `.env` files.** A secret belongs to a service of a company (`acme/jira-viewer`),
   not to a project: the Jira that fifteen projects use is stored once. A project commits a
   `keyknock.env` that lists the variables it may use, with names and no values, the same for the whole
@@ -207,8 +207,12 @@ of the key icon, then **Copy of the history**. A first message has to arrive bef
 No secret value is ever sent. But the place learns the names of your secrets, programs, servers and folders, and what a program says it needs a secret for.
 
 - **Telegram:** write `/newbot` to [@BotFather](https://t.me/BotFather), it gives you the token of a bot. Open your new bot, press Start, and give KeyKnock the token.
-  It makes a sound only for what was refused, what failed and changed settings. A program that steals the token from your computer could delete the messages of the
+  It writes only about what you have to look at: refusals, errors, a backup that failed, permissions that last, changed secrets and settings.
+  With a tick you get every line; without it a read that was allowed leaves no trace in the chat. A program that steals the token from your computer could delete the messages of the
   last two days in the chat, but not the notification you have already seen.
+- **HSM** ([Hierarchical Sensor Monitoring](https://github.com/SoftFx/Hierarchical-Sensor-Monitoring), a server of your own): give KeyKnock its address and an access key of a product that can
+  send data and add sensors, but not read. The folder `KeyKnock/<computer>` gets `History` (every line), `Backup` (the size of the last one; an error when one failed or none was made for two days,
+  also when KeyKnock does not run) and `Alive` (every five minutes). The rule that warns when `Alive` stops is there, but off: a computer sleeps at night. Whom HSM tells, you set there.
 - **Web address:** KeyKnock posts every line as JSON, with a header of your choice. Let the place only take lines and never delete them: then this is the stronger one.
 
   ```json
@@ -222,7 +226,7 @@ After three minutes the key icon turns orange.
 
 **The heartbeat.** KeyKnock can not tell you that it does not run any more. Somebody else has to notice its silence: a "dead man's switch". Such services give you an address
 that has to be asked for regularly, and warn you when that stops. Put it into the field "Heartbeat": KeyKnock asks for it every five minutes. Set the service to
-some more, such as 15 minutes, and remember that it also warns when the computer is off. Without an address of its own the heartbeat goes to the web address, and with Telegram there is none.
+some more, such as 15 minutes, and remember that it also warns when the computer is off. Without an address of its own the heartbeat goes to the web address, and with Telegram there is none. HSM has the sensor `Alive` instead.
 
 A backup does not hold these settings: after a restore switch the copy on again.
 

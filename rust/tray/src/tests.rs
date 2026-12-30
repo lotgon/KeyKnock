@@ -612,6 +612,14 @@ async fn the_history_goes_to_another_place() {
     screen.press("Switch off");
     screen.wait_for("The history stays on this computer only.");
     assert!(screen.has("Send a test and switch on") && !screen.has("hidden-part") && host.outside().is_none());
+    screen.0.get_by_label("HSM").click();
+    screen.steps();
+    assert!(!screen.has("Heartbeat")); // it has a sensor for that
+    screen.fill("Address", &format!("http://127.0.0.1:{port}"));
+    screen.fill_hidden("Access key", "made-up-key");
+    screen.press("Send a test and switch on");
+    screen.wait_for("Everything was sent.");
+    assert!(screen.has(&format!("On: HSM, http://127.0.0.1:{port}")) && !screen.has("made-up-key"));
     let heard = heard.lock().unwrap().to_lowercase();
     assert!(heard.contains("sends its history here from now on") && heard.contains("authorization: bearer made-up-header") && heard.contains("is not copied to another place any more"));
     host.stop().await;

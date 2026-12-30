@@ -14,6 +14,7 @@ mod env_file;
 mod gate;
 mod history;
 mod host;
+mod hsm;
 mod keepass_file;
 mod locks;
 pub mod log;

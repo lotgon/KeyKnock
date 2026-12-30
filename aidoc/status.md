@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-29. Update this file in the same commit as the work.
+Last updated: 2026-12-30. Update this file in the same commit as the work.
 
 ## Works
 
@@ -56,6 +56,7 @@ Last updated: 2026-12-29. Update this file in the same commit as the work.
 | Lines about SSH logins: the server first, then the user, the key apart from both, in the corner, the details, the history and the permissions | tests of the windows; corner and details seen as pictures. On the owner's PC since 0.3.6 |
 | A link from the details of an SSH login to the names of the server in `known_hosts`, with the line numbers | tests; seen as a picture. On the owner's PC since 0.3.7; whether the editor opens was not reported yet |
 | A question says for which program, and for what, "Always" and "1 hour" hold | tests of the windows; seen as pictures, dark. On the owner's PC since 0.3.8 |
+| The copy of the history in HSM: the lines, the state of the backups, alive. Telegram gets only what needs a look | tests with a made-up place; and once by hand on 2026-12-30 against HSM 3.46.38 in a container, the three sensors read back over its API: a wrong key, a backup, one that failed. Not tried: its warnings, the owner's own HSM |
 | A copy of the history in Telegram or at a web address, heartbeat, alerts (issue 6): in order, over a dead place and a restart of KeyKnock, a deleted history is said, no value goes out, the address is in no window and no history | tests against a real OpenBao with made-up places on the same computer; the page seen as a picture, dark. Not tried: the real Telegram, a real service for the heartbeat, the orange icon after three minutes, the warning about an old backup |
 | Windows that come up by themselves do not take the keyboard | the corner window of the installed 0.3.4 and 0.3.6 watched on the owner's PC on 2026-12-29, 10 seconds each; the question has the same setting and was watched on made-up data before |
 | Details of one line, with a click in the corner window or in the history | tests of the windows; seen as pictures, dark. On the owner's PC since 0.3.3 |
@@ -96,7 +97,7 @@ and dark; the program itself on made-up data. "Do not disturb" is new and only i
 
 ## Repository state
 
-- Releases, unsigned, each with the owner's OK: `v0.2.0` (2026-12-26), `v0.2.1` (2026-12-27), `v0.3.0` (2026-12-27, SSH agent), `v0.3.1` (2026-12-28, keys of the agent of before), `v0.3.2` (2026-12-28, page "SSH keys", sorting and copying in the secrets window), `v0.3.3` (2026-12-28, a click in the corner window shows details), `v0.3.4` (2026-12-29, questions as named fields, SSH keys in a window of their own), `v0.3.5` (2026-12-29, pictures in the questions), `v0.3.6` (2026-12-29, SSH logins with the server first). 0.3.8 is on the owner's PC without a release. No topics.
+- Releases, unsigned, each with the owner's OK: `v0.2.0` (2026-12-26), `v0.2.1` (2026-12-27), `v0.3.0` (2026-12-27, SSH agent), `v0.3.1` (2026-12-28, keys of the agent of before), `v0.3.2` (2026-12-28, page "SSH keys", sorting and copying in the secrets window), `v0.3.3` (2026-12-28, a click in the corner window shows details), `v0.3.4` (2026-12-29, questions as named fields, SSH keys in a window of their own), `v0.3.5` (2026-12-29, pictures in the questions), `v0.3.6` (2026-12-29, SSH logins with the server first). 0.3.9 is on the owner's PC without a release (2026-12-30). No topics.
 - CI: `rust.yml` (Windows, Linux, macOS), `installer.yml`, `claude-review.yml`.
 
 ## Issues
@@ -114,7 +115,7 @@ independent of the backup work; 10 needs 9.
 | [3](https://github.com/lotgon/KeyKnock/issues/3) | Small defects: `kk set` history line, `kk` timeouts, how long a question may wait | done 2026-12-27: gone with the Rust version, tests added. `kk` does not say how long is left: a question has no time limit now. Not tested: what `kk` says while OpenBao hangs (KeyKnock starts it again) |
 | [4](https://github.com/lotgon/KeyKnock/issues/4) | Nightly backup with status in the tray | done 2026-12-22, on the owner's store since 2026-12-23 |
 | [5](https://github.com/lotgon/KeyKnock/issues/5) | Restore command and weekly restore check | done 2026-12-22, on the owner's store since 2026-12-23 |
-| [6](https://github.com/lotgon/KeyKnock/issues/6) | Copy of the history outside the PC, heartbeat, alerts | built 2026-12-29, off by default. Left: the owner chooses a place and switches it on |
+| [6](https://github.com/lotgon/KeyKnock/issues/6) | Copy of the history outside the PC, heartbeat, alerts | built 2026-12-29, off by default. On the owner's PC since 0.3.9, off. HSM as a third place since 0.3.10 (2026-12-30), because the owner wants to see a failed backup there and not every line in Telegram. Left: the owner switches it on |
 | [7](https://github.com/lotgon/KeyKnock/issues/7) | Secrets overview window | done 2026-12-26; closed |
 | [8](https://github.com/lotgon/KeyKnock/issues/8) | `kk run`: mask encoded forms, refuse dangerous variables | done 2026-12-27 |
 | [9](https://github.com/lotgon/KeyKnock/issues/9) | First release: an installer into Program Files that an AI agent can run, and the agent moves the project to it | the installer and its texts are built 2026-12-26. First release `v0.2.0` with the owner's OK of 2026-12-26 (push a tag `v<version>`, `installer.yml` makes a draft, publish it only with the owner's OK). An agent installed it on a clean Windows by the page and moved a project 2026-12-27; what it stumbled over is corrected in 0.2.1. Left: signing |
