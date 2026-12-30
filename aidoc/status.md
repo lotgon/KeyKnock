@@ -52,6 +52,7 @@ Last updated: 2026-12-30. Update this file in the same commit as the work.
 | No value in the history file | test and manual run |
 | OpenBao keeps working after refused questions | test (write and read after refusals) |
 | Questions as named fields (secret or server, key, who, why), for all kinds of questions | tests of the windows; every kind seen as a picture, dark; the owner chose it from a picture. On the owner's PC since 0.3.4; the owner saw one there on 2026-12-29: "not bad", and asked for pictures |
+| The icon of the asking program at the top of a question, for signed programs on Windows | test that reads the icon of a real program; seen as pictures, dark, with the icons of real programs. Version 0.3.11, not on the owner's PC yet |
 | Pictures in the questions, before the first line and on the main button; the lines of a change under each other | tests of the windows; every kind seen as a picture, dark. On the owner's PC since 0.3.5 |
 | Lines about SSH logins: the server first, then the user, the key apart from both, in the corner, the details, the history and the permissions | tests of the windows; corner and details seen as pictures. On the owner's PC since 0.3.6 |
 | A link from the details of an SSH login to the names of the server in `known_hosts`, with the line numbers | tests; seen as a picture. On the owner's PC since 0.3.7; whether the editor opens was not reported yet |

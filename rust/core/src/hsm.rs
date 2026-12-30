@@ -82,7 +82,13 @@ impl Hsm {
         let is_bad = backup.error.is_some() || stays_old;
         // of a good one its own time: a start of KeyKnock is no new backup
         let time = if is_bad { now } else { backup.last.unwrap_or(now) };
-        let comment = [Some(backup.text(now)), backup.error.as_deref().map(one_line)].into_iter().flatten().collect::<Vec<_>>().join(". ");
+        // with the date: it is still there tomorrow, when "today" is wrong
+        let mut comment = backup.last.map_or("No backup yet".into(), |last| format!("Last backup: {}", last.format("%Y-%m-%d %H:%M")));
+        if let Some(error) = &backup.error {
+            comment += &format!(", then FAILED: {}", one_line(error));
+        } else if stays_old {
+            comment += ", too OLD";
+        }
         self.value("double", "Backup", size.into(), time, if is_bad { ERROR } else { OK }, &comment).await
     }
 }

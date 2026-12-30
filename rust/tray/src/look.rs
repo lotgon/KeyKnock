@@ -210,6 +210,23 @@ impl Picture {
     }
 }
 
+/// The picture of a program, where one is known. `false`: none.
+pub fn app_picture(ui: &mut Ui, app: &str) -> bool {
+    let id = egui::Id::unique(("the picture of a program", app));
+    let known = ui.data(|d| d.get_temp::<egui::TextureHandle>(id));
+    let texture = known.or_else(|| {
+        let icon = keyknock_core::app_icon(app)?;
+        let image = egui::ColorImage::from_rgba_unmultiplied([icon.side, icon.side], &icon.rgba);
+        let texture = ui.ctx().load_texture("program", image, egui::TextureOptions::LINEAR);
+        ui.data_mut(|d| d.insert_temp(id, texture.clone()));
+        Some(texture)
+    });
+    let Some(texture) = texture else { return false };
+    let picture = ui.add(egui::Image::new((texture.id(), egui::vec2(32.0, 32.0))));
+    picture.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "the program"));
+    true
+}
+
 /// A name in front of a text field. `true`: Enter was pressed in it.
 pub fn field(ui: &mut Ui, name: &str, text: &mut String, width: f32) -> (Response, bool) {
     any_field(ui, name, TextEdit::singleline(text), width)

@@ -330,12 +330,13 @@ async fn hsm_shows_the_history_the_backup_and_that_keyknock_runs() {
     wait_for(|| backup().unwrap().0 == 1).await;
     let (_, size, comment) = backup().unwrap();
     let file = host.backup().unwrap().last_file.unwrap();
-    assert_eq!((std::fs::metadata(&file).unwrap().len() as f64, true), (size, comment.starts_with("Last backup: today")), "{comment}");
+    let day = host.backup().unwrap().last.unwrap().format("Last backup: %Y-%m-%d %H:%M").to_string();
+    assert_eq!((std::fs::metadata(&file).unwrap().len() as f64, day), (size, comment));
     std::fs::remove_dir_all(&folder).unwrap();
     std::fs::write(&folder, "in the way").unwrap();
     host.backup_now(false).await.unwrap_err();
     wait_for(|| backup().unwrap().0 == 3).await;
-    assert!(backup().unwrap().2.contains("then FAILED. "), "{:?}", backup());
+    assert!(backup().unwrap().2.contains(", then FAILED: "), "{:?}", backup());
     host.stop().await;
     assert!(place.got.lock().unwrap().iter().all(|(_, key, _)| key == "made-up-key"));
     assert!(!place.all().contains("fake-value"));
