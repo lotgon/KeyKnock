@@ -196,7 +196,7 @@ mod tests {
         if let Some(signed) = signed_ones.iter().map(Path::new).skip(1).find(|p| p.exists()) {
             let icon = system::app_icon(&system::identity(signed)).expect("it has a picture");
             assert_eq!(icon.side * icon.side * 4, icon.rgba.len());
-            let alpha = |wanted: u8| icon.rgba.chunks_exact(4).any(|point| point[3] == wanted);
+            let alpha = |wanted: u8| icon.rgba.as_chunks::<4>().0.iter().any(|point| point[3] == wanted);
             assert!(alpha(0) && alpha(255), "a picture on nothing");
         }
         let folder = tempfile::tempdir().unwrap();

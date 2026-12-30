@@ -292,9 +292,9 @@ fn icon(path: &Path) -> Option<AppIcon> {
             }
         }
         let mut rgba = color?;
-        let has_alpha = rgba.chunks_exact(4).any(|point| point[3] != 0);
+        let has_alpha = rgba.as_chunks::<4>().0.iter().any(|point| point[3] != 0);
         let mask = if has_alpha { None } else { Some(mask?) };
-        for (at, point) in rgba.chunks_exact_mut(4).enumerate() {
+        for (at, point) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             point.swap(0, 2);
             if let Some(mask) = &mask {
                 point[3] = if mask[at * 4] == 0 { 255 } else { 0 }; // an old picture: white in the mask is not drawn
