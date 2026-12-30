@@ -71,6 +71,11 @@ pub fn line(e: &AccessEvent) -> String {
     text
 }
 
+/// An address for a narrow place. That it is not encrypted stays in sight.
+pub fn site(address: &str) -> &str {
+    address.strip_prefix("https://").unwrap_or(address)
+}
+
 /// What a line is about: the server of a login, the record, or the account when there is none. An SSH key is never in it, see [`ssh_key`].
 pub fn subject(e: &AccessEvent) -> String {
     match &e.signs {

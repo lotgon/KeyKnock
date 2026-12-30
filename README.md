@@ -129,6 +129,7 @@ kk set acme/jira-viewer#password     # asks for the value, hidden; also #url, #u
 kk set acme/gitlab                   # a secret with one value (field "value")
 kk ask add acme/jira-admin           # this one asks you every time, not only the first; patterns work: */prod-*
 kk describe acme/gitlab "GitLab: API token of the bot"   # what it is and what for; or --about with kk set
+kk site acme/gitlab=https://gitlab.example.com      # the site it is for; or --site with kk set
 kk list                              # records, field names and descriptions, no values
 ```
 
@@ -205,6 +206,7 @@ Who gets into your computer can delete the history there. So KeyKnock can send e
 of the key icon, then **Copy of the history**. A first message has to arrive before anything is switched on.
 
 The token of the bot or the access key of HSM is a record of KeyKnock like every other secret: choose it there, or add it on the same page with **Add a new one...**. When you change it later, KeyKnock takes the new one.
+A key can note the site it is for. Then choosing it fills in the address too; when none is noted, KeyKnock notes the address of HSM after the first message has arrived there.
 
 No secret value is ever sent. But the place learns the names of your secrets, programs, servers and folders, and what a program says it needs a secret for.
 

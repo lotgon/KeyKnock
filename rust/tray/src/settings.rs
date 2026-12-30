@@ -87,7 +87,7 @@ pub struct SettingsWindow {
     chosen: Vec<Permission>,
     pub(crate) outside_form: OutsideForm,
     /// Where a token or a key can come from.
-    pub(crate) records: Vec<SecretRef>,
+    pub(crate) records: Vec<(SecretRef, String)>,
     /// `None`: not read yet, or it failed.
     pub(crate) servers: Option<Vec<Result<ServerInfo, String>>>,
     /// See [`Settings::default_place`].

@@ -365,9 +365,11 @@ async fn the_key_of_the_place_can_stay_in_its_record() {
     write(&page, "acme/hsm", "another-key").await;
     assert_eq!("HSM says: Invalid access key", host.switch_on_outside(hsm("kk:acme/hsm"), "").await.unwrap_err().to_string());
     write(&page, "acme/hsm", "made-up-key").await;
-    assert_eq!(vec!["acme/hsm"], host.records_for_outside().await.unwrap().iter().map(|r| r.short()).collect::<Vec<_>>());
+    assert_eq!(vec![("acme/hsm".to_owned(), String::new())], host.records_for_outside().await.unwrap().into_iter().map(|(r, site)| (r.short(), site)).collect::<Vec<_>>());
     host.switch_on_outside(hsm("kk:acme/hsm"), "").await.unwrap();
     assert_eq!(Some("acme/hsm".into()), host.outside().unwrap().record);
+    // it worked there, so that is its site from now on
+    assert_eq!(address, host.records_for_outside().await.unwrap()[0].1);
     let kept = store.data.load_secret("outside").unwrap();
     assert!(kept.contains("kk:acme/hsm") && !kept.contains("made-up-key"));
 

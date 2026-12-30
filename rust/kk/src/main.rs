@@ -35,10 +35,10 @@ Names: kk:acme/jira is the field "value" of a record, kk:acme/jira#token another
   Without it the record is in the place by default, which the owner chooses in the settings: this computer or a server.
 
 Records (every change waits for the owner's click in a KeyKnock window; --why "<text>" is shown there):
-  kk set <company/service[#field]> [--from-env NAME] [--about "<text>"]
+  kk set <company/service[#field]> [--from-env NAME] [--about "<text>"] [--site <address>]
          Stores a value: typed hidden, read from a pipe, or taken from the environment variable NAME
          (to move a secret from another tool that puts it there). Field "value" when no #field.
-         --about: the description of the record, see 'kk describe'.
+         --about: the description of the record, see 'kk describe'. --site: see 'kk site'.
   kk set --from-env NAME,NAME [--file keyknock.env]
          Stores these environment variables under the records keyknock.env names for them, with one question.
   kk new claude-token|codex-token|token <company/service> [--github <owner/repository> [--github-secret NAME]] [--about "<text>"]
@@ -51,6 +51,9 @@ Records (every change waits for the owner's click in a KeyKnock window; --why "<
          owner and on the OpenBao page (Metadata). Up to 512 bytes, never a secret value. An empty text removes it.
   kk describe [--file keyknock.env]
          Gives the records of keyknock.env that have no description the comments of their variables, with one question.
+  kk site <company/service>=<address> [<company/service>=<address>...]
+         The site a secret is for: acme/jira=https://jira.example.com. Shown in "kk list", in the question to the owner and in the list
+         of secrets. It is only a note: KeyKnock can not see where a program sends a secret. No secret, and an empty one removes it.
   kk import <.env file> --to <company> [--out keyknock.env]
          Moves the secrets of a .env file into records <company>/<variable> and writes keyknock.env with the
          same lines and comments, which become the descriptions. A value that is already stored is reused, whatever record holds it.
@@ -99,6 +102,7 @@ For AI agents, in any project:
   - Name a record by service and account, such as claude/personal/oauthToken, and look with "kk list" whether it is there
     already. Use a token that is there: make a new one only when the owner asked for a new one.
   - Say what a new record is with --about: the service, the account, what it may do. The owner sees only names otherwise.
+    And with --site for which address it is, when it is for one.
   - Write the variables of a project into its keyknock.env, one line each, no values:
       CLAUDE_CODE_OAUTH_TOKEN=kk:claude/personal/oauthToken  # reviews of pull requests
   - The first time in a project, add two lines to its CLAUDE.md or AGENTS.md: that its secrets are in KeyKnock, and that
@@ -183,7 +187,8 @@ async fn command(mut args: Vec<OsString>) -> Result<i32> {
         "vars" => vars(options(&["--as", "--file"])?).await,
         "import" => import::command(options(&["--to", "--out", "--why", "--as"])?).await,
         "new" => new_token(options(&["--github", "--github-secret", "--about", "--why", "--as"])?).await,
-        "set" => set(options(&["--from-env", "--file", "--about", "--why", "--as"])?).await,
+        "set" => set(options(&["--from-env", "--file", "--about", "--site", "--why", "--as"])?).await,
+        "site" => site(options(&["--why", "--as"])?).await,
         "describe" => describe(options(&["--file", "--why", "--as"])?).await,
         "list" => list(options(&["--as"])?).await,
         "ssh" => ssh_keys(options(&["--to", "--file", "--about", "--why", "--as"])?).await,
@@ -433,9 +438,12 @@ async fn set(o: Options) -> Result<i32> {
         if o.get("--about").is_some() {
             return Err(usage("--about describes one record: name it, or write comments into keyknock.env"));
         }
+        if o.get("--site").is_some() {
+            return Err(usage("--site is about one record: name it"));
+        }
         return set_from_project(&o, &split_list(names)).await;
     }
-    o.only(1, "usage: kk set <company/service[#field]> [--from-env NAME] [--about \"<text>\"] | kk set --from-env NAME,NAME [--file keyknock.env]")?;
+    o.only(1, "usage: kk set <company/service[#field]> [--from-env NAME] [--about \"<text>\"] [--site <address>] | kk set --from-env NAME,NAME [--file keyknock.env]")?;
     let secret: SecretRef = o.positional[0].parse()?;
     let name = secret.full();
     let value = if let Some(variable) = o.get("--from-env") {
@@ -454,6 +462,9 @@ async fn set(o: Options) -> Result<i32> {
     let mut changes = vec![Change::Set { secret: name.clone(), value }];
     if let Some(about) = o.get("--about") {
         changes.push(Change::Describe { record: secret.written(), text: about.into(), only_new: false });
+    }
+    if let Some(site) = o.get("--site") {
+        changes.push(Change::Site { record: secret.written(), site: site.into(), only_new: false });
     }
     change(&o, "kk set", &changes).await?;
     say(format!("stored {name}"));
@@ -523,6 +534,21 @@ async fn describe(o: Options) -> Result<i32> {
     Ok(0)
 }
 
+/// Notes for which sites secrets are: one question for all.
+async fn site(o: Options) -> Result<i32> {
+    let mut changes = vec![];
+    for one in o.words() {
+        let (record, site) = one.split_once('=').ok_or_else(|| usage("usage: kk site <company/service>=<address> [<company/service>=<address>...]"))?;
+        changes.push(Change::Site { record: record.parse::<SecretRef>()?.written(), site: site.into(), only_new: false });
+    }
+    if changes.is_empty() {
+        return Err(usage("usage: kk site <company/service>=<address> [<company/service>=<address>...]"));
+    }
+    let done = change(&o, "kk site", &changes).await?;
+    say(if done.is_empty() { "nothing to do: the sites are as you want them".into() } else { format!("noted the site of {}", done.join(", ")) });
+    Ok(0)
+}
+
 /// Has a token made. It goes from the service into the store and to GitHub; this program does not get it.
 async fn new_token(o: Options) -> Result<i32> {
     const USAGE: &str = "usage: kk new claude-token|codex-token|token <company/service> [--github <owner/repository> [--github-secret NAME]] [--about \"<text>\"] [--why \"<text>\"]";
@@ -569,6 +595,9 @@ async fn list(o: Options) -> Result<i32> {
         say(format!("  {here}{}   {}{}", r.name, r.fields.join(", "), if r.asks { "   (asks the owner)" } else { "" }));
         if !r.about.is_empty() {
             say(format!("      {}", r.about));
+        }
+        if !r.site.is_empty() {
+            say(format!("      {}", r.site));
         }
     }
     for at in door.list_servers(&order).await? {

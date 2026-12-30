@@ -129,7 +129,7 @@ impl Host {
         if let Some(last) = self.backup().and_then(|b| b.last.max(b.restored)) {
             self.history.each(|e| {
                 if e.time > last && e.server.is_empty() && matches!(e.kind, AccessKind::Write | AccessKind::Delete) && !e.secret.starts_with("keyknock/") {
-                    let name = [" (description)", " (metadata)"].iter().find_map(|about| e.secret.strip_suffix(about));
+                    let name = [" (description)", " (site)", " (metadata)"].iter().find_map(|about| e.secret.strip_suffix(about));
                     changed.insert(name.unwrap_or(&e.secret).to_owned());
                 }
             })?;
@@ -375,19 +375,21 @@ impl Host {
         let mark = new_password();
         bao.change = mark.to_string();
         self.copy.lock().unwrap().read = Some(mark);
-        let (mut records, mut about) = (BTreeMap::new(), BTreeMap::new());
+        let (mut records, mut about, mut sites) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
         for name in &restored {
             let (record, field) = name.split_once('#').unwrap_or((name, ""));
             if !records.contains_key(record) {
                 let values = setup::read_secret(&bao, record).await?.unwrap_or_default();
                 records.insert(record.to_owned(), values);
-                about.insert(record.to_owned(), setup::look(&bao, record).await?.about);
+                let look = setup::look(&bao, record).await?;
+                about.insert(record.to_owned(), look.about);
+                sites.insert(record.to_owned(), look.site);
             }
             if !records[record].contains_key(field) {
                 return Err(Error::State(format!("The restored backup has no value for {name}.")));
             }
         }
-        Ok(ReadableCopy::entries(&records, &about))
+        Ok(ReadableCopy::entries(&records, &about, &sites))
     }
 
     async fn names(&self) -> Result<BTreeSet<String>> {

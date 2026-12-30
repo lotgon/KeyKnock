@@ -18,19 +18,30 @@ enum Kind {
     Web,
 }
 
-/// A list of the records a token or a key can come from. `true`: a new one is wanted.
-fn choose(ui: &mut Ui, name: &str, chosen: &mut Option<SecretRef>, records: &[SecretRef]) -> bool {
-    let mut wants_new = false;
+/// What was done in a list of the records.
+enum Chosen {
+    /// A record, with its site.
+    Record(String),
+    /// None of them.
+    New,
+}
+
+/// A list of the records a token or a key can come from.
+fn choose(ui: &mut Ui, name: &str, chosen: &mut Option<SecretRef>, records: &[(SecretRef, String)]) -> Option<Chosen> {
+    let mut done = None;
     look::list(ui, name, &chosen.as_ref().map_or("Choose a record of KeyKnock".into(), SecretRef::short), WIDTH, |ui| {
-        wants_new = ui.selectable_label(false, "Add a new one...").clicked();
+        if ui.selectable_label(false, "Add a new one...").clicked() {
+            done = Some(Chosen::New);
+        }
         ui.separator();
-        for record in records {
+        for (record, site) in records {
             if ui.selectable_label(chosen.as_ref() == Some(record), record.short()).clicked() {
                 *chosen = Some(record.clone());
+                done = Some(Chosen::Record(site.clone()));
             }
         }
     });
-    wants_new
+    done
 }
 
 /// A token or a key that is not in KeyKnock yet.
@@ -40,6 +51,7 @@ pub(crate) struct NewSecret {
     from: String,
     name: String,
     about: String,
+    site: String,
     value: Zeroizing<String>,
 }
 
@@ -82,9 +94,9 @@ impl OutsideForm {
     }
 
     /// What has to be added to KeyKnock first.
-    fn show(&mut self, ui: &mut Ui, records: &[SecretRef]) -> Option<NewSecret> {
+    fn show(&mut self, ui: &mut Ui, records: &[(SecretRef, String)]) -> Option<NewSecret> {
         let mut new = None;
-        let form = |(what, name): (&'static str, &str)| NewSecret { what, from: String::new(), name: name.into(), about: String::new(), value: Zeroizing::default() };
+        let form = |(what, name, site): (&'static str, &str, String)| NewSecret { what, from: String::new(), name: name.into(), about: String::new(), site, value: Zeroizing::default() };
         ui.horizontal(|ui| {
             ui.radio_value(&mut self.kind, Kind::Telegram, "Telegram");
             ui.radio_value(&mut self.kind, Kind::Hsm, "HSM");
@@ -101,17 +113,20 @@ impl OutsideForm {
                 look::hint(ui, "Every line is posted there as JSON. The header can stay empty, or be such as Authorization: Bearer ...");
             }
             Kind::Hsm => {
-                row(ui, "Address", &mut self.server, false);
-                if choose(ui, ACCESS_KEY, &mut self.key, records) {
-                    new = Some((ACCESS_KEY, "hsm-access-key"));
+                // a key that knows its site brings the address along
+                match choose(ui, ACCESS_KEY, &mut self.key, records) {
+                    Some(Chosen::New) => new = Some((ACCESS_KEY, "hsm-access-key", self.server.trim().to_owned())),
+                    Some(Chosen::Record(site)) if !site.is_empty() => self.server = site,
+                    _ => {}
                 }
+                row(ui, "Address", &mut self.server, false);
                 look::hint(ui, "A server of Hierarchical Sensor Monitoring, such as https://hsm.example.com, and an access key of one of its products. The key only has to send data and to add sensors.");
                 look::hint(ui, "It gets four sensors in the folder KeyKnock: \"History\" with every line, \"Changes\" with only the changed secrets, permissions and settings, \"Backup\" with the size of the last backup, red when one failed or none was made for two days, and \"Alive\" every five minutes. Which of them warns you, and where, you set there.");
                 return new.map(form);
             }
             Kind::Telegram => {
-                if choose(ui, BOT_TOKEN, &mut self.token, records) {
-                    new = Some((BOT_TOKEN, "telegram-bot-token"));
+                if let Some(Chosen::New) = choose(ui, BOT_TOKEN, &mut self.token, records) {
+                    new = Some((BOT_TOKEN, "telegram-bot-token", "https://api.telegram.org".into()));
                 }
                 row(ui, "Chat", &mut self.chat, false);
                 look::hint(ui, "1. In Telegram write /newbot to @BotFather: it gives you the token. 2. Open your new bot and press Start. The chat can stay empty: KeyKnock finds yours.");
@@ -181,11 +196,13 @@ impl SettingsWindow {
             ui.horizontal(|ui| look::field(ui, "Name", &mut form.name, WIDTH));
             let record = form.record();
             match record.parse::<SecretRef>() {
-                Ok(_) => look::hint(ui, format!("It is saved as {record}.")),
-                Err(_) => look::problem(ui, "Both are letters, digits, \"-\", \"_\" and \".\", such as acme and hsm-access-key."),
+                Ok(r) if r.place.is_none() => look::hint(ui, format!("It is saved as {record}.")),
+                _ => look::problem(ui, "Both are letters, digits, \"-\", \"_\" and \".\", such as acme and hsm-access-key."),
             }
             ui.horizontal(|ui| look::field(ui, "Description", &mut form.about, WIDTH));
             look::hint(ui, "What it is for, so that you know it later. It can stay empty, and it is no secret.");
+            ui.horizontal(|ui| look::field(ui, "Site", &mut form.site, WIDTH));
+            look::hint(ui, "The address where it is used, such as https://hsm.example.com. KeyKnock fills it in when you choose this record.");
             entered = ui.horizontal(|ui| look::hidden_field(ui, form.what, &mut form.value, WIDTH)).inner.1;
         });
         if pressed == Some(1) {
@@ -198,13 +215,17 @@ impl SettingsWindow {
             self.work.line = (format!("The {} is missing.", form.what.to_lowercase()), true);
             return;
         }
-        let (host, record, about, value, what) = (self.host.clone(), form.record(), form.about.clone(), form.value.clone(), form.what);
+        let (host, record, about, site, value, what) = (self.host.clone(), form.record(), form.about.clone(), form.site.clone(), form.value.clone(), form.what);
         let work = async move {
-            let added = host.add_record(&record, &about, &value).await?;
+            let added = host.add_record(&record, &about, &site, &value).await?;
             Ok((added, host.records_for_outside().await?))
         };
         self.work.start(&self.link, ui, "Saving...", work, move |w, (added, records)| {
             w.go(Page::Outside);
+            let site = records.iter().find(|(record, _)| *record == added).map(|(_, site)| site.clone()).unwrap_or_default();
+            if what == ACCESS_KEY && !site.is_empty() {
+                w.outside_form.server = site;
+            }
             w.records = records;
             w.work.note(format!("Saved in KeyKnock as {}.", added.short()));
             *(if what == ACCESS_KEY { &mut w.outside_form.key } else { &mut w.outside_form.token }) = Some(added);

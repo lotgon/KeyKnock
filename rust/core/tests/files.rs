@@ -304,9 +304,9 @@ fn same_fields(expected: &[(&str, &str)], actual: &KeePassEntry) {
 #[test]
 fn records_become_entries() {
     let two = [("user", "me"), ("password", "p"), ("value", "v"), ("url", "u"), ("Password", "capital"), ("Notes", "n"), ("key", "k")];
-    let entries = ReadableCopy::entries(&BTreeMap::from([("b/x/two".into(), fields(&two)), ("a/one".into(), fields(&[("value", "")]))]), &BTreeMap::from([("a/one".into(), "First <one>".into())]));
+    let entries = ReadableCopy::entries(&BTreeMap::from([("b/x/two".into(), fields(&two)), ("a/one".into(), fields(&[("value", "")]))]), &BTreeMap::from([("a/one".into(), "First <one>".into())]), &BTreeMap::from([("a/one".into(), "https://one.example.com".into()), ("b/x/two".into(), "https://two.example.com".into())]));
     assert_eq!(vec![vec!["a"], vec!["b", "x"]], entries.iter().map(|e| e.groups.iter().map(|g| &**g).collect::<Vec<_>>()).collect::<Vec<_>>());
-    same_fields(&[("Title", "one"), ("Password", ""), ("Notes", "First <one>\n\nKeyKnock: a/one\nPassword: field value")], &entries[0]);
+    same_fields(&[("Title", "one"), ("Password", ""), ("URL", "https://one.example.com"), ("Notes", "First <one>\n\nKeyKnock: a/one\nPassword: field value\nURL: the site of the record")], &entries[0]);
     let notes = "KeyKnock: b/x/two\nUserName: field user\nPassword: field password\nURL: field url";
     let others = [("field Password", "capital"), ("field Notes", "n"), ("key", "k"), ("value", "v"), ("Notes", notes)];
     same_fields(&[&[("Title", "two"), ("UserName", "me"), ("Password", "p"), ("URL", "u")][..], &others].concat(), &entries[1]);
