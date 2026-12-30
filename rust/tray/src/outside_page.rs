@@ -74,7 +74,7 @@ impl OutsideForm {
                 row(ui, "Chat", &mut self.chat, false);
                 look::hint(ui, "1. In Telegram write /newbot to @BotFather: it gives you the token. 2. Open your new bot and press Start. The chat can stay empty: KeyKnock finds yours.");
                 ui.checkbox(&mut self.all, "Every line, also the secrets that programs read");
-                look::hint(ui, "Without it only what you have to look at: refusals, errors, a backup that failed, changed settings and rules.");
+                look::hint(ui, "Without it only what you have to look at: refusals, errors, a backup that failed, permissions that last, changed secrets and settings.");
             }
         }
         row(ui, "Heartbeat", &mut self.heartbeat, false);

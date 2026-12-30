@@ -207,7 +207,8 @@ of the key icon, then **Copy of the history**. A first message has to arrive bef
 No secret value is ever sent. But the place learns the names of your secrets, programs, servers and folders, and what a program says it needs a secret for.
 
 - **Telegram:** write `/newbot` to [@BotFather](https://t.me/BotFather), it gives you the token of a bot. Open your new bot, press Start, and give KeyKnock the token.
-  It writes only about what you have to look at: refusals, errors, a backup that failed, changed settings and rules. With a tick you get every line. A program that steals the token from your computer could delete the messages of the
+  It writes only about what you have to look at: refusals, errors, a backup that failed, permissions that last, changed secrets and settings.
+  With a tick you get every line; without it a read that was allowed leaves no trace in the chat. A program that steals the token from your computer could delete the messages of the
   last two days in the chat, but not the notification you have already seen.
 - **HSM** ([Hierarchical Sensor Monitoring](https://github.com/SoftFx/Hierarchical-Sensor-Monitoring), a server of your own): give KeyKnock its address and an access key of a product that can
   send data and add sensors, but not read. The folder `KeyKnock/<computer>` gets `History` (every line), `Backup` (the size of the last one; an error when one failed or none was made for two days,

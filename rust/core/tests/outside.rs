@@ -278,10 +278,12 @@ async fn a_chat_gets_only_what_needs_a_look() {
     made_up(&host, "acme/read");
     host.history.add(&AccessEvent::new(AccessKind::Denied, "default", "acme/denied")).unwrap();
     made_up(&host, "acme/read");
+    host.history.add(&AccessEvent { always: true, ..AccessEvent::new(AccessKind::Allowed, "default", "acme/for-good") }).unwrap();
+    host.history.add(&AccessEvent::new(AccessKind::Delete, "owner", "acme/gone")).unwrap();
     host.history.add(&AccessEvent::new(AccessKind::BackupFailed, "", "made-up disk is full")).unwrap();
     wait_for(|| place.all().contains("made-up disk is full")).await;
     wait_for(|| !host.outside().unwrap().is_waiting).await;
-    assert!(place.all().contains("DENIED: acme/denied") && !place.all().contains("acme/read"), "{}", place.all());
+    assert!(["DENIED: acme/denied", "acme/for-good", "acme/gone"].iter().all(|line| place.all().contains(line)) && !place.all().contains("acme/read"), "{}", place.all());
     host.stop().await;
 }
 

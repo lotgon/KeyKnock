@@ -399,6 +399,11 @@ fn is_repeated(e: &AccessEvent) -> bool {
     }
 }
 
+/// What happens all day long. Everything that lasts is not among it: a permission, a changed secret.
+fn is_routine(e: &AccessEvent) -> bool {
+    matches!(e.kind, AccessKind::Read | AccessKind::NotFound | AccessKind::Backup)
+}
+
 fn is_loud(e: &AccessEvent) -> bool {
     texts::tone(e.kind) == Tone::Bad || e.kind == AccessKind::Admin
 }
@@ -412,7 +417,7 @@ fn next_message<'a>(place: &Place, lines: &[(&'a AccessEvent, u64)]) -> (usize, 
     let mut message = Message { kind: "history", text: String::new(), event: None, is_loud: false };
     let mut count = 0;
     for (e, _) in lines {
-        if !is_repeated(e) && (*all || is_loud(e)) {
+        if !is_repeated(e) && (*all || !is_routine(e)) {
             let line = cut(&texts::line(e));
             let length = |text: &str| text.encode_utf16().count();
             if !message.text.is_empty() && length(&message.text) + length(&line) > LONGEST_MESSAGE - 200 {
