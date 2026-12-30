@@ -1,6 +1,6 @@
 #![allow(unsafe_code)]
 
-use super::Process;
+use super::{AppIcon, Process};
 use std::ffi::{OsStr, OsString, c_void};
 use std::os::windows::{
     ffi::{OsStrExt, OsStringExt},
@@ -9,11 +9,12 @@ use std::os::windows::{
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
-use std::{collections::HashMap, io, mem, ptr, slice, sync::Mutex, time::SystemTime};
+use std::{collections::HashMap, io, mem, ptr, slice, sync::{Arc, Mutex}, time::SystemTime};
 use windows_sys::{
     Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation},
     Win32::{
         Foundation::{FILETIME, LocalFree},
+        Graphics::Gdi::{BI_RGB, BITMAPINFO, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, HBITMAP, ReleaseDC},
         NetworkManagement::IpHelper::{GetExtendedTcpTable, MIB_TCP_STATE_LISTEN, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_ALL},
         Networking::WinSock::AF_INET,
         Security::{
@@ -31,6 +32,7 @@ use windows_sys::{
                 QueryFullProcessImageNameW,
             },
         },
+        UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, ICONINFO, PrivateExtractIconsW},
     },
 };
 
@@ -233,23 +235,92 @@ pub fn process(pid: u32) -> Option<Process> {
 
 // ---- signatures --------------------------------------------------------------------------------
 
+struct Known {
+    identity: String,
+    icon: Option<Arc<AppIcon>>,
+}
+
+/// By path, size and time: checking a signature reads the whole file.
+type KnownFiles = HashMap<(PathBuf, u64, SystemTime), Known>;
+
+static KNOWN: Mutex<Option<KnownFiles>> = Mutex::new(None);
+
+/// The picture of a program that was seen since KeyKnock started, by its [`identity`]. Only of a signed one: any file can carry
+/// the picture of another program, and the owner believes a picture sooner than a path.
+pub fn app_icon(app: &str) -> Option<Arc<AppIcon>> {
+    let known = KNOWN.lock().unwrap();
+    known.iter().flatten().filter(|(_, file)| file.identity == app).max_by_key(|((_, _, time), _)| *time)?.1.icon.clone()
+}
+
 /// The signer instead of the path where there is one: the path of a program that updates itself changes with every version.
 pub fn identity(path: &Path) -> String {
-    type Known = HashMap<(PathBuf, u64, SystemTime), String>;
-    static KNOWN: Mutex<Option<Known>> = Mutex::new(None); // checking a signature reads the whole file
     let plain = path.display().to_string();
     let Ok((size, time)) = path.metadata().and_then(|m| Ok((m.len(), m.modified()?))) else { return plain };
     let key = (path.to_owned(), size, time);
-    let known = |k: &mut Option<Known>| k.get_or_insert_default().get(&key).cloned();
-    if let Some(identity) = known(&mut KNOWN.lock().unwrap()) {
-        return identity;
+    if let Some(file) = KNOWN.lock().unwrap().get_or_insert_default().get(&key) {
+        return file.identity.clone();
     }
-    let identity = match (signer(path), path.file_name()) {
-        (Some(signer), Some(name)) => format!("{} (signed by {signer})", name.display()),
-        _ => plain,
+    let (identity, icon) = match (signer(path), path.file_name()) {
+        (Some(signer), Some(name)) => (format!("{} (signed by {signer})", name.display()), icon(path).map(Arc::new)),
+        _ => (plain, None),
     };
-    KNOWN.lock().unwrap().get_or_insert_default().insert(key, identity.clone());
+    KNOWN.lock().unwrap().get_or_insert_default().insert(key, Known { identity: identity.clone(), icon });
     identity
+}
+
+/// The first picture in a program file.
+fn icon(path: &Path) -> Option<AppIcon> {
+    const SIDE: i32 = 64; // sharp also on a screen with large points
+    let path = wide(path.as_os_str());
+    // SAFETY: every pointer is to a local variable of the right type, or to `path`, which ends with 0. What Windows makes is given back
+    unsafe {
+        let mut handle = ptr::null_mut();
+        if PrivateExtractIconsW(path.as_ptr(), 0, SIDE, SIDE, &mut handle, ptr::null_mut(), 1, 0) != 1 || handle.is_null() {
+            return None;
+        }
+        let mut parts: ICONINFO = mem::zeroed();
+        let is_known = GetIconInfo(handle, &mut parts) != 0;
+        DestroyIcon(handle);
+        if !is_known {
+            return None;
+        }
+        let color = points(parts.hbmColor, SIDE);
+        let mask = points(parts.hbmMask, SIDE);
+        for part in [parts.hbmColor, parts.hbmMask] {
+            if !part.is_null() {
+                DeleteObject(part);
+            }
+        }
+        let mut rgba = color?;
+        let has_alpha = rgba.as_chunks::<4>().0.iter().any(|point| point[3] != 0);
+        let mask = if has_alpha { None } else { Some(mask?) };
+        for (at, point) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            point.swap(0, 2);
+            if let Some(mask) = &mask {
+                point[3] = if mask[at * 4] == 0 { 255 } else { 0 }; // an old picture: white in the mask is not drawn
+            }
+        }
+        Some(AppIcon { side: SIDE as usize, rgba })
+    }
+}
+
+/// Blue, green, red and alpha of every point, the upper line first.
+fn points(bitmap: HBITMAP, side: i32) -> Option<Vec<u8>> {
+    if bitmap.is_null() {
+        return None;
+    }
+    let mut bytes = vec![0; (side * side * 4) as usize];
+    // SAFETY: `bytes` has room for `side` lines of 32 bits a point, as `info` says
+    unsafe {
+        let mut info: BITMAPINFO = mem::zeroed();
+        info.bmiHeader.biSize = size_of_val(&info.bmiHeader) as u32;
+        (info.bmiHeader.biWidth, info.bmiHeader.biHeight) = (side, -side);
+        (info.bmiHeader.biPlanes, info.bmiHeader.biBitCount, info.bmiHeader.biCompression) = (1, 32, BI_RGB);
+        let screen = GetDC(ptr::null_mut());
+        let lines = GetDIBits(screen, bitmap, 0, side as u32, bytes.as_mut_ptr().cast(), &mut info, DIB_RGB_COLORS);
+        ReleaseDC(ptr::null_mut(), screen);
+        (lines == side).then_some(bytes)
+    }
 }
 
 /// The name in the certificate of a valid Authenticode signature inside the file.

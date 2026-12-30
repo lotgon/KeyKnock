@@ -102,6 +102,7 @@ fn choices<T>(ui: &mut Ui, no: T, picture: Picture, yes: (&str, T), more: Vec<(S
 /// The first line: which program wants what. The fields below tell the rest.
 fn head(ui: &mut Ui, picture: Picture, e: &AccessEvent, wants: &str) {
     ui.horizontal(|ui| {
+        look::app_picture(ui, &e.app);
         picture.show(ui);
         ui.add(egui::Label::new(RichText::new(format!("{} wants to {wants}", texts::head(&e.app).name)).weak()).wrap());
     });

@@ -64,6 +64,7 @@ pub use recovery::RECOVERY_PHRASE;
 pub use servers::{ServerCheck, ServerInfo};
 pub use ssh_agent::old_config as old_ssh_config;
 pub use ssh_servers::{SshKeyView, SshServer};
+pub use system::{AppIcon, app_icon};
 
 /// The messages are for the owner and hold no secret value.
 #[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]

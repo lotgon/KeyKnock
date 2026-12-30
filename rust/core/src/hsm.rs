@@ -54,6 +54,7 @@ impl Hsm {
     pub async fn register(&self) -> Result<()> {
         let sensor = |name, kind: u8, about| json!({ "path": Self::path(name), "sensorType": kind, "description": about });
         self.post("addOrUpdate", sensor("History", STRING, "Every request for a secret and what became of it. No values.")).await?;
+        self.post("addOrUpdate", sensor("Changes", STRING, "What changed: secrets, permissions that last, settings, rules. Each is in History too. No values.")).await?;
         let silent = |minutes: u64, text: &str, is_off: bool| (minutes * TICKS_IN_A_MINUTE, json!({ "status": ERROR, "template": format!("$product: {text} ($path)"), "icon": "\u{23f0}", "isDisabled": is_off }));
         let mut backup = sensor("Backup", DOUBLE, "Size of the last backup. Error: the last try failed, or it is too old.");
         backup["originalUnit"] = BYTES.into();
@@ -64,7 +65,11 @@ impl Hsm {
         self.post("addOrUpdate", alive).await
     }
 
-    pub async fn line(&self, text: &str, time: Time, status: u8) -> Result<()> {
+    /// `is_change`: also in the sensor that holds only such lines, where they are not lost among the reads.
+    pub async fn line(&self, text: &str, time: Time, status: u8, is_change: bool) -> Result<()> {
+        if is_change {
+            self.value("string", "Changes", text.into(), time, status, "").await?;
+        }
         self.value("string", "History", text.into(), time, status, "").await
     }
 
@@ -82,7 +87,13 @@ impl Hsm {
         let is_bad = backup.error.is_some() || stays_old;
         // of a good one its own time: a start of KeyKnock is no new backup
         let time = if is_bad { now } else { backup.last.unwrap_or(now) };
-        let comment = [Some(backup.text(now)), backup.error.as_deref().map(one_line)].into_iter().flatten().collect::<Vec<_>>().join(". ");
+        // with the date: it is still there tomorrow, when "today" is wrong
+        let mut comment = backup.last.map_or("No backup yet".into(), |last| format!("Last backup: {}", last.format("%Y-%m-%d %H:%M")));
+        if let Some(error) = &backup.error {
+            comment += &format!(", then FAILED: {}", one_line(error));
+        } else if stays_old {
+            comment += ", too OLD";
+        }
         self.value("double", "Backup", size.into(), time, if is_bad { ERROR } else { OK }, &comment).await
     }
 }

@@ -188,10 +188,17 @@ mod tests {
     #[test]
     fn a_signed_program_is_known_by_its_signer_and_a_changed_file_by_its_path() {
         // any program with a signature inside the file: those of Windows have theirs in a catalogue
-        let signed = [r"C:\Program Files\Git\cmd\git.exe", r"C:\Program Files\dotnet\dotnet.exe", r"C:\Program Files\PowerShell\7\pwsh.exe"];
-        let signed = signed.iter().map(Path::new).find(|p| p.exists()).expect("no signed program to test with");
+        let signed_ones = [r"C:\Program Files\Git\cmd\git.exe", r"C:\Program Files\dotnet\dotnet.exe", r"C:\Program Files\PowerShell\7\pwsh.exe"];
+        let signed = signed_ones.iter().map(Path::new).find(|p| p.exists()).expect("no signed program to test with");
         let identity = system::identity(signed);
         assert!(identity.starts_with(&format!("{} (signed by ", signed.file_name().unwrap().display())), "{identity}");
+        // git.exe has no picture
+        if let Some(signed) = signed_ones.iter().map(Path::new).skip(1).find(|p| p.exists()) {
+            let icon = system::app_icon(&system::identity(signed)).expect("it has a picture");
+            assert_eq!(icon.side * icon.side * 4, icon.rgba.len());
+            let alpha = |wanted: u8| icon.rgba.as_chunks::<4>().0.iter().any(|point| point[3] == wanted);
+            assert!(alpha(0) && alpha(255), "a picture on nothing");
+        }
         let folder = tempfile::tempdir().unwrap();
         let copy = folder.path().join("copy.exe");
         let mut bytes = std::fs::read(signed).unwrap();
@@ -199,5 +206,6 @@ mod tests {
         bytes[middle] ^= 1;
         std::fs::write(&copy, bytes).unwrap();
         assert_eq!(copy.display().to_string(), system::identity(&copy));
+        assert_eq!(None, system::app_icon(&copy.display().to_string())); // it could be anybody's
     }
 }
