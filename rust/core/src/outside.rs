@@ -581,6 +581,7 @@ impl Host {
         let _sending = self.outgoing.sending.lock().await;
         self.data.delete_secret(TARGET)?;
         self.outgoing.set(None, None);
+        *self.outgoing.value.lock().await = None;
         self.ui.state_changed();
         Ok(arrived)
     }

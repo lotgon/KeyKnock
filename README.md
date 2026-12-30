@@ -204,7 +204,7 @@ ssh deploy@web.example.com                           # KeyKnock asks: log in to 
 Who gets into your computer can delete the history there. So KeyKnock can send every new line of it to another place at once. Open **Settings...** in the menu
 of the key icon, then **Copy of the history**. A first message has to arrive before anything is switched on.
 
-The token of the bot or the access key of HSM can stay in a record of KeyKnock: choose the record there. When you change it later, KeyKnock takes the new one.
+The token of the bot or the access key of HSM is a record of KeyKnock like every other secret: choose it there, or add it on the same page with **Add a new one...**. When you change it later, KeyKnock takes the new one.
 
 No secret value is ever sent. But the place learns the names of your secrets, programs, servers and folders, and what a program says it needs a secret for.
 

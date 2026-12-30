@@ -7,7 +7,7 @@ use crate::{look, system, windows::Window};
 use chrono::{DateTime, FixedOffset, Local};
 use eframe::egui::{self, Panel, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
-use crate::outside_page::OutsideForm;
+use crate::outside_page::{NewSecret, OutsideForm};
 use crate::servers_page::ServerForm;
 use keyknock_core::{DataFolder, Host, Permission, SecretRef, ServerInfo, Settings, log};
 use std::path::{Path, PathBuf};
@@ -45,6 +45,8 @@ pub(crate) enum Doing {
     Server(Box<ServerForm>),
     /// Asks once more before this one is removed.
     RemoveServer(String),
+    /// A token or a key for the copy of the history.
+    NewSecret(NewSecret),
 }
 
 impl Drop for Doing {
@@ -450,6 +452,7 @@ impl Window for SettingsWindow {
             (Doing::Password(_), _) => self.password(ui),
             (Doing::Server(_), _) => self.server_form(ui),
             (Doing::RemoveServer(_), _) => self.remove_server(ui),
+            (Doing::NewSecret(_), _) => self.new_secret(ui),
             (_, Page::General) => self.general(ui),
             (_, Page::Backups) => self.backups(ui),
             (_, Page::Phrase) => self.phrase(ui),

@@ -1,12 +1,14 @@
 //! The page "Copy of the history" of the settings: where it goes outside this computer.
 
 use crate::look;
-use crate::settings::SettingsWindow;
+use crate::settings::{Doing, Page, SettingsWindow};
 use eframe::egui::Ui;
 use keyknock_core::{Failure, Outside, OutsidePlace, SecretRef};
 use zeroize::Zeroizing;
 
 const WIDTH: f32 = 330.0;
+const BOT_TOKEN: &str = "Bot token";
+const ACCESS_KEY: &str = "Access key";
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Kind {
@@ -16,40 +18,35 @@ enum Kind {
     Web,
 }
 
-/// A token or a key: out of a record of KeyKnock, or typed.
-#[derive(Default)]
-struct Hidden {
-    record: Option<SecretRef>,
-    is_typed: bool,
-    text: Zeroizing<String>,
+/// A list of the records a token or a key can come from. `true`: a new one is wanted.
+fn choose(ui: &mut Ui, name: &str, chosen: &mut Option<SecretRef>, records: &[SecretRef]) -> bool {
+    let mut wants_new = false;
+    look::list(ui, name, &chosen.as_ref().map_or("Choose a record of KeyKnock".into(), SecretRef::short), WIDTH, |ui| {
+        wants_new = ui.selectable_label(false, "Add a new one...").clicked();
+        ui.separator();
+        for record in records {
+            if ui.selectable_label(chosen.as_ref() == Some(record), record.short()).clicked() {
+                *chosen = Some(record.clone());
+            }
+        }
+    });
+    wants_new
 }
 
-impl Hidden {
-    /// Itself, or the name of its record.
-    fn value(&self) -> Zeroizing<String> {
-        match &self.record {
-            Some(record) => Zeroizing::new(record.to_string()),
-            None if self.is_typed => self.text.clone(),
-            None => Zeroizing::default(),
-        }
-    }
+/// A token or a key that is not in KeyKnock yet.
+pub(crate) struct NewSecret {
+    /// "Bot token" or "Access key".
+    what: &'static str,
+    from: String,
+    name: String,
+    about: String,
+    value: Zeroizing<String>,
+}
 
-    fn show(&mut self, ui: &mut Ui, name: &str, records: &[SecretRef]) {
-        const TYPED: &str = "Type it here";
-        let chosen = self.record.as_ref().map_or_else(|| if self.is_typed { TYPED.into() } else { "Choose a record of KeyKnock".into() }, SecretRef::short);
-        look::list(ui, name, &chosen, WIDTH, |ui| {
-            for record in records {
-                if ui.selectable_label(self.record.as_ref() == Some(record), record.short()).clicked() {
-                    *self = Hidden { record: Some(record.clone()), ..Hidden::default() };
-                }
-            }
-            if ui.selectable_label(self.is_typed, TYPED).clicked() {
-                (self.record, self.is_typed) = (None, true);
-            }
-        });
-        if self.is_typed {
-            ui.horizontal(|ui| look::hidden_field(ui, "Value", &mut self.text, WIDTH));
-        }
+impl NewSecret {
+    fn record(&self) -> String {
+        let (from, name) = (self.from.trim(), self.name.trim());
+        if from.is_empty() { name.into() } else { format!("{from}/{name}") }
     }
 }
 
@@ -57,12 +54,12 @@ impl Hidden {
 #[derive(Default)]
 pub struct OutsideForm {
     kind: Kind,
-    token: Hidden,
+    token: Option<SecretRef>,
     chat: String,
     /// Every line to Telegram.
     all: bool,
     server: String,
-    key: Hidden,
+    key: Option<SecretRef>,
     /// It can hold a secret, but the owner has to see whether it is right.
     address: Zeroizing<String>,
     header: Zeroizing<String>,
@@ -71,9 +68,10 @@ pub struct OutsideForm {
 
 impl OutsideForm {
     fn place(&self) -> OutsidePlace {
+        let name = |record: &Option<SecretRef>| record.as_ref().map_or(String::new(), SecretRef::to_string);
         match self.kind {
-            Kind::Telegram => OutsidePlace::telegram(&self.token.value(), &self.chat, self.all),
-            Kind::Hsm => OutsidePlace::hsm(&self.server, &self.key.value()),
+            Kind::Telegram => OutsidePlace::telegram(&name(&self.token), &self.chat, self.all),
+            Kind::Hsm => OutsidePlace::hsm(&self.server, &name(&self.key)),
             Kind::Web => OutsidePlace::web(&self.address, &self.header),
         }
     }
@@ -83,7 +81,10 @@ impl OutsideForm {
         if self.kind == Kind::Hsm { Zeroizing::default() } else { self.heartbeat.clone() }
     }
 
-    fn show(&mut self, ui: &mut Ui, records: &[SecretRef]) {
+    /// What has to be added to KeyKnock first.
+    fn show(&mut self, ui: &mut Ui, records: &[SecretRef]) -> Option<NewSecret> {
+        let mut new = None;
+        let form = |(what, name): (&'static str, &str)| NewSecret { what, from: String::new(), name: name.into(), about: String::new(), value: Zeroizing::default() };
         ui.horizontal(|ui| {
             ui.radio_value(&mut self.kind, Kind::Telegram, "Telegram");
             ui.radio_value(&mut self.kind, Kind::Hsm, "HSM");
@@ -101,13 +102,17 @@ impl OutsideForm {
             }
             Kind::Hsm => {
                 row(ui, "Address", &mut self.server, false);
-                self.key.show(ui, "Access key", records);
+                if choose(ui, ACCESS_KEY, &mut self.key, records) {
+                    new = Some((ACCESS_KEY, "hsm-access-key"));
+                }
                 look::hint(ui, "A server of Hierarchical Sensor Monitoring, such as https://hsm.example.com, and an access key of one of its products. The key only has to send data and to add sensors.");
                 look::hint(ui, "It gets four sensors in the folder KeyKnock: \"History\" with every line, \"Changes\" with only the changed secrets, permissions and settings, \"Backup\" with the size of the last backup, red when one failed or none was made for two days, and \"Alive\" every five minutes. Which of them warns you, and where, you set there.");
-                return;
+                return new.map(form);
             }
             Kind::Telegram => {
-                self.token.show(ui, "Bot token", records);
+                if choose(ui, BOT_TOKEN, &mut self.token, records) {
+                    new = Some((BOT_TOKEN, "telegram-bot-token"));
+                }
                 row(ui, "Chat", &mut self.chat, false);
                 look::hint(ui, "1. In Telegram write /newbot to @BotFather: it gives you the token. 2. Open your new bot and press Start. The chat can stay empty: KeyKnock finds yours.");
                 ui.checkbox(&mut self.all, "Every line, also the secrets that programs read");
@@ -120,6 +125,7 @@ impl OutsideForm {
         } else {
             "Can stay empty. An address that KeyKnock asks for every five minutes, from a service that warns you when that stops: KeyKnock can not tell you itself that it does not run any more."
         });
+        new.map(form)
     }
 }
 
@@ -161,23 +167,72 @@ impl SettingsWindow {
         self.work.start(&self.link, ui, "", async move { host.records_for_outside().await }, |w, records| w.records = records);
     }
 
+    /// Saves a token or a key in the store, and goes on with it.
+    pub(crate) fn new_secret(&mut self, ui: &mut Ui) {
+        let working = self.work.is_running();
+        let pressed = look::bottom(ui, &self.work.line, working, &["Save", "Cancel"]);
+        let Doing::NewSecret(form) = &mut self.doing else { return };
+        let mut entered = false;
+        look::page(ui, &format!("Add to KeyKnock: {}", form.what.to_lowercase()), working, |ui| {
+            ui.label("It is saved in KeyKnock like every other secret, encrypted and in the backups. These settings keep only its name.");
+            ui.add_space(4.0);
+            ui.horizontal(|ui| look::field(ui, "From", &mut form.from, WIDTH));
+            look::hint(ui, "The company or person it belongs to, such as acme. It can stay empty.");
+            ui.horizontal(|ui| look::field(ui, "Name", &mut form.name, WIDTH));
+            let record = form.record();
+            match record.parse::<SecretRef>() {
+                Ok(_) => look::hint(ui, format!("It is saved as {record}.")),
+                Err(_) => look::problem(ui, "Both are letters, digits, \"-\", \"_\" and \".\", such as acme and hsm-access-key."),
+            }
+            ui.horizontal(|ui| look::field(ui, "Description", &mut form.about, WIDTH));
+            look::hint(ui, "What it is for, so that you know it later. It can stay empty, and it is no secret.");
+            entered = ui.horizontal(|ui| look::hidden_field(ui, form.what, &mut form.value, WIDTH)).inner.1;
+        });
+        if pressed == Some(1) {
+            return self.go(Page::Outside);
+        }
+        if pressed != Some(0) && !entered {
+            return;
+        }
+        if form.value.trim().is_empty() {
+            self.work.line = (format!("The {} is missing.", form.what.to_lowercase()), true);
+            return;
+        }
+        let (host, record, about, value, what) = (self.host.clone(), form.record(), form.about.clone(), form.value.clone(), form.what);
+        let work = async move {
+            let added = host.add_record(&record, &about, &value).await?;
+            Ok((added, host.records_for_outside().await?))
+        };
+        self.work.start(&self.link, ui, "Saving...", work, move |w, (added, records)| {
+            w.go(Page::Outside);
+            w.records = records;
+            w.work.note(format!("Saved in KeyKnock as {}.", added.short()));
+            *(if what == ACCESS_KEY { &mut w.outside_form.key } else { &mut w.outside_form.token }) = Some(added);
+        });
+    }
+
     pub(crate) fn outside(&mut self, ui: &mut Ui) {
         let outside = self.host.outside();
         let working = self.work.is_running();
         let buttons: &[&str] = if outside.is_some() { &[] } else { &["Send a test and switch on"] };
         let mut pressed = look::bottom(ui, &self.work.line, working, buttons).is_some();
+        let mut new = None;
         look::page(ui, "Copy of the history", working, |ui| {
             ui.label("New lines of the history also go to a place outside this computer. Who gets hold of a password here can delete the traces here, but not there.");
             look::hint(ui, "No secret value is ever sent. But that place learns the names of your secrets, programs, servers and folders, and what a program says it needs them for.");
             ui.add_space(6.0);
             match &outside {
                 Some(outside) => pressed = state(ui, outside),
-                None => self.outside_form.show(ui, &self.records),
+                None => new = self.outside_form.show(ui, &self.records),
             }
             if outside.is_none() && self.outside_form.kind == Kind::Telegram {
                 look::hint(ui, "Your phone has the message at once. But a program that steals the token from this computer could delete messages of the bot in the chat for two days. A web address that only takes lines is stronger.");
             }
         });
+        if let Some(new) = new {
+            (self.doing, self.work.line) = (Doing::NewSecret(new), Default::default());
+            return;
+        }
         if !pressed {
             return;
         }
