@@ -1,6 +1,7 @@
 //! What the windows say about programs and events.
 
-use keyknock_core::{AccessEvent, AccessKind, RECOVERY_PHRASE, Signs};
+use crate::{AccessEvent, AccessKind, RECOVERY_PHRASE, Signs};
+use crate::gate::TRAY_USER;
 use std::path::Path;
 
 pub fn kind(e: &AccessEvent) -> String {
@@ -45,6 +46,29 @@ pub fn kind(e: &AccessEvent) -> String {
         AccessKind::Failed => "FAILED, nothing from the server",
     }
     .into()
+}
+
+/// A line of the history for somebody who is not at this computer.
+pub fn line(e: &AccessEvent) -> String {
+    let time = e.time.with_timezone(&chrono::Local);
+    let mut text = format!("{} {}: {}", time.format("%Y-%m-%d %H:%M:%S"), kind(e), subject(e));
+    if let Some(user) = login_as(e) {
+        text += &format!(", user {user}");
+    }
+    if let Some(key) = ssh_key(e) {
+        text += &format!(", key {key}");
+    }
+    // what KeyKnock does by itself comes from no program
+    if !(e.who == TRAY_USER && e.app.is_empty()) {
+        text += &format!(" | {}", if e.app.is_empty() { "unknown program" } else { &e.app });
+    }
+    if !e.folder.is_empty() {
+        text += &format!(" | says it works in {}", folder_name(e));
+    }
+    if !e.why.is_empty() {
+        text += &format!(" | says why: {}", e.why);
+    }
+    text
 }
 
 /// What a line is about: the server of a login, the record, or the account when there is none. An SSH key is never in it, see [`ssh_key`].

@@ -7,6 +7,7 @@ use crate::{look, system, windows::Window};
 use chrono::{DateTime, FixedOffset, Local};
 use eframe::egui::{self, Panel, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
+use crate::outside_page::OutsideForm;
 use crate::servers_page::ServerForm;
 use keyknock_core::{DataFolder, Host, Permission, ServerInfo, Settings, log};
 use std::path::{Path, PathBuf};
@@ -20,10 +21,17 @@ pub enum Page {
     Phrase,
     Permissions,
     Servers,
+    Outside,
 }
 
-const PAGES: [(Page, &str); 5] =
-    [(Page::General, "General"), (Page::Backups, "Backups"), (Page::Phrase, "Recovery phrase"), (Page::Permissions, "Permissions"), (Page::Servers, "Servers")];
+const PAGES: [(Page, &str); 6] = [
+    (Page::General, "General"),
+    (Page::Backups, "Backups"),
+    (Page::Outside, "Copy of the history"),
+    (Page::Phrase, "Recovery phrase"),
+    (Page::Permissions, "Permissions"),
+    (Page::Servers, "Servers"),
+];
 
 /// What a page is in the middle of.
 pub(crate) enum Doing {
@@ -75,6 +83,7 @@ pub struct SettingsWindow {
     /// How many secrets were changed since the last backup, and for which backup and length of the history it was counted.
     changed: ((Option<DateTime<FixedOffset>>, u64), usize),
     chosen: Vec<Permission>,
+    pub(crate) outside_form: OutsideForm,
     /// `None`: not read yet, or it failed.
     pub(crate) servers: Option<Vec<Result<ServerInfo, String>>>,
     /// See [`Settings::default_place`].
@@ -95,6 +104,7 @@ impl SettingsWindow {
             folder: backup.as_ref().map(|b| b.folder.display().to_string()).unwrap_or_default(),
             changed: Default::default(),
             chosen: vec![],
+            outside_form: OutsideForm::default(),
             servers: None,
             default_place: String::new(),
             work: Work::default(),
@@ -409,7 +419,7 @@ impl Window for SettingsWindow {
                 self.doing = Doing::Password(String::new());
             }
         }
-        let needs_owner = self.backups_need_owner();
+        let needs_owner = [(Page::Backups, self.backups_need_owner()), (Page::Outside, self.host.outside().is_some_and(|o| o.problem().is_some()))];
         let mut chosen = wanted.is_some();
         let list = egui::Frame::new().fill(ui.visuals().extreme_bg_color).inner_margin(10);
         Panel::left("pages").exact_size(180.0).resizable(false).frame(list).show(ui, |ui| {
@@ -417,7 +427,7 @@ impl Window for SettingsWindow {
             ui.add_enabled_ui(!working, |ui| ui.with_layout(list, |ui| {
                 for (page, name) in PAGES {
                     let text = if page == self.page { look::bold(name) } else { RichText::new(name) };
-                    let text = if page == Page::Backups && needs_owner { text.color(look::color(ui, Tone::Bad)) } else { text };
+                    let text = if needs_owner.contains(&(page, true)) { text.color(look::color(ui, Tone::Bad)) } else { text };
                     let entry = ui.add(egui::Button::selectable(page == self.page, text).min_size(egui::vec2(0.0, 36.0)));
                     if entry.clicked() {
                         self.go(page);
@@ -439,6 +449,7 @@ impl Window for SettingsWindow {
             (_, Page::Phrase) => self.phrase(ui),
             (_, Page::Permissions) => self.permissions(ui),
             (_, Page::Servers) => self.servers(ui),
+            (_, Page::Outside) => self.outside(ui),
         }
         true
     }

@@ -207,6 +207,22 @@ The page "Backups" of the settings: a folder.
   replaces it, a restore on another computer does not bring it back. When only this copy fails, the backup itself counts, and the icon turns orange.
 - **Restore** (`kk restore`, or the button in the setup window): only where there is no store, or a lost one (see `is_lost`): what is left of it goes into `lost-<time>/` and comes back when the restore fails, the history stays; takes the phrase (also typed with a keyboard that is switched to Russian or Ukrainian), and the same ports as before. `kk restore` refuses while KeyKnock runs.
 
+## A copy of the history outside the computer (`outside.rs`, issue 6)
+
+Off until the owner switches it on, on the page "Copy of the history" of the settings. One place: a chat of a Telegram bot, or a web address that gets JSON.
+
+- **The history is the queue.** `outside.json` holds how far `history.jsonl` was sent (a position in the file, and the time of the last line). `Host::record` wakes the sender, which never holds up a read.
+  So lines survive a dead network and an end of KeyKnock, arrive in order, and one can come twice (sent, and killed before the note).
+- **A shorter history** than what was sent, or a missing `outside.json`: an `alert`, then the file is read from its beginning, without the lines up to the last time that was sent (without the note: only those of the last 7 days). A history that was cut and is already longer again is not noticed.
+- Nothing is saved before a first message arrived (`switch_on_outside`). Switching off writes a line and tries for 15 seconds to send it; the page says when it did not get there.
+- **Telegram:** lines are put together into one message, at most one in three seconds; `Ask` and an answer that a read follows are left out (`is_repeated`). With sound only what is `Tone::Bad` or `Admin`.
+  An empty chat is found with `getUpdates`, only when exactly one has written to the bot. The bot can delete its messages for 48 hours, so can a thief of the token: the page says so.
+- **Heartbeat** every 5 minutes: a GET to an address of its own, or a POST to the web address. The same loop warns once a day when a backup stays too old (`OldBackup`): after days with the computer off KeyKnock makes one within a minute, and that is no alarm.
+- A failure is tried again after 2 seconds, then ever later, up to 5 minutes. After 3 minutes (`PATIENCE`) the icon turns orange. A place that refuses a line gets the same line again: nothing is left out silently.
+- Every text is cut at 1000 letters (`cut`): a program chooses the name it asks for, and a line that the place refuses as too long would stop the copy for good.
+- https only, except to 127.0.0.1. No redirects. The address can be a secret, so windows, history and errors show only its host.
+- A program of the owner's account can read `outside.bin`, or end KeyKnock. The heartbeat makes the second visible.
+
 ## Data folder
 
 `%USERPROFILE%\.keyknock`, or the folder in `KEYKNOCK_DATA`. Access rights: the user,
@@ -219,6 +235,7 @@ Administrators, SYSTEM.
 | `clients.json` | client name → list of records it may read (`default` → `*`) |
 | `keys\lock.bin`, `keys\tray.bin`, `keys\client-<name>.bin`, `keys\open.bin` | the locks of the store (see above), password of the tray user, password of each client; encrypted with DPAPI for the Windows user. `door.bin`: the key of the door, new at every start |
 | `backup.json` | backup folder, last backup, last check, last error. No key |
+| `keys\outside.bin`, `outside.json` | where the copy of the history goes (token, address, header; under DPAPI); how far it was sent. Not in a backup |
 | `history.jsonl` | one JSON line per event: Time, Kind, Who (account), Secret (the record), App and Chain (seen by KeyKnock), Program, Why, Folder (what the client says), RequestId, Until, Always, Signs (an SSH signature: user, fingerprint and names of the server, or what a file is for). Never a value. Lines before 2026-12-23 have no App: their Program may be either |
 | `ssh/agent.sock`, `ssh/git<U+F07C>bash.conf` | the way in for the ssh of Git Bash, new at every start; the settings that lead it there |
 | `openbao.hcl`, the raft data folder, `openbao-server.log` | OpenBao's own files. The config has no keys in it. When `vault.db` is gone from a store that was set up (`DataFolder::is_lost`), KeyKnock does not start OpenBao, which would begin an empty store, and offers the restore |
@@ -280,6 +297,8 @@ A copy with `unins000.exe` beside it is an installed one: it starts with Windows
 | `recovery.rs` | gives up the owner password, a new phrase, the link to the OpenBao page |
 | `backup_file.rs`, `backups.rs` | the backup file; schedule, writing, check, thinning out, restore |
 | `readable_copy.rs`, `keepass_file.rs` | which record becomes which KeePass entry; writes a KeePass file (KDBX 4.0), and reads its own back as a check |
+| `outside.rs` | the copy of the history in Telegram or at a web address, heartbeat, alerts |
+| `texts.rs` | words for programs and events, for the windows and for the copy outside |
 | `overview.rs` | the records with what the history knows about each, for the secrets window; no values |
 | `ssh_servers.rs` | which servers each SSH key is for, from `~/.ssh/config` and the history |
 | `access_event.rs`, `history.rs`, `log.rs` | audit record → `AccessEvent` and its `AccessKind`; `history.jsonl`; `keyknock.log` |
@@ -289,8 +308,8 @@ A copy with `unins000.exe` beside it is an installed one: it starts with Windows
 | **`rust/tray/src/`** | the program `KeyKnock.exe` |
 | `main.rs`, `windows.rs`, `link.rs` | the program and its menu; the open windows; the way between windows and background |
 | `question.rs`, `corner.rs`, `details.rs`, `history.rs`, `secrets.rs`, `ssh_window.rs` | the questions (`Ask`, `AskChange`, `AskToken`); the corner window; all about one line of it; the history; the list of secrets; the SSH keys |
-| `setup.rs`, `settings.rs`, `servers_page.rs`, `phrase_pages.rs` | the first setup and a store that does not open; the settings and their pages |
-| `quiet.rs`, `system.rs`, `icon.rs`, `look.rs`, `texts.rs` | do not disturb; calls of the desktop (autostart, taskbar, full screen); the icon; the look; words for programs and events |
+| `setup.rs`, `settings.rs`, `servers_page.rs`, `outside_page.rs`, `phrase_pages.rs` | the first setup and a store that does not open; the settings and their pages |
+| `quiet.rs`, `system.rs`, `icon.rs`, `look.rs` | do not disturb; calls of the desktop (autostart, taskbar, full screen); the icon; the look |
 | `rust/*/tests`, `rust/tray/src/tests.rs` | tests; those that need a real OpenBao use `KEYKNOCK_BAO` |
 
 ## `kk` commands
