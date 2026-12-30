@@ -349,7 +349,7 @@ impl Place {
             }
             Place::Hsm(hsm) => {
                 let time = message.event.map_or_else(|| Local::now().fixed_offset(), |e| e.time);
-                hsm.line(&message.text, time, if message.kind == "alert" { hsm::ERROR } else { hsm::OK }).await
+                hsm.line(&message.text, time, if message.kind == "alert" { hsm::ERROR } else { hsm::OK }, message.event.is_some_and(is_change)).await
             }
             Place::Web { address, header: text } => {
                 let mut body = json!({ "type": message.kind, "computer": *COMPUTER, "time": Local::now().fixed_offset(), "text": message.text });
@@ -402,6 +402,10 @@ fn is_repeated(e: &AccessEvent) -> bool {
 /// What happens all day long. Everything that lasts is not among it: a permission, a changed secret.
 fn is_routine(e: &AccessEvent) -> bool {
     matches!(e.kind, AccessKind::Read | AccessKind::NotFound | AccessKind::Backup)
+}
+
+fn is_change(e: &AccessEvent) -> bool {
+    matches!(e.kind, AccessKind::Write | AccessKind::Delete | AccessKind::TakenBack | AccessKind::Admin) || e.kind == AccessKind::Allowed && !is_repeated(e)
 }
 
 fn is_loud(e: &AccessEvent) -> bool {

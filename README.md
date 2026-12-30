@@ -211,7 +211,7 @@ No secret value is ever sent. But the place learns the names of your secrets, pr
   With a tick you get every line; without it a read that was allowed leaves no trace in the chat. A program that steals the token from your computer could delete the messages of the
   last two days in the chat, but not the notification you have already seen.
 - **HSM** ([Hierarchical Sensor Monitoring](https://github.com/SoftFx/Hierarchical-Sensor-Monitoring), a server of your own): give KeyKnock its address and an access key of a product that can
-  send data and add sensors, but not read. The folder `KeyKnock/<computer>` gets `History` (every line), `Backup` (the size of the last one; an error when one failed or none was made for two days,
+  send data and add sensors, but not read. The folder `KeyKnock/<computer>` gets `History` (every line), `Changes` (only changed secrets, permissions that last, settings and rules), `Backup` (the size of the last one; an error when one failed or none was made for two days,
   also when KeyKnock does not run) and `Alive` (every five minutes). The rule that warns when `Alive` stops is there, but off: a computer sleeps at night. Whom HSM tells, you set there.
 - **Web address:** KeyKnock posts every line as JSON, with a header of your choice. Let the place only take lines and never delete them: then this is the stronger one.
 

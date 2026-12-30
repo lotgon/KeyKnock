@@ -66,7 +66,7 @@ impl OutsideForm {
                 row(ui, "Address", &mut self.server, false);
                 row(ui, "Access key", &mut self.key, true);
                 look::hint(ui, "A server of Hierarchical Sensor Monitoring, such as https://hsm.example.com, and an access key of one of its products. The key only has to send data and to add sensors.");
-                look::hint(ui, "It gets three sensors in the folder KeyKnock: \"History\" with every line, \"Backup\" with the size of the last backup, red when one failed or none was made for two days, and \"Alive\" every five minutes. Which of them warns you, and where, you set there.");
+                look::hint(ui, "It gets four sensors in the folder KeyKnock: \"History\" with every line, \"Changes\" with only the changed secrets, permissions and settings, \"Backup\" with the size of the last backup, red when one failed or none was made for two days, and \"Alive\" every five minutes. Which of them warns you, and where, you set there.");
                 return;
             }
             Kind::Telegram => {

@@ -313,15 +313,23 @@ async fn hsm_shows_the_history_the_backup_and_that_keyknock_runs() {
         got.iter().filter(|(path, _, body)| is_it(path, body)).map(|(_, _, body)| body.clone()).collect::<Vec<_>>()
     };
     let backup = || sent("double", "Backup").last().map(|b| (b["status"].as_u64().unwrap(), b["value"].as_f64().unwrap(), b["comment"].as_str().unwrap().to_owned()));
-    assert_eq!((1, 1, 1), (sent("addOrUpdate", "History").len(), sent("addOrUpdate", "Backup").len(), sent("addOrUpdate", "Alive").len()));
+    assert_eq!((1, 1, 1, 1), (sent("addOrUpdate", "Changes").len(), sent("addOrUpdate", "History").len(), sent("addOrUpdate", "Backup").len(), sent("addOrUpdate", "Alive").len()));
     wait_for(|| !sent("bool", "Alive").is_empty() && backup().is_some()).await;
     assert_eq!((2, 0.0, "Backups are off".into()), backup().unwrap());
 
     write(&store.page(&host).await, "acme/jira", "fake-value-1").await;
     wait_for(|| sent("string", "History").iter().any(|b| b["value"].as_str().unwrap().contains("acme/jira"))).await;
     let line = sent("string", "History").pop().unwrap();
+    assert_eq!(Some(&line["value"]), sent("string", "Changes").last().map(|b| &b["value"]));
+    let changes = sent("string", "Changes").len();
     let time = chrono::DateTime::parse_from_rfc3339(line["time"].as_str().unwrap()).unwrap();
     assert!((time - host.history.last(1).unwrap()[0].time).abs() < chrono::TimeDelta::seconds(1));
+
+    let program = store.login("default").await;
+    store.owner.say(Answer::Once);
+    assert_eq!("fake-value-1", read(&program, "acme/jira").await);
+    wait_for(|| sent("string", "History").last().unwrap()["value"].as_str().unwrap().contains("read, you allowed it: acme/jira")).await;
+    assert_eq!(changes, sent("string", "Changes").len());
 
     // a backup, and one that fails
     let folder = store.root.join("backups");
