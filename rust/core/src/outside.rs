@@ -4,6 +4,7 @@
 //! answer or KeyKnock does not run, everything arrives in order, and a line can arrive twice.
 
 use crate::gate::TRAY_USER;
+use crate::hsm::{self, Hsm};
 use crate::texts::{self, Tone};
 use crate::{AccessEvent, AccessKind, DataFolder, Error, Host, Result, last_cause, log};
 use chrono::{DateTime, FixedOffset, Local, TimeDelta};
@@ -45,7 +46,11 @@ pub enum Place {
         /// What Telegram calls it.
         #[serde(default)]
         name: String,
+        /// Not only what the owner has to look at.
+        #[serde(default)]
+        all: bool,
     },
+    Hsm(Hsm),
     /// Every line is posted there as JSON.
     Web {
         address: Zeroizing<String>,
@@ -113,6 +118,8 @@ pub(crate) struct Outgoing {
     errors: Mutex<[Option<(Instant, String)>; 2]>,
     /// A new line.
     news: Notify,
+    /// The state of the backups changed.
+    backup_news: Notify,
     /// Another target.
     changed: [Notify; 2],
     /// Held while something is sent or the target changes.
@@ -137,6 +144,10 @@ impl Outgoing {
 
     pub fn has_news(&self) {
         self.news.notify_one();
+    }
+
+    pub fn has_backup_news(&self) {
+        self.backup_news.notify_one();
     }
 
     fn target(&self) -> Option<Target> {
@@ -183,18 +194,18 @@ fn cut_all(value: &mut Value) {
 }
 
 /// The name of this computer: one place can get the lines of several.
-static COMPUTER: LazyLock<String> = LazyLock::new(|| {
+pub(crate) static COMPUTER: LazyLock<String> = LazyLock::new(|| {
     let asked = || std::process::Command::new("hostname").output().ok().map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned());
     std::env::var("COMPUTERNAME").ok().or_else(asked).filter(|name| !name.is_empty()).unwrap_or("this computer".into())
 });
 
-static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
+pub(crate) static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
     // a redirect could take the header elsewhere
     reqwest::Client::builder().redirect(Policy::none()).connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(30)).build().expect("an HTTP client")
 });
 
 /// The status and the body. The address may hold a secret and is in no error.
-async fn send(request: RequestBuilder) -> Result<(u16, String)> {
+pub(crate) async fn send(request: RequestBuilder) -> Result<(u16, String)> {
     let failed = |x: reqwest::Error| Error::Connection(last_cause(&x.without_url()));
     let response = request.send().await.map_err(failed)?;
     let status = response.status().as_u16();
@@ -261,8 +272,12 @@ async fn chats(server: &str, token: &str) -> Result<BTreeMap<String, String>> {
 }
 
 impl Place {
-    pub fn telegram(token: &str, chat: &str) -> Place {
-        Place::Telegram { server: TELEGRAM.into(), token: Zeroizing::new(token.trim().into()), chat: chat.trim().into(), name: String::new() }
+    pub fn telegram(token: &str, chat: &str, all: bool) -> Place {
+        Place::Telegram { server: TELEGRAM.into(), token: Zeroizing::new(token.trim().into()), chat: chat.trim().into(), name: String::new(), all }
+    }
+
+    pub fn hsm(address: &str, key: &str) -> Place {
+        Place::Hsm(Hsm { address: address.trim().into(), key: Zeroizing::new(key.trim().into()) })
     }
 
     pub fn web(address: &str, header: &str) -> Place {
@@ -274,6 +289,7 @@ impl Place {
         match self {
             Place::Telegram { chat, name, .. } if name.is_empty() => format!("Telegram, chat {chat}"),
             Place::Telegram { chat, name, .. } => format!("Telegram, {name} (chat {chat})"),
+            Place::Hsm(hsm) => format!("HSM, {}", site(&hsm.address)),
             Place::Web { address, .. } => site(address),
         }
     }
@@ -286,7 +302,18 @@ impl Place {
                 header(&text)?;
                 Ok(Place::Web { address, header: text })
             }
-            Place::Telegram { server, token, chat, .. } => {
+            Place::Hsm(hsm) => {
+                let url = check_address(&hsm.address)?;
+                if url.path() != "/" || url.query().is_some() || url.fragment().is_some() {
+                    return Err(Error::BadInput("Bad address: only the server and its port, such as https://hsm.example.com.".into()));
+                }
+                if hsm.key.is_empty() {
+                    return Err(Error::BadInput("The access key is missing. HSM shows it on the page of a product.".into()));
+                }
+                hsm.register().await?;
+                Ok(Place::Hsm(hsm))
+            }
+            Place::Telegram { server, token, chat, all, .. } => {
                 // it becomes a part of an address
                 let is_token = token.split_once(':').is_some_and(|(id, key)| !key.is_empty() && !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) && key.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)));
                 if !is_token {
@@ -294,11 +321,11 @@ impl Place {
                 }
                 check_address(&server)?;
                 if !chat.is_empty() {
-                    return Ok(Place::Telegram { server, token, chat, name: String::new() });
+                    return Ok(Place::Telegram { server, token, chat, name: String::new(), all });
                 }
                 let mut chats = chats(&server, &token).await?;
                 match (chats.len(), chats.pop_first()) {
-                    (1, Some((chat, name))) => Ok(Place::Telegram { server, token, chat, name }),
+                    (1, Some((chat, name))) => Ok(Place::Telegram { server, token, chat, name, all }),
                     (_, None) => Err(Error::BadInput("Nobody has written to this bot yet. Open it in Telegram, press Start or write anything, and try again.".into())),
                     (_, Some(first)) => {
                         let all: Vec<_> = [first].into_iter().chain(chats).map(|(chat, name)| format!("{chat} ({name})")).collect();
@@ -319,6 +346,10 @@ impl Place {
                     "link_preview_options": { "is_disabled": true },
                 });
                 telegram(server, token, "sendMessage", body).await.map(drop)
+            }
+            Place::Hsm(hsm) => {
+                let time = message.event.map_or_else(|| Local::now().fixed_offset(), |e| e.time);
+                hsm.line(&message.text, time, if message.kind == "alert" { hsm::ERROR } else { hsm::OK }).await
             }
             Place::Web { address, header: text } => {
                 let mut body = json!({ "type": message.kind, "computer": *COMPUTER, "time": Local::now().fixed_offset(), "text": message.text });
@@ -349,9 +380,13 @@ struct OldBackup {
 }
 
 impl OldBackup {
-    fn needs_warning(&mut self, is_old: bool, now: Instant) -> bool {
+    fn stays(&mut self, is_old: bool, now: Instant) -> bool {
         self.since = if is_old { self.since.or(Some(now)) } else { None };
-        self.since.is_some_and(|since| now - since >= PATIENCE) && self.warned.is_none_or(|last| now - last > Duration::from_secs(24 * 3600))
+        self.since.is_some_and(|since| now - since >= PATIENCE)
+    }
+
+    fn needs_warning(&mut self, is_old: bool, now: Instant) -> bool {
+        self.stays(is_old, now) && self.warned.is_none_or(|last| now - last > Duration::from_secs(24 * 3600))
     }
 }
 
@@ -371,13 +406,13 @@ fn is_loud(e: &AccessEvent) -> bool {
 /// As many of these lines as go into one message, and that message; `None` when there is nothing to say.
 fn next_message<'a>(place: &Place, lines: &[(&'a AccessEvent, u64)]) -> (usize, Option<Message<'a>>) {
     let Some((first, _)) = lines.first() else { return (0, None) };
-    if matches!(place, Place::Web { .. }) {
+    let Place::Telegram { all, .. } = place else {
         return (1, Some(Message { kind: "history", text: cut(&texts::line(first)), event: Some(first), is_loud: is_loud(first) }));
-    }
+    };
     let mut message = Message { kind: "history", text: String::new(), event: None, is_loud: false };
     let mut count = 0;
     for (e, _) in lines {
-        if !is_repeated(e) {
+        if !is_repeated(e) && (*all || is_loud(e)) {
             let line = cut(&texts::line(e));
             let length = |text: &str| text.encode_utf16().count();
             if !message.text.is_empty() && length(&message.text) + length(&line) > LONGEST_MESSAGE - 200 {
@@ -407,7 +442,7 @@ impl Host {
                 place: target.place.title(),
                 heartbeat: match &target.place {
                     _ if !target.heartbeat.is_empty() => Some(site(&target.heartbeat)),
-                    Place::Web { .. } => Some(target.place.title()),
+                    Place::Web { .. } | Place::Hsm(_) => Some(target.place.title()),
                     Place::Telegram { .. } => None,
                 },
                 is_waiting,
@@ -548,23 +583,36 @@ impl Host {
         let out = &self.outgoing;
         let mut retry = FIRST_RETRY;
         let mut old_backup = OldBackup::default();
+        // what HSM knows: the last backup, its error, whether it stays old
+        let mut told = None;
         loop {
             let Some(target) = out.target() else {
                 out.changed[ALIVE].notified().await;
                 continue;
             };
-            let done = async {
+            let mut done = async {
                 match &target.place {
                     _ if !target.heartbeat.is_empty() => expect_success(HTTP.get(&*target.heartbeat)).await,
                     Place::Web { .. } => target.place.send(&Message { kind: "heartbeat", text: format!("KeyKnock {} runs", env!("CARGO_PKG_VERSION")), event: None, is_loud: false }).await,
+                    Place::Hsm(hsm) => hsm.alive(Local::now().fixed_offset()).await,
                     Place::Telegram { .. } => Ok(()),
                 }
             }
             .await;
             // a backup that failed is in the history, one that did not even begin is not
             let now = Local::now().fixed_offset();
-            let old = self.backup().filter(|b| b.error.is_none() && b.is_problem(now));
-            if old_backup.needs_warning(old.is_some(), Instant::now()) && let Some(backup) = old {
+            let backup = self.backup();
+            let is_old = backup.as_ref().is_some_and(|b| b.error.is_none() && b.is_problem(now));
+            if let Place::Hsm(hsm) = &target.place {
+                let is_old = old_backup.stays(is_old, Instant::now());
+                let state = backup.as_ref().map(|b| (b.last, b.error.clone(), is_old));
+                if done.is_ok() && told.as_ref() != Some(&state) {
+                    match hsm.backup(backup.as_ref(), is_old, now).await {
+                        Ok(()) => told = Some(state),
+                        Err(x) => done = Err(x),
+                    }
+                }
+            } else if old_backup.needs_warning(is_old, Instant::now()) && let Some(backup) = backup {
                 match target.place.send(&Message::alert(backup.text(now))).await {
                     Ok(()) => old_backup.warned = Some(Instant::now()),
                     Err(x) => log::error("The warning about the backup could not be sent", &x),
@@ -573,7 +621,8 @@ impl Host {
             let wait = self.note_outside(ALIVE, done.as_ref().copied(), &mut retry);
             tokio::select! {
                 _ = sleep(if done.is_ok() { HEARTBEAT } else { wait }) => {}
-                _ = out.changed[ALIVE].notified() => {}
+                _ = out.backup_news.notified() => {}
+                _ = out.changed[ALIVE].notified() => told = None,
             }
         }
     }

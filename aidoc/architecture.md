@@ -209,14 +209,17 @@ The page "Backups" of the settings: a folder.
 
 ## A copy of the history outside the computer (`outside.rs`, issue 6)
 
-Off until the owner switches it on, on the page "Copy of the history" of the settings. One place: a chat of a Telegram bot, or a web address that gets JSON.
+Off until the owner switches it on, on the page "Copy of the history" of the settings. One place: a chat of a Telegram bot, an HSM server, or a web address that gets JSON.
 
 - **The history is the queue.** `outside.json` holds how far `history.jsonl` was sent (a position in the file, and the time of the last line). `Host::record` wakes the sender, which never holds up a read.
   So lines survive a dead network and an end of KeyKnock, arrive in order, and one can come twice (sent, and killed before the note).
 - **A shorter history** than what was sent, or a missing `outside.json`: an `alert`, then the file is read from its beginning, without the lines up to the last time that was sent (without the note: only those of the last 7 days). A history that was cut and is already longer again is not noticed.
 - Nothing is saved before a first message arrived (`switch_on_outside`). Switching off writes a line and tries for 15 seconds to send it; the page says when it did not get there.
-- **Telegram:** lines are put together into one message, at most one in three seconds; `Ask` and an answer that a read follows are left out (`is_repeated`). With sound only what is `Tone::Bad` or `Admin`.
+- **Telegram:** lines are put together into one message, at most one in three seconds; `Ask` and an answer that a read follows are left out (`is_repeated`). Without `all` (the default, the owner's wish: a chat full of reads is of no use) only what is `Tone::Bad` or `Admin` (`is_loud`); with it that alone has a sound.
   An empty chat is found with `getUpdates`, only when exactly one has written to the bot. The bot can delete its messages for 48 hours, so can a thief of the token: the page says so.
+- **HSM** (`hsm.rs`): three sensors in `KeyKnock/<computer>`. `History` (string) gets every line, always with the status Ok: a line is no state. `Backup` (double, bytes) is sent when the state of the
+  backups changes and when the copy starts, with the time of the backup itself; Error when the last try failed or it stays too old, and a TTL of two days for a KeyKnock that does not run. `Alive` (bool) is the
+  heartbeat; its TTL alert is registered switched off. The sensors are registered only when the copy is switched on, so later changes by the owner there stay. The alert about an old backup is not sent as a line.
 - **Heartbeat** every 5 minutes: a GET to an address of its own, or a POST to the web address. The same loop warns once a day when a backup stays too old (`OldBackup`): after days with the computer off KeyKnock makes one within a minute, and that is no alarm.
 - A failure is tried again after 2 seconds, then ever later, up to 5 minutes. After 3 minutes (`PATIENCE`) the icon turns orange. A place that refuses a line gets the same line again: nothing is left out silently.
 - Every text is cut at 1000 letters (`cut`): a program chooses the name it asks for, and a line that the place refuses as too long would stop the copy for good.
@@ -297,7 +300,7 @@ A copy with `unins000.exe` beside it is an installed one: it starts with Windows
 | `recovery.rs` | gives up the owner password, a new phrase, the link to the OpenBao page |
 | `backup_file.rs`, `backups.rs` | the backup file; schedule, writing, check, thinning out, restore |
 | `readable_copy.rs`, `keepass_file.rs` | which record becomes which KeePass entry; writes a KeePass file (KDBX 4.0), and reads its own back as a check |
-| `outside.rs` | the copy of the history in Telegram or at a web address, heartbeat, alerts |
+| `outside.rs`, `hsm.rs` | the copy of the history in Telegram, in HSM or at a web address, heartbeat, alerts |
 | `texts.rs` | words for programs and events, for the windows and for the copy outside |
 | `overview.rs` | the records with what the history knows about each, for the secrets window; no values |
 | `ssh_servers.rs` | which servers each SSH key is for, from `~/.ssh/config` and the history |

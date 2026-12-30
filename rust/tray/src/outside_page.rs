@@ -8,12 +8,24 @@ use zeroize::Zeroizing;
 
 const WIDTH: f32 = 330.0;
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Kind {
+    #[default]
+    Telegram,
+    Hsm,
+    Web,
+}
+
 /// What the owner types while it is off.
 #[derive(Default)]
 pub struct OutsideForm {
-    to_web: bool,
+    kind: Kind,
     token: Zeroizing<String>,
     chat: String,
+    /// Every line to Telegram.
+    all: bool,
+    server: String,
+    key: Zeroizing<String>,
     /// It can hold a secret, but the owner has to see whether it is right.
     address: Zeroizing<String>,
     header: Zeroizing<String>,
@@ -22,29 +34,51 @@ pub struct OutsideForm {
 
 impl OutsideForm {
     fn place(&self) -> OutsidePlace {
-        if self.to_web { OutsidePlace::web(&self.address, &self.header) } else { OutsidePlace::telegram(&self.token, &self.chat) }
+        match self.kind {
+            Kind::Telegram => OutsidePlace::telegram(&self.token, &self.chat, self.all),
+            Kind::Hsm => OutsidePlace::hsm(&self.server, &self.key),
+            Kind::Web => OutsidePlace::web(&self.address, &self.header),
+        }
+    }
+
+    /// HSM notices the silence itself.
+    fn heartbeat(&self) -> Zeroizing<String> {
+        if self.kind == Kind::Hsm { Zeroizing::default() } else { self.heartbeat.clone() }
     }
 
     fn show(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            ui.radio_value(&mut self.to_web, false, "Telegram");
-            ui.radio_value(&mut self.to_web, true, "Web address");
+            ui.radio_value(&mut self.kind, Kind::Telegram, "Telegram");
+            ui.radio_value(&mut self.kind, Kind::Hsm, "HSM");
+            ui.radio_value(&mut self.kind, Kind::Web, "Web address");
         });
         let row = |ui: &mut Ui, name: &str, text: &mut String, is_hidden: bool| {
             let field = if is_hidden { look::hidden_field } else { look::field };
             ui.horizontal(|ui| field(ui, name, text, WIDTH));
         };
-        if self.to_web {
-            row(ui, "Address", &mut self.address, false);
-            row(ui, "Header", &mut self.header, true);
-            look::hint(ui, "Every line is posted there as JSON. The header can stay empty, or be such as Authorization: Bearer ...");
-        } else {
-            row(ui, "Bot token", &mut self.token, true);
-            row(ui, "Chat", &mut self.chat, false);
-            look::hint(ui, "1. In Telegram write /newbot to @BotFather: it gives you the token. 2. Open your new bot and press Start. The chat can stay empty: KeyKnock finds yours.");
+        match self.kind {
+            Kind::Web => {
+                row(ui, "Address", &mut self.address, false);
+                row(ui, "Header", &mut self.header, true);
+                look::hint(ui, "Every line is posted there as JSON. The header can stay empty, or be such as Authorization: Bearer ...");
+            }
+            Kind::Hsm => {
+                row(ui, "Address", &mut self.server, false);
+                row(ui, "Access key", &mut self.key, true);
+                look::hint(ui, "A server of Hierarchical Sensor Monitoring, such as https://hsm.example.com, and an access key of one of its products. The key only has to send data and to add sensors.");
+                look::hint(ui, "It gets three sensors in the folder KeyKnock: \"History\" with every line, \"Backup\" with the size of the last backup, red when one failed or none was made for two days, and \"Alive\" every five minutes. Which of them warns you, and where, you set there.");
+                return;
+            }
+            Kind::Telegram => {
+                row(ui, "Bot token", &mut self.token, true);
+                row(ui, "Chat", &mut self.chat, false);
+                look::hint(ui, "1. In Telegram write /newbot to @BotFather: it gives you the token. 2. Open your new bot and press Start. The chat can stay empty: KeyKnock finds yours.");
+                ui.checkbox(&mut self.all, "Every line, also the secrets that programs read");
+                look::hint(ui, "Without it only what you have to look at: refusals, errors, a backup that failed, changed settings and rules.");
+            }
         }
         row(ui, "Heartbeat", &mut self.heartbeat, false);
-        look::hint(ui, if self.to_web {
+        look::hint(ui, if self.kind == Kind::Web {
             "Can stay empty: then the address above gets it. Every five minutes KeyKnock says that it runs. Have an alarm made there when that stops."
         } else {
             "Can stay empty. An address that KeyKnock asks for every five minutes, from a service that warns you when that stops: KeyKnock can not tell you itself that it does not run any more."
@@ -88,14 +122,14 @@ impl SettingsWindow {
         let buttons: &[&str] = if outside.is_some() { &[] } else { &["Send a test and switch on"] };
         let mut pressed = look::bottom(ui, &self.work.line, working, buttons).is_some();
         look::page(ui, "Copy of the history", working, |ui| {
-            ui.label("Every new line of the history also goes to a place outside this computer. Who gets hold of a password here can delete the traces here, but not there.");
+            ui.label("New lines of the history also go to a place outside this computer. Who gets hold of a password here can delete the traces here, but not there.");
             look::hint(ui, "No secret value is ever sent. But that place learns the names of your secrets, programs, servers and folders, and what a program says it needs them for.");
             ui.add_space(6.0);
             match &outside {
                 Some(outside) => pressed = state(ui, outside),
                 None => self.outside_form.show(ui),
             }
-            if outside.is_none() && !self.outside_form.to_web {
+            if outside.is_none() && self.outside_form.kind == Kind::Telegram {
                 look::hint(ui, "Your phone has the message at once. But a program that steals the token from this computer could delete messages of the bot in the chat for two days. A web address that only takes lines is stronger.");
             }
         });
@@ -109,7 +143,7 @@ impl SettingsWindow {
                 w.work.note(format!("The history stays on this computer only.{last}"));
             });
         }
-        let (place, heartbeat) = (self.outside_form.place(), self.outside_form.heartbeat.clone());
+        let (place, heartbeat) = (self.outside_form.place(), self.outside_form.heartbeat());
         self.work.start(&self.link, ui, "Sending a test...", async move { host.switch_on_outside(place, &heartbeat).await }, |w, ()| {
             w.outside_form = OutsideForm::default();
             w.work.note("Done. The first message has to be there now: look whether you see it.");

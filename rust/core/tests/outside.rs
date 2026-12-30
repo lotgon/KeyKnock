@@ -15,7 +15,7 @@ struct Place {
     is_down: AtomicBool,
     /// Only the address for the heartbeat.
     is_deaf: AtomicBool,
-    /// The path, the header "Authorization" and the body.
+    /// The path, the header "Authorization" (the one of HSM: "Key") and the body.
     got: Mutex<Vec<(String, String, Value)>>,
     chats: Mutex<Vec<(i64, &'static str)>>,
 }
@@ -32,11 +32,14 @@ async fn take(State(place): State<Arc<Place>>, uri: Uri, headers: HeaderMap, bod
     if path.ends_with("/getUpdates") {
         result = place.chats.lock().unwrap().iter().map(|(id, name)| json!({ "update_id": 1, "message": { "chat": { "id": id, "first_name": name } } })).collect();
     } else {
-        let header = headers.get("authorization").map_or("", |h| h.to_str().unwrap()).to_owned();
+        let header = headers.get("authorization").or(headers.get("key")).map_or("", |h| h.to_str().unwrap()).to_owned();
         place.got.lock().unwrap().push((path.clone(), header, serde_json::from_str(&body).unwrap_or_default()));
     }
     if path.contains("wrong") {
         return (StatusCode::UNAUTHORIZED, json!({ "ok": false, "description": "Unauthorized" }).to_string());
+    }
+    if path.starts_with("/api/sensors/") && headers.get("key").is_none_or(|key| key != "made-up-key") {
+        return (StatusCode::NOT_ACCEPTABLE, "Invalid access key".into());
     }
     (StatusCode::OK, json!({ "ok": true, "result": result }).to_string())
 }
@@ -168,8 +171,8 @@ async fn a_chat_of_telegram_gets_the_lines_together() {
     let store = Store::new(5).await;
     let host = store.start().await;
     let (place, address) = Place::start().await;
-    let bot = |token: &str, chat: &str| match OutsidePlace::telegram(token, chat) {
-        OutsidePlace::Telegram { token, chat, name, .. } => OutsidePlace::Telegram { server: address.clone(), token, chat, name },
+    let bot = |token: &str, chat: &str| match OutsidePlace::telegram(token, chat, true) {
+        OutsidePlace::Telegram { token, chat, name, all, .. } => OutsidePlace::Telegram { server: address.clone(), token, chat, name, all },
         web => web,
     };
     let refused = async |place| host.switch_on_outside(place, "").await.unwrap_err().to_string();
@@ -260,4 +263,78 @@ async fn a_lost_note_or_a_damaged_target_is_not_silent() {
     assert!(!host.switch_off_outside().await.unwrap());
     assert_eq!(None, host.outside());
     host.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_gets_only_what_needs_a_look() {
+    if no_bao() {
+        return;
+    }
+    let store = Store::new(5).await;
+    let host = store.start().await;
+    let (place, address) = Place::start().await;
+    let OutsidePlace::Telegram { token, chat, name, all, .. } = OutsidePlace::telegram("1:made-up", "7", false) else { unreachable!() };
+    host.switch_on_outside(OutsidePlace::Telegram { server: address, token, chat, name, all }, "").await.unwrap();
+    made_up(&host, "acme/read");
+    host.history.add(&AccessEvent::new(AccessKind::Denied, "default", "acme/denied")).unwrap();
+    made_up(&host, "acme/read");
+    host.history.add(&AccessEvent::new(AccessKind::BackupFailed, "", "made-up disk is full")).unwrap();
+    wait_for(|| place.all().contains("made-up disk is full")).await;
+    wait_for(|| !host.outside().unwrap().is_waiting).await;
+    assert!(place.all().contains("DENIED: acme/denied") && !place.all().contains("acme/read"), "{}", place.all());
+    host.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hsm_shows_the_history_the_backup_and_that_keyknock_runs() {
+    if no_bao() {
+        return;
+    }
+    let store = Store::new(5).await;
+    let host = store.start().await;
+    let (place, address) = Place::start().await;
+    for bad in ["http://example.com", "https://example.com/api"] {
+        assert!(matches!(host.switch_on_outside(OutsidePlace::hsm(bad, "made-up-key"), "").await, Err(Error::BadInput(_))), "{bad}");
+    }
+    assert!(matches!(host.switch_on_outside(OutsidePlace::hsm(&address, ""), "").await, Err(Error::BadInput(_))));
+    let error = host.switch_on_outside(OutsidePlace::hsm(&address, "another-key"), "").await.unwrap_err();
+    assert_eq!("HSM says: Invalid access key", error.to_string());
+    assert_eq!(None, host.outside());
+    place.got.lock().unwrap().clear();
+
+    host.switch_on_outside(OutsidePlace::hsm(&format!("{address}/"), "made-up-key"), "").await.unwrap();
+    assert_eq!((format!("HSM, {address}"), Some(format!("HSM, {address}"))), host.outside().map(|o| (o.place, o.heartbeat)).unwrap());
+    // the bodies for this sensor
+    let sent = |method: &str, sensor: &str| {
+        let got = place.got.lock().unwrap();
+        let is_it = |path: &str, body: &Value| path == format!("/api/sensors/{method}") && body["path"].as_str().is_some_and(|p| p.starts_with("KeyKnock/") && p.ends_with(&format!("/{sensor}")));
+        got.iter().filter(|(path, _, body)| is_it(path, body)).map(|(_, _, body)| body.clone()).collect::<Vec<_>>()
+    };
+    let backup = || sent("double", "Backup").last().map(|b| (b["status"].as_u64().unwrap(), b["value"].as_f64().unwrap(), b["comment"].as_str().unwrap().to_owned()));
+    assert_eq!((1, 1, 1), (sent("addOrUpdate", "History").len(), sent("addOrUpdate", "Backup").len(), sent("addOrUpdate", "Alive").len()));
+    wait_for(|| !sent("bool", "Alive").is_empty() && backup().is_some()).await;
+    assert_eq!((2, 0.0, "Backups are off".into()), backup().unwrap());
+
+    write(&store.page(&host).await, "acme/jira", "fake-value-1").await;
+    wait_for(|| sent("string", "History").iter().any(|b| b["value"].as_str().unwrap().contains("acme/jira"))).await;
+    let line = sent("string", "History").pop().unwrap();
+    let time = chrono::DateTime::parse_from_rfc3339(line["time"].as_str().unwrap()).unwrap();
+    assert!((time - host.history.last(1).unwrap()[0].time).abs() < chrono::TimeDelta::seconds(1));
+
+    // a backup, and one that fails
+    let folder = store.root.join("backups");
+    std::fs::create_dir(&folder).unwrap();
+    host.switch_on_backups(&folder).await.unwrap();
+    wait_for(|| backup().unwrap().0 == 1).await;
+    let (_, size, comment) = backup().unwrap();
+    let file = host.backup().unwrap().last_file.unwrap();
+    assert_eq!((std::fs::metadata(&file).unwrap().len() as f64, true), (size, comment.starts_with("Last backup: today")), "{comment}");
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::write(&folder, "in the way").unwrap();
+    host.backup_now(false).await.unwrap_err();
+    wait_for(|| backup().unwrap().0 == 3).await;
+    assert!(backup().unwrap().2.contains("then FAILED. "), "{:?}", backup());
+    host.stop().await;
+    assert!(place.got.lock().unwrap().iter().all(|(_, key, _)| key == "made-up-key"));
+    assert!(!place.all().contains("fake-value"));
 }
