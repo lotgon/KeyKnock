@@ -221,7 +221,7 @@ Off until the owner switches it on, on the page "Copy of the history" of the set
 - A failure is tried again after 2 seconds, then ever later, up to 5 minutes. After 3 minutes (`PATIENCE`) the icon turns orange. A place that refuses a line gets the same line again: nothing is left out silently.
 - Every text is cut at 1000 letters (`cut`): a program chooses the name it asks for, and a line that the place refuses as too long would stop the copy for good.
 - https only, except to 127.0.0.1. No redirects. The address can be a secret, so windows, history and errors show only its host.
-- A program of the owner's account can read `outside.bin`, or end KeyKnock. The heartbeat makes the second visible.
+- **No wall against a program of the owner's account.** It can read `outside.bin`, or end KeyKnock, change `outside.json` or `outside.bin` and start it again: then the copy is silently off. The heartbeat shows only a KeyKnock that stays ended, not a quick restart.
 
 ## Data folder
 
