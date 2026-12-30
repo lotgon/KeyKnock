@@ -599,6 +599,11 @@ async fn the_history_goes_to_another_place() {
     screen.wait_until(|screen| !screen.0.get_by_role(egui::Role::ComboBox).accesskit_node().is_disabled());
     screen.open_list();
     screen.press("Add a new one...");
+    screen.press("Cancel");
+    screen.press("Send a test and switch on");
+    assert!(screen.has("Bot token: choose its record in the list, or add a new one there."));
+    screen.open_list();
+    screen.press("Add a new one...");
     screen.steps();
     screen.press("Save");
     assert!(screen.has("The bot token is missing."));

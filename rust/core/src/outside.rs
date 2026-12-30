@@ -129,7 +129,7 @@ pub(crate) struct Outgoing {
     /// Held while something is sent or the target changes.
     sending: tokio::sync::Mutex<()>,
     /// What was read from the record of the target, so that not every message is a read in the history.
-    value: tokio::sync::Mutex<Option<Zeroizing<String>>>,
+    value: tokio::sync::Mutex<Option<(SecretRef, Zeroizing<String>)>>,
     /// The record has changed since then.
     is_stale: AtomicBool,
 }
@@ -501,11 +501,12 @@ impl Host {
         let Some(hidden) = place.hidden().filter(|text| text.starts_with(SecretRef::SCHEME)) else { return Ok(place) };
         let secret = self.only_here(hidden.parse()?)?;
         let mut value = self.outgoing.value.lock().await;
-        if self.outgoing.is_stale.swap(false, Ordering::SeqCst) || value.is_none() {
+        if self.outgoing.is_stale.swap(false, Ordering::SeqCst) || value.as_ref().is_none_or(|(of, _)| *of != secret) {
             *value = None;
-            *value = Some(self.read_for_outside(&secret).await?);
+            let read = self.read_for_outside(&secret).await?;
+            *value = Some((secret, read));
         }
-        hidden.clone_from(value.as_ref().expect("just read"));
+        hidden.clone_from(&value.as_ref().expect("just read").1);
         drop(value);
         Ok(place)
     }
@@ -674,27 +675,19 @@ impl Host {
         // what HSM knows: the last backup, its error, whether it stays old
         let mut told = None;
         loop {
-            let Some(mut target) = out.target() else {
+            let Some(target) = out.target() else {
                 out.changed[ALIVE].notified().await;
                 continue;
             };
-            target.place = match self.filled(target.place).await {
-                Ok(place) => place,
-                Err(x) => {
-                    let wait = self.note_outside(ALIVE, Err(&x), &mut retry);
-                    tokio::select! {
-                        _ = sleep(wait) => {}
-                        _ = out.changed[ALIVE].notified() => {}
-                    }
-                    continue;
-                }
-            };
+            // KeyKnock runs also when the record with the token is gone, so an address for the heartbeat hears it all the same
+            let place = self.filled(target.place).await;
             let mut done = async {
-                match &target.place {
+                match &place {
                     _ if !target.heartbeat.is_empty() => expect_success(HTTP.get(&*target.heartbeat)).await,
-                    Place::Web { .. } => target.place.send(&Message { kind: "heartbeat", text: format!("KeyKnock {} runs", env!("CARGO_PKG_VERSION")), event: None, is_loud: false }).await,
-                    Place::Hsm(hsm) => hsm.alive(Local::now().fixed_offset()).await,
-                    Place::Telegram { .. } => Ok(()),
+                    Err(x) => Err(Error::State(x.to_string())),
+                    Ok(place @ Place::Web { .. }) => place.send(&Message { kind: "heartbeat", text: format!("KeyKnock {} runs", env!("CARGO_PKG_VERSION")), event: None, is_loud: false }).await,
+                    Ok(Place::Hsm(hsm)) => hsm.alive(Local::now().fixed_offset()).await,
+                    Ok(Place::Telegram { .. }) => Ok(()),
                 }
             }
             .await;
@@ -702,7 +695,7 @@ impl Host {
             let now = Local::now().fixed_offset();
             let backup = self.backup();
             let is_old = backup.as_ref().is_some_and(|b| b.error.is_none() && b.is_problem(now));
-            if let Place::Hsm(hsm) = &target.place {
+            if let Ok(Place::Hsm(hsm)) = &place {
                 let is_old = old_backup.stays(is_old, Instant::now());
                 let state = backup.as_ref().map(|b| (b.last, b.error.clone(), is_old));
                 if done.is_ok() && told.as_ref() != Some(&state) {
@@ -711,8 +704,8 @@ impl Host {
                         Err(x) => done = Err(x),
                     }
                 }
-            } else if old_backup.needs_warning(is_old, Instant::now()) && let Some(backup) = backup {
-                match target.place.send(&Message::alert(backup.text(now))).await {
+            } else if old_backup.needs_warning(is_old, Instant::now()) && let (Some(backup), Ok(place)) = (backup, &place) {
+                match place.send(&Message::alert(backup.text(now))).await {
                     Ok(()) => old_backup.warned = Some(Instant::now()),
                     Err(x) => log::error("The warning about the backup could not be sent", &x),
                 }
@@ -720,7 +713,7 @@ impl Host {
             let wait = self.note_outside(ALIVE, done.as_ref().copied(), &mut retry);
             tokio::select! {
                 _ = sleep(if done.is_ok() { HEARTBEAT } else { wait }) => {}
-                _ = out.backup_news.notified(), if matches!(target.place, Place::Hsm(_)) => {}
+                _ = out.backup_news.notified(), if matches!(place, Ok(Place::Hsm(_))) => {}
                 _ = out.changed[ALIVE].notified() => told = None,
             }
         }

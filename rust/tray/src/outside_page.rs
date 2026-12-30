@@ -243,6 +243,15 @@ impl SettingsWindow {
                 w.work.note(format!("The history stays on this computer only.{last}"));
             });
         }
+        let missing = match self.outside_form.kind {
+            Kind::Telegram => self.outside_form.token.is_none().then_some(BOT_TOKEN),
+            Kind::Hsm => self.outside_form.key.is_none().then_some(ACCESS_KEY),
+            Kind::Web => None,
+        };
+        if let Some(what) = missing {
+            self.work.line = (format!("{what}: choose its record in the list, or add a new one there."), true);
+            return;
+        }
         let (place, heartbeat) = (self.outside_form.place(), self.outside_form.heartbeat());
         self.work.start(&self.link, ui, "Sending a test...", async move { host.switch_on_outside(place, &heartbeat).await }, |w, ()| {
             w.outside_form = OutsideForm::default();

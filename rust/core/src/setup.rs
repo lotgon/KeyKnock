@@ -515,7 +515,12 @@ fn is_free(port: u16) -> bool {
 
 /// KeyKnock must never talk to an OpenBao it did not start.
 pub fn check_ports(settings: &Settings) -> Result<()> {
-    match [settings.port, settings.port + 1, settings.hook_port].into_iter().find(|&p| !is_free(p)) {
+    // On Linux a program that is just being started holds every open port of ours for a moment, also one that was only tried.
+    let is_taken = |port: &u16| (0..5).all(|n| {
+        std::thread::sleep(std::time::Duration::from_millis(if n == 0 { 0 } else { 100 }));
+        !is_free(*port)
+    });
+    match [settings.port, settings.port + 1, settings.hook_port].into_iter().find(is_taken) {
         Some(port) => Err(Error::State(format!("Port {port} is in use: KeyKnock or another OpenBao is running. Nothing was changed."))),
         None => Ok(()),
     }
