@@ -119,6 +119,8 @@ ever seeing them.
 - Say what a record is: `--about "<service, account, what it may do>"` with `kk set` and `kk new`, or `kk describe <record> "<text>"`. `kk describe` alone
   takes the comments of `keyknock.env` for the records that have none. Never write a secret value there.
   When it is for one address, note that too: `--site https://jira.example.com` with `kk set`, or `kk site <record>=<address> ...` for several with one question.
+- The settings of KeyKnock can be prepared for the user too: `kk settings` shows them, `kk settings audit-log hsm <record>` sends the audit log to HSM,
+  `kk settings backups <folder>` chooses the folder of the backups. Only when the user asked for it. The recovery phrase is never needed for that.
 - A new token: `kk new claude-token <record> [--github owner/repository]`, only when the user asked for a new one. Never let
   the user paste a token into the chat.
 - `ssh`, `git` and `scp` may log in with a key that lies in KeyKnock: the owner is asked for a login, and a server waits about two minutes for it. After "Permission denied"

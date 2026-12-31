@@ -43,7 +43,7 @@ pub use backups::BackupState;
 pub use bao_client::BaoClient;
 pub use bao_server::BaoServer;
 pub use caller::Caller;
-pub use changes::{Change, ChangeLine, ChangeOutcome, ChangeQuestion};
+pub use changes::{Change, AuditLogTo, ChangeLine, ChangeOutcome, ChangeQuestion};
 pub use data_folder::{DataFolder, Settings};
 pub use door::{Door, Order, ReadOutcome, RecordInfo, ServerRecords, VarCheck, VarState};
 pub use env_file::{EnvLine, changes_what_runs, description_from, looks_secret, parse_env, parse_env_line, rewrite_env, unclear_env_lines};

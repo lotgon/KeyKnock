@@ -13,7 +13,7 @@ use crate::record::on_server;
 use crate::server::{Answered, Problem, Session};
 use crate::setup::{self, DEFAULT_CLIENT, Fields, Look, client_secret};
 use crate::ssh::SSH_FIELD;
-use crate::{AccessEvent, AccessKind, BaoClient, Caller, Change, ChangeOutcome, DataFolder, Error, Host, NewToken, Result, SecretRef, ServerInfo, TokenOutcome, log, one_line};
+use crate::{AccessEvent, AccessKind, BaoClient, Caller, Change, ChangeOutcome, DataFolder, Error, Host, NewToken, Outside, Result, SecretRef, ServerInfo, TokenOutcome, log, one_line};
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::{Next, from_fn_with_state};
@@ -167,6 +167,7 @@ pub(crate) fn routes(data: &DataFolder) -> Result<Router<Arc<Host>>> {
         .route("/change", post(change))
         .route("/new", post(new_token))
         .route("/backup", post(backup))
+        .route("/outside", post(async |State(host): State<Arc<Host>>| Json(host.outside())))
         .route_layer(from_fn_with_state(key.clone(), only_with_key))
         .route("/hello", post(async move |question: String| proof(&key, &question))))
 }
@@ -765,6 +766,11 @@ impl Door {
     /// Waits for the owner's answer.
     pub async fn change(&self, order: &Order, changes: &[Change]) -> Result<ChangeOutcome> {
         self.call("change", &ChangeRequest { order: order.clone(), changes: changes.into() }).await
+    }
+
+    /// Where the audit log goes, or `None`.
+    pub async fn outside(&self) -> Result<Option<Outside>> {
+        self.call("outside", &()).await
     }
 
     /// Makes a backup now. Returns its file.

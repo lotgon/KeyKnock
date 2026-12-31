@@ -1,4 +1,4 @@
-//! HSM (Hierarchical Sensor Monitoring) as the place for the copy of the history: a server that shows sensors and warns when one
+//! HSM (Hierarchical Sensor Monitoring) as the place for the audit log: a server that shows sensors and warns when one
 //! turns bad or falls silent. Its access key only adds values, so nobody can take a line back with it.
 
 use crate::outside::{COMPUTER, HTTP, cut, send};
