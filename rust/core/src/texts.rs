@@ -76,6 +76,11 @@ pub fn site(address: &str) -> &str {
     address.strip_prefix("https://").unwrap_or(address)
 }
 
+/// The access of a record that gives everything: it begins with "Full", and the windows show it in red.
+pub fn is_full(access: &str) -> bool {
+    access.split(|c: char| !c.is_alphanumeric()).next().is_some_and(|word| word.eq_ignore_ascii_case("full"))
+}
+
 /// What a line is about: the server of a login, the record, or the account when there is none. An SSH key is never in it, see [`ssh_key`].
 pub fn subject(e: &AccessEvent) -> String {
     match &e.signs {

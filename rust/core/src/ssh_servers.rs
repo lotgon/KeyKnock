@@ -236,7 +236,7 @@ mod tests {
         }
         write("no-public", "made up");
         write("moved.pub", &public()); // the private file is gone
-        let record = RecordInfo { name: "acme/web-ssh".into(), fields: vec![], asks: false, about: String::new(), site: String::new(), ssh_key: stored };
+        let record = RecordInfo { name: "acme/web-ssh".into(), fields: vec![], asks: false, about: String::new(), site: String::new(), access: String::new(), ssh_key: stored };
         let keys = in_home(&home, &[record], vec![]);
         std::fs::remove_dir_all(&home).unwrap();
         let names: Vec<_> = keys.iter().map(|k| (k.record.is_some(), k.fingerprint.is_empty(), k.servers.len(), k.files.iter().map(|f| f.file_name().unwrap().to_str().unwrap()).collect::<Vec<_>>())).collect();
@@ -251,7 +251,7 @@ mod tests {
         let (main, other) = (public(0), public(1));
         let places = places(CONFIG, home);
         let look = |signed| {
-            let record = |name: &str, key: &str| RecordInfo { name: name.into(), fields: vec![], asks: false, about: String::new(), site: String::new(), ssh_key: key.into() };
+            let record = |name: &str, key: &str| RecordInfo { name: name.into(), fields: vec![], asks: false, about: String::new(), site: String::new(), access: String::new(), ssh_key: key.into() };
             // "main" and "copy" are the same key
             let public = |file: &Path| if file == ssh.join("lost") { String::new() } else { ssh::fingerprint(&main) };
             keys(&[record("acme/jira", ""), record("acme/main", &main), record("acme/unused", &other)], signed, &places, public)

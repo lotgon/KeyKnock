@@ -46,7 +46,7 @@ pub use caller::Caller;
 pub use changes::{Change, AuditLogTo, ChangeLine, ChangeOutcome, ChangeQuestion};
 pub use data_folder::{DataFolder, Settings};
 pub use door::{Door, Order, ReadOutcome, RecordInfo, ServerRecords, VarCheck, VarState};
-pub use env_file::{EnvLine, changes_what_runs, description_from, looks_secret, parse_env, parse_env_line, rewrite_env, unclear_env_lines};
+pub use env_file::{EnvLine, Notes, changes_what_runs, description_from, looks_secret, parse_env, parse_env_line, rewrite_env, unclear_env_lines};
 pub use gate::{Verdict, judge};
 pub use history::History;
 pub use host::{Host, Reply, Ui};

@@ -129,7 +129,7 @@ impl Host {
         if let Some(last) = self.backup().and_then(|b| b.last.max(b.restored)) {
             self.history.each(|e| {
                 if e.time > last && e.server.is_empty() && matches!(e.kind, AccessKind::Write | AccessKind::Delete) && !e.secret.starts_with("keyknock/") {
-                    let name = [" (description)", " (site)", " (metadata)"].iter().find_map(|about| e.secret.strip_suffix(about));
+                    let name = [" (description)", " (site)", " (access)", " (metadata)"].iter().find_map(|about| e.secret.strip_suffix(about));
                     changed.insert(name.unwrap_or(&e.secret).to_owned());
                 }
             })?;
@@ -152,13 +152,18 @@ impl Host {
     /// Makes the first backup, restores it for a check, and only then switches the nightly backups to this folder.
     pub async fn switch_on_backups(&self, folder: &Path) -> Result<()> {
         let folder = std::path::absolute(folder)?;
-        check_target(&folder)?;
-        if folder.canonicalize()?.starts_with(self.data.root().canonicalize()?) {
-            return Err(Error::BadInput("Choose a folder outside KeyKnock's own data folder.".into()));
-        }
+        self.check_backup_folder(&folder)?;
         let _backing = self.backing.lock().await;
         self.first(&folder, self.backup().and_then(|b| b.readable)).await?;
         self.record_backup(AccessKind::Admin, &format!("backups are on: {}", folder.display()))
+    }
+
+    pub(crate) fn check_backup_folder(&self, folder: &Path) -> Result<()> {
+        check_target(folder)?;
+        if folder.canonicalize()?.starts_with(self.data.root().canonicalize()?) {
+            return Err(Error::BadInput("Choose a folder outside KeyKnock's own data folder.".into()));
+        }
+        Ok(())
     }
 
     /// Everything a backup does, before anything is switched on. When it fails, all stays as it was.
@@ -382,7 +387,8 @@ impl Host {
                 let values = setup::read_secret(&bao, record).await?.unwrap_or_default();
                 records.insert(record.to_owned(), values);
                 let look = setup::look(&bao, record).await?;
-                about.insert(record.to_owned(), look.about);
+                let access = if look.access.is_empty() { look.access } else { format!("Access: {}", look.access) };
+                about.insert(record.to_owned(), [access, look.about].into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n"));
                 sites.insert(record.to_owned(), look.site);
             }
             if !records[record].contains_key(field) {

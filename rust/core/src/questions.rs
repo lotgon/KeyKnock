@@ -43,6 +43,8 @@ pub struct ReadQuestion {
     pub about: BTreeMap<String, String>,
     /// The sites that these are for, where one is noted.
     pub sites: BTreeMap<String, String>,
+    /// What a program can do with these, where it is noted.
+    pub access: BTreeMap<String, String>,
     /// Some are on a server of others. All records of its name would be the whole server, so that is not offered.
     pub on_server: bool,
     /// An ask rule matches: these are asked about on every read, so there is no "always".
@@ -227,16 +229,15 @@ impl Host {
     }
 
     /// Only a help for the owner: without them the question comes all the same, and soon.
-    async fn notes(&self, records: &BTreeSet<String>) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
+    async fn notes(&self, records: &BTreeSet<String>) -> [BTreeMap<String, String>; 3] {
         let read = self.tray(|bao| async move {
-            let mut found = (BTreeMap::new(), BTreeMap::new());
+            let mut found = [const { BTreeMap::new() }; 3];
             for record in records {
                 let look = setup::look(&bao, record).await?;
-                if !look.about.is_empty() {
-                    found.0.insert(record.clone(), look.about);
-                }
-                if !look.site.is_empty() {
-                    found.1.insert(record.clone(), look.site);
+                for (found, text) in found.iter_mut().zip([look.about, look.site, look.access]) {
+                    if !text.is_empty() {
+                        found.insert(record.clone(), text);
+                    }
                 }
             }
             Ok(found)
@@ -272,7 +273,7 @@ impl Host {
         records.sort();
         records.dedup();
         let here: BTreeSet<_> = reads.iter().filter(|r| r.server.is_empty()).map(|r| r.secret.clone()).collect();
-        let (about, sites) = if self.is_settled(&batch) { Default::default() } else { self.notes(&here).await };
+        let [about, sites, access] = if self.is_settled(&batch) { Default::default() } else { self.notes(&here).await };
         // the answer to another question may have come while this one was collected, or nobody waits for it any more
         if !self.is_settled(&batch) && !batch.settled.is_cancelled() {
             let (reply, replied) = Reply::new();
@@ -280,7 +281,7 @@ impl Host {
             let accounts: BTreeSet<_> = reads.iter().map(|r| &*r.who).collect();
             let event = AccessEvent { who: accounts.into_iter().collect::<Vec<_>>().join(", "), ..first.clone() };
             let on_server = reads.iter().any(|r| !r.server.is_empty());
-            self.ui.ask(ReadQuestion { event, records, about, sites, on_server, every_time: batch.every_time, may_remember: known && self.may_remember(), waits, reply });
+            self.ui.ask(ReadQuestion { event, records, about, sites, access, on_server, every_time: batch.every_time, may_remember: known && self.may_remember(), waits, reply });
             tokio::select! {
                 replied = replied => answer = replied.unwrap_or(Answer::NoAnswer),
                 _ = self.time_is_up() => {}

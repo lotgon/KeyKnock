@@ -35,10 +35,10 @@ Names: kk:acme/jira is the field "value" of a record, kk:acme/jira#token another
   Without it the record is in the place by default, which the owner chooses in the settings: this computer or a server.
 
 Records (every change waits for the owner's click in a KeyKnock window; --why "<text>" is shown there):
-  kk set <company/service[#field]> [--from-env NAME] [--about "<text>"] [--site <address>]
+  kk set <company/service[#field]> [--from-env NAME] [--about "<text>"] [--site <address>] [--access "<text>"]
          Stores a value: typed hidden, read from a pipe, or taken from the environment variable NAME
          (to move a secret from another tool that puts it there). Field "value" when no #field.
-         --about: the description of the record, see 'kk describe'. --site: see 'kk site'.
+         --about: the description of the record, see 'kk describe'. --site: see 'kk site'. --access: see 'kk access'.
   kk set --from-env NAME,NAME [--file keyknock.env]
          Stores these environment variables under the records keyknock.env names for them, with one question.
   kk new claude-token|codex-token|token <company/service> [--github <owner/repository> [--github-secret NAME]] [--about "<text>"]
@@ -50,10 +50,22 @@ Records (every change waits for the owner's click in a KeyKnock window; --why "<
          What the record is and what for: which service, which account, what it may do. Shown in "kk list", in the question to the
          owner and on the OpenBao page (Metadata). Up to 512 bytes, never a secret value. An empty text removes it.
   kk describe [--file keyknock.env]
-         Gives the records of keyknock.env that have no description the comments of their variables, with one question.
+         Takes over what keyknock.env says about its records, with one question. So everybody who has the project has the same words,
+         also after somebody changed them. Lines above a variable, each of them can be left out:
+           # about: Jira of Acme, token of the account robot
+           # access: Read the issues of all projects
+           # site: https://jira.example.com
+           JIRA_TOKEN=kk:acme/jira
+         Other comments are about the variable: they become the description of a record that has none.
+         "kk set" takes them too, for a new record; "kk vars" and "kk run" say when there is something new.
   kk site <company/service>=<address> [<company/service>=<address>...]
          The site a secret is for: acme/jira=https://jira.example.com. Shown in "kk list", in the question to the owner and in the list
          of secrets. It is only a note: KeyKnock can not see where a program sends a secret. No secret, and an empty one removes it.
+  kk access <company/service>="<text>" [<company/service>="<text>"...]
+         What a program can do with the secret, in a few words: acme/jira="Read the issues of all projects". The owner decides by it, so it is
+         the first thing in the question; the name comes after it. One that gives everything begins with "Full" and is shown in red:
+         acme/jira-admin="Full control: all projects, users and settings". Up to 100 letters. It is only a note: say what the service
+         itself shows, and do not guess. An empty text removes it.
   kk import <.env file> --to <company> [--out keyknock.env]
          Moves the secrets of a .env file into records <company>/<variable> and writes keyknock.env with the
          same lines and comments, which become the descriptions. A value that is already stored is reused, whatever record holds it.
@@ -114,7 +126,7 @@ For AI agents, in any project:
   - Name a record by service and account, such as claude/personal/oauthToken, and look with "kk list" whether it is there
     already. Use a token that is there: make a new one only when the owner asked for a new one.
   - Say what a new record is with --about: the service, the account, what it may do. The owner sees only names otherwise.
-    And with --site for which address it is, when it is for one.
+    And with --site for which address it is, when it is for one, and with --access what it lets a program do there.
   - Write the variables of a project into its keyknock.env, one line each, no values:
       CLAUDE_CODE_OAUTH_TOKEN=kk:claude/personal/oauthToken  # reviews of pull requests
   - The first time in a project, add two lines to its CLAUDE.md or AGENTS.md: that its secrets are in KeyKnock, and that
@@ -199,8 +211,9 @@ async fn command(mut args: Vec<OsString>) -> Result<i32> {
         "vars" => vars(options(&["--as", "--file"])?).await,
         "import" => import::command(options(&["--to", "--out", "--why", "--as"])?).await,
         "new" => new_token(options(&["--github", "--github-secret", "--about", "--why", "--as"])?).await,
-        "set" => set(options(&["--from-env", "--file", "--about", "--site", "--why", "--as"])?).await,
+        "set" => set(options(&["--from-env", "--file", "--about", "--site", "--access", "--why", "--as"])?).await,
         "site" => site(options(&["--why", "--as"])?).await,
+        "access" => access(options(&["--why", "--as"])?).await,
         "describe" => describe(options(&["--file", "--why", "--as"])?).await,
         "list" => list(options(&["--as"])?).await,
         "ssh" => ssh_keys(options(&["--to", "--file", "--about", "--why", "--as"])?).await,
@@ -319,6 +332,13 @@ async fn run(mut args: Vec<OsString>) -> Result<i32> {
     let secrets: Vec<_> = wanted.iter().filter_map(|(_, secret)| secret.as_ref().map(SecretRef::full)).collect();
     // all or nothing: KeyKnock looks first whether everything is there, and then asks one question for all of it
     let values = if secrets.is_empty() { Default::default() } else { values(&order(&o, &program), &secrets, &wanted).await? };
+    // only a hint, so nothing about it stops the program
+    if let Ok(notes) = shared_notes(&file, &wanted) && !notes.is_empty() && let Ok(checks) = door()?.check(&order(&o, &program), &secrets).await {
+        let news = news(&notes, &secrets, &checks);
+        if !news.is_empty() {
+            note(format!("kk: {}", news_text(&file, &news)));
+        }
+    }
     let environment = wanted.into_iter().map(|(line, secret)| match secret {
         None => (line.key, Zeroizing::new(line.value)),
         Some(secret) => (line.key, values[&secret.full()].clone()),
@@ -386,7 +406,15 @@ async fn vars(o: Options) -> Result<i32> {
     let (file, variables) = project_file(o.get("--file"))?;
     let order = order(&o, "kk vars");
     let secrets: Vec<_> = variables.iter().filter_map(|(_, secret)| secret.as_ref().map(SecretRef::full)).collect();
-    let mut checks = door()?.check(&order, &secrets).await?.into_iter();
+    let checks = door()?.check(&order, &secrets).await?;
+    let news = match shared_notes(&file, &variables) {
+        Ok(notes) => news(&notes, &secrets, &checks),
+        Err(x) => {
+            note(format!("kk: {}", x.text));
+            vec![]
+        }
+    };
+    let mut checks = checks.into_iter();
 
     let mut rows = vec![];
     let (mut missing, mut missing_there, mut others) = (vec![], vec![], vec![]);
@@ -424,7 +452,8 @@ async fn vars(o: Options) -> Result<i32> {
                 list.push(text);
             }
         }
-        rows.push([line.key, short_name(&secret), state, if line.comment.is_empty() { std::mem::take(&mut check.about) } else { line.comment }]);
+        let texts = [std::mem::take(&mut check.access), if line.comment.is_empty() { std::mem::take(&mut check.about) } else { line.comment }];
+        rows.push([line.key, short_name(&secret), state, texts.into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("; ")]);
     }
     say(format!("{}, account '{}':\n", std::path::absolute(&file)?.display(), order.client));
     let [a, b, c] = [0, 1, 2].map(|i| rows.iter().map(|r| r[i].chars().count()).max().unwrap_or_default());
@@ -440,6 +469,9 @@ async fn vars(o: Options) -> Result<i32> {
     if !others.is_empty() {
         say(format!("\nIn another place, write that name if you mean it:\n{}", others.join("\n")));
     }
+    if !news.is_empty() {
+        say(format!("\n{}", news_text(&file, &news)));
+    }
     say("\nStart programs with: kk run -- <program>");
     Ok(if missing.is_empty() && missing_there.is_empty() && others.is_empty() { 0 } else { 4 })
 }
@@ -454,9 +486,12 @@ async fn set(o: Options) -> Result<i32> {
         if o.get("--site").is_some() {
             return Err(usage("--site is about one record: name it"));
         }
+        if o.get("--access").is_some() {
+            return Err(usage("--access is about one record: name it"));
+        }
         return set_from_project(&o, &split_list(names)).await;
     }
-    o.only(1, "usage: kk set <company/service[#field]> [--from-env NAME] [--about \"<text>\"] [--site <address>] | kk set --from-env NAME,NAME [--file keyknock.env]")?;
+    o.only(1, "usage: kk set <company/service[#field]> [--from-env NAME] [--about \"<text>\"] [--site <address>] [--access \"<text>\"] | kk set --from-env NAME,NAME [--file keyknock.env]")?;
     let secret: SecretRef = o.positional[0].parse()?;
     let name = secret.full();
     let value = if let Some(variable) = o.get("--from-env") {
@@ -473,12 +508,30 @@ async fn set(o: Options) -> Result<i32> {
         return Err(usage("empty value, nothing stored"));
     }
     let mut changes = vec![Change::Set { secret: name.clone(), value }];
+    let mut notes = Notes::default();
+    // everybody who has the project gets the same words about the same record
+    if let Ok((file, mut variables)) = project_file(None) {
+        variables.retain(|(_, of)| of.as_ref().is_some_and(|of| of.written() == secret.written()));
+        notes = shared_notes(&file, &variables)?.into_iter().next().map(|(_, notes)| notes).unwrap_or_default();
+        if o.get("--about").is_none() {
+            changes.extend(descriptions(&variables));
+        }
+    }
+    // what is typed goes before the file, and an empty text removes the old one
+    let record = secret.written();
     if let Some(about) = o.get("--about") {
-        changes.push(Change::Describe { record: secret.written(), text: about.into(), only_new: false });
+        notes.about.clear();
+        changes.push(Change::Describe { record: record.clone(), text: about.into(), only_new: false });
     }
     if let Some(site) = o.get("--site") {
-        changes.push(Change::Site { record: secret.written(), site: site.into(), only_new: false });
+        notes.site.clear();
+        changes.push(Change::Site { record: record.clone(), site: site.into(), only_new: false });
     }
+    if let Some(access) = o.get("--access") {
+        notes.access.clear();
+        changes.push(Change::Access { record: record.clone(), access: access.into() });
+    }
+    changes.extend(noted(&record, &notes));
     change(&o, "kk set", &changes).await?;
     say(format!("stored {name}"));
     Ok(0)
@@ -499,6 +552,7 @@ async fn set_from_project(o: &Options, names: &[&str]) -> Result<i32> {
         changes.push(Change::Set { secret: secret.full(), value: Zeroizing::new(value) });
     }
     changes.extend(descriptions(&described));
+    changes.extend(shared_notes(&file, &described)?.iter().flat_map(|(record, notes)| noted(record, notes)));
     change(o, "kk set", &changes).await?;
     for c in &changes {
         if let Change::Set { secret, .. } = c {
@@ -508,11 +562,73 @@ async fn set_from_project(o: &Options, names: &[&str]) -> Result<i32> {
     Ok(0)
 }
 
+/// What the file says for everybody about each record, see [`Notes`]. Several variables can be fields of one record.
+fn shared_notes(file: &Path, variables: &[Variable]) -> Result<Vec<(String, Notes)>> {
+    let mut result: Vec<(String, Notes)> = vec![];
+    for (line, secret) in variables {
+        let Some(secret) = secret.as_ref().filter(|_| !line.notes.is_empty()) else { continue };
+        let record = secret.written();
+        let wrong = |x: String| usage(format!("{}, above {}: {x}", file.display(), line.key));
+        let mut notes = line.notes.clone();
+        notes.site = setup::check_site(&notes.site).map_err(|x| wrong(x.to_string()))?;
+        setup::check_access(&notes.access).map_err(|x| wrong(x.to_string()))?;
+        let at = result.iter().position(|(of, _)| *of == record).unwrap_or_else(|| {
+            result.push((record.clone(), Notes::default()));
+            result.len() - 1
+        });
+        let known = &mut result[at].1;
+        for (name, known, new) in [("about", &mut known.about, notes.about), ("site", &mut known.site, notes.site), ("access", &mut known.access, notes.access)] {
+            if !known.is_empty() && !new.is_empty() && *known != new {
+                return Err(wrong(format!("another \"{name}:\" for {record} than before")));
+            }
+            if !new.is_empty() {
+                *known = new;
+            }
+        }
+    }
+    Ok(result)
+}
+
+/// An empty note says nothing.
+fn noted(record: &str, notes: &Notes) -> Vec<Change> {
+    let record = || record.to_owned();
+    let about = Change::Describe { record: record(), text: notes.about.clone(), only_new: false };
+    let site = Change::Site { record: record(), site: notes.site.clone(), only_new: false };
+    let access = Change::Access { record: record(), access: notes.access.clone() };
+    [about, site, access].into_iter().zip(notes.each()).filter(|(_, (_, text))| !text.is_empty()).map(|(change, _)| change).collect()
+}
+
+/// Which of these notes are not yet at the records of this computer. A record that is missing gets them with its value.
+fn news(notes: &[(String, Notes)], secrets: &[String], checks: &[VarCheck]) -> Vec<(String, Notes)> {
+    let other = |record: &str, notes: &Notes| {
+        let is_it = |secret: &String| secret.parse::<SecretRef>().is_ok_and(|secret| secret.written() == record);
+        let (_, check) = secrets.iter().zip(checks).find(|(secret, _)| is_it(secret))?;
+        if !check.server.is_empty() || !matches!(check.state, VarState::Present | VarState::MissingField) {
+            return None;
+        }
+        let new = |now: &String, wanted: &String| if now == wanted { String::new() } else { wanted.clone() };
+        let new = Notes { about: new(&check.about, &notes.about), site: new(&check.site, &notes.site), access: new(&check.access, &notes.access) };
+        (!new.is_empty()).then(|| (record.to_owned(), new))
+    };
+    notes.iter().filter_map(|(record, notes)| other(record, notes)).collect()
+}
+
+fn news_text(file: &Path, news: &[(String, Notes)]) -> String {
+    let records: Vec<_> = news.iter().map(|(record, _)| &**record).collect();
+    let file = file.display().to_string();
+    let command = if file == PROJECT_FILE { "kk describe".into() } else { format!("kk describe --file {file}") };
+    format!("{file} says something new about {}. To take it over:  {command}", records.join(", "))
+}
+
 /// The comments of variables as descriptions for their records, where there is none yet.
 fn descriptions(variables: &[Variable]) -> Vec<Change> {
     let mut comments: Vec<(String, Vec<&str>)> = vec![];
     for (line, secret) in variables {
         let Some(secret) = secret else { continue };
+        // the file has a description of its own for this record
+        if variables.iter().any(|(line, of)| !line.notes.about.is_empty() && of.as_ref().is_some_and(|of| of.written() == secret.written())) {
+            continue;
+        }
         match comments.iter_mut().find(|(record, _)| *record == secret.written()) {
             Some((_, all)) => all.push(&line.comment),
             None => comments.push((secret.written(), vec![&line.comment])),
@@ -526,11 +642,18 @@ async fn describe(o: Options) -> Result<i32> {
     match &o.words()[..] {
         [] => {
             let (file, variables) = project_file(o.get("--file"))?;
-            let changes = descriptions(&variables);
-            if changes.is_empty() {
+            let mut changes = descriptions(&variables);
+            let notes = shared_notes(&file, &variables)?;
+            if changes.is_empty() && notes.is_empty() {
                 return Err(usage(format!("{} has no comments for its records", file.display())));
             }
-            let done = change(&o, "kk describe", &changes).await?;
+            if !notes.is_empty() {
+                let secrets: Vec<_> = variables.iter().filter_map(|(_, secret)| secret.as_ref().map(SecretRef::full)).collect();
+                let checks = door()?.check(&order(&o, "kk describe"), &secrets).await?;
+                changes.extend(news(&notes, &secrets, &checks).iter().flat_map(|(record, notes)| noted(record, notes)));
+            }
+            let mut done = if changes.is_empty() { vec![] } else { change(&o, "kk describe", &changes).await? };
+            done.dedup();
             say(if done.is_empty() { "nothing to do: the records that are here have descriptions".into() } else { format!("described {}", done.join(", ")) });
         }
         [record, text] if o.get("--file").is_none() => {
@@ -559,6 +682,22 @@ async fn site(o: Options) -> Result<i32> {
     }
     let done = change(&o, "kk site", &changes).await?;
     say(if done.is_empty() { "nothing to do: the sites are as you want them".into() } else { format!("noted the site of {}", done.join(", ")) });
+    Ok(0)
+}
+
+/// Notes what secrets let a program do: one question for all.
+async fn access(o: Options) -> Result<i32> {
+    const USAGE: &str = "usage: kk access <company/service>=\"<text>\" [<company/service>=\"<text>\"...]";
+    let mut changes = vec![];
+    for one in o.words() {
+        let (record, access) = one.split_once('=').ok_or_else(|| usage(USAGE))?;
+        changes.push(Change::Access { record: record.parse::<SecretRef>()?.written(), access: access.into() });
+    }
+    if changes.is_empty() {
+        return Err(usage(USAGE));
+    }
+    let done = change(&o, "kk access", &changes).await?;
+    say(if done.is_empty() { "nothing to do: the access is noted as you want it".into() } else { format!("noted the access of {}", done.join(", ")) });
     Ok(0)
 }
 
@@ -606,6 +745,9 @@ async fn list(o: Options) -> Result<i32> {
     }
     for r in records {
         say(format!("  {here}{}   {}{}", r.name, r.fields.join(", "), if r.asks { "   (asks the owner)" } else { "" }));
+        if !r.access.is_empty() {
+            say(format!("      access: {}", r.access));
+        }
         if !r.about.is_empty() {
             say(format!("      {}", r.about));
         }
@@ -804,8 +946,8 @@ async fn backup(o: Options) -> Result<i32> {
 }
 
 async fn settings(o: Options) -> Result<i32> {
-    const USAGE: &str = "usage: kk settings | kk settings audit-log hsm <company/service> [--address <address>] | kk settings audit-log telegram <company/service> [--chat <id>] [--all] \
-                         | kk settings audit-log web <address> | kk settings audit-log off | kk settings backups <folder>";
+    const USAGE: &str = "usage: kk settings | kk settings audit-log hsm <company/service> [--address <address>] | kk settings audit-log telegram <company/service> [--chat <id>] [--all] [--heartbeat <address>] \
+                         | kk settings audit-log web <address> [--heartbeat <address>] | kk settings audit-log off | kk settings backups <folder>";
     let allowed = |names: &[&str]| match ["--address", "--chat", "--heartbeat", "--all"].iter().find(|name| !names.contains(name) && (o.get(name).is_some() || o.has(name))) {
         Some(name) => Err(usage(format!("{name} does not belong here\n{USAGE}"))),
         None => Ok(()),

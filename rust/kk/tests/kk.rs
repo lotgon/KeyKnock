@@ -585,6 +585,40 @@ async fn changes_go_through_the_owner() {
     has(&kk.run(&["site", "many/one=https://one.example.com"]).await, 0, &["nothing to do"]);
     has(&kk.run(&["site", "many/none=one.example.com"]).await, 2, &["there is no record many/none"]);
     has(&kk.run(&["site", "many/one"]).await, 2, &["usage: kk site"]);
+    has(&kk.run(&["access", "many/one=Full control: all = everything", "many/two=Read the issues"]).await, 0, &["noted the access of many/one, many/two\n"]);
+    assert_eq!(vec!["access of many/one: Full control: all = everything", "access of many/two: Read the issues"], owner.change_question());
+    has(&kk.run(&["list"]).await, 0, &["      access: Full control: all = everything\n      The first of many; its user\n"]);
+    has(&kk.run(&["access", "many/two=Read the issues"]).await, 0, &["nothing to do"]);
+    has(&kk.run(&["access", "many/one"]).await, 2, &["usage: kk access"]);
+    // a project says for everybody what its records are, and says it differently later
+    let project = |access: &str| format!("# about: Second of Acme\n# access: {access}\n# site: two.example.com\nKK_C=kk:many/two\n# about: nobody has it\nKK_D=kk:many/none\nKK_E=kk:many/one#user # a comment\n");
+    kk.file("team.env", &project("Read the issues"));
+    has(&kk.run(&["vars", "--file", "team.env"]).await, 4, &["Read the issues\n", "team.env says something new about many/two. To take it over:  kk describe --file team.env"]);
+    has(&kk.run(&["describe", "--file", "team.env"]).await, 0, &["described many/two\n"]);
+    assert_eq!(vec!["description of many/two: Second of Acme", "no more the site of many/two: http://two.example.com:8080", "site of many/two: https://two.example.com"], owner.change_question());
+    has(&kk.run(&["describe", "--file", "team.env"]).await, 0, &["nothing to do"]);
+    kk.file("team.env", &project("Read and write the issues"));
+    owner.say(Answer::Once);
+    has(&kk.show("KK_C", &["--file", "team.env", "--only", "KK_C"]).await, 7, &["says something new about many/two"]);
+    has(&kk.run(&["describe", "--file", "team.env"]).await, 0, &["described many/two\n"]);
+    assert_eq!(vec!["no more the access of many/two: Read the issues", "access of many/two: Read and write the issues"], owner.change_question());
+    assert!(!kk.show("KK_C", &["--file", "team.env", "--only", "KK_C"]).await.text.contains("something new"));
+    kk.file("team.env", "# site: main office\nKK_C=kk:many/two\n");
+    has(&kk.run(&["vars", "--file", "team.env"]).await, 0, &["team.env, above KK_C: a site is an address"]);
+    has(&kk.run(&["describe", "--file", "team.env"]).await, 2, &["team.env, above KK_C: a site is an address"]);
+    kk.file("team.env", "# access: one\nKK_C=kk:many/two\n# access: other\nKK_D=kk:many/two#user\n");
+    has(&kk.run(&["describe", "--file", "team.env"]).await, 2, &["above KK_D: another \"access:\" for many/two than before"]);
+    // a new record of the project has its words from the beginning
+    kk.file("keyknock.env", "# access: Read the wiki\n# about: The wiki\nKK_W=kk:team/wiki\nKK_X=kk:team/other # of a test\n");
+    owner.changes.lock().unwrap().clear();
+    has(&kk.with(&value, &["set", "team/wiki", "--from-env", "KK_TEST_VALUE", "--about", "My wiki"]).await, 0, &["stored team/wiki#value"]);
+    assert_eq!(vec!["new record: team/wiki#value", "description of team/wiki: My wiki", "access of team/wiki: Read the wiki"], owner.change_question());
+    has(&kk.with(&value, &["set", "team/other", "--from-env", "KK_TEST_VALUE"]).await, 0, &["stored team/other#value"]);
+    assert_eq!(vec!["new record: team/other#value", "description of team/other: of a test"], owner.change_question());
+    // an empty text removes, and another line that is wrong does not matter
+    kk.file("keyknock.env", "KK_X=kk:team/other\nKK_Y=kk:Wrong/\n");
+    has(&kk.with(&value, &["set", "team/other", "--from-env", "KK_TEST_VALUE", "--about", ""]).await, 0, &["stored team/other#value"]);
+    assert_eq!(vec!["replace: team/other#value", "no more the description of team/other: of a test"], owner.change_question());
     // the settings, after the owner's yes
     owner.changes.lock().unwrap().clear();
     has(&kk.run(&["settings"]).await, 0, &["Audit log: off\n", "Backups: off\n"]);
@@ -604,9 +638,10 @@ async fn changes_go_through_the_owner() {
     has(&kk.with(&[("KK_TEST_VALUE", "fake-from-env"), ("KK_TEST_OTHER", "fake-other")], &["set", "--from-env", "KK_TEST_VALUE,KK_TEST_OTHER"]).await, 0, &["noted/one", "noted/two"]);
     assert_eq!(vec!["new record: noted/one#url", "new record: noted/two#value", "description of noted/two: of a test"], owner.change_question());
     owner.changes.lock().unwrap().clear();
-    has(&kk.with(&value, &["set", "made/described", "--from-env", "KK_TEST_VALUE", "--about", "Made by a test", "--site", "made.example.com"]).await, 0, &["stored made/described#value"]);
-    assert_eq!(vec!["new record: made/described#value", "description of made/described: Made by a test", "site of made/described: https://made.example.com"], owner.change_question());
+    has(&kk.with(&value, &["set", "made/described", "--from-env", "KK_TEST_VALUE", "--about", "Made by a test", "--site", "made.example.com", "--access", "Read all"]).await, 0, &["stored made/described#value"]);
+    assert_eq!(vec!["new record: made/described#value", "description of made/described: Made by a test", "site of made/described: https://made.example.com", "access of made/described: Read all"], owner.change_question());
     has(&kk.with(&value, &["set", "--from-env", "KK_TEST_VALUE", "--about", "x"]).await, 2, &["--about describes one record"]);
+    has(&kk.with(&value, &["set", "--from-env", "KK_TEST_VALUE", "--access", "x"]).await, 2, &["--access is about one record"]);
 
     has(&kk.run(&["client", "set", "robot", "--read", "acme/gitlab"]).await, 0, &[]);
     has(&kk.run(&["client", "remove", "robot"]).await, 0, &["client robot removed"]);

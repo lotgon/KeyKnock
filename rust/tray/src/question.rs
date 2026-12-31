@@ -303,20 +303,43 @@ impl Window for Ask {
             note = asked.note;
         } else if let [record] = &records[..] {
             head(ui, picture, e, "read a secret");
-            field(ui, "Secret", |ui| {
-                big(ui, record);
-                about(ui, record);
-            });
+            // what the secret gives matters more than its name
+            let access = question.access.get(record);
+            if let Some(access) = access {
+                field(ui, "Access", |ui| _ = ui.add(egui::Label::new(look::access(ui, access).heading()).wrap()));
+            }
+            let secret = |ui: &mut Ui| {
+                field(ui, "Secret", |ui| {
+                    if access.is_some() {
+                        ui.label(record);
+                    } else {
+                        big(ui, record);
+                    }
+                    about(ui, record);
+                });
+            };
+            if access.is_none() {
+                secret(ui);
+            }
             if let Some(site) = site(record) {
                 field(ui, "Site", |ui| _ = look::one_line(ui, texts::site(site)).on_hover_text(site));
+            }
+            if access.is_some() {
+                secret(ui);
             }
         } else {
             head(ui, picture, e, &format!("read {} secrets", records.len()));
             field(ui, "Secrets", |ui| {
                 // every name can be reached: the list scrolls when it is long
                 ScrollArea::vertical().max_height(130.0).auto_shrink([false, true]).show(ui, |ui| {
-                    for record in records {
+                    // what gives everything must not hide at the end
+                    let mut sorted: Vec<_> = records.iter().collect();
+                    sorted.sort_by_key(|record| !question.access.get(*record).is_some_and(|access| texts::is_full(access)));
+                    for record in sorted {
                         ui.label(look::bold(record));
+                        if let Some(access) = question.access.get(record) {
+                            ui.add(egui::Label::new(look::access(ui, access)).wrap());
+                        }
                         if let Some(site) = site(record) {
                             look::hint(ui, format!("for {}", texts::site(site)));
                         }

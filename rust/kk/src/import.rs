@@ -1,6 +1,6 @@
 //! Moves the secrets of a project's .env file into records.
 
-use crate::{PROJECT_FILE, Result, Variable, change, descriptions, door, here, options::Options, order, say, usage, waiting};
+use crate::{PROJECT_FILE, Result, Variable, change, descriptions, door, here, noted, options::Options, order, say, shared_notes, usage, waiting};
 use keyknock_core::*;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -169,10 +169,14 @@ impl Plan {
         if count > 0 {
             report.push(format!("  comments: {count} with a secret in them, which is {TAKEN_OUT} in the new file"));
         }
-        let described = lines.into_iter().filter(|e| !secrets.iter().any(|value| e.comment.contains(value.as_str())));
+        let described = lines.into_iter().filter(|e| !secrets.iter().any(|value| e.comment.contains(value.as_str()) || e.notes.each().iter().any(|(_, note)| note.contains(value.as_str()))));
         let described: Vec<Variable> = described.map(|e| (e.clone(), records.get(&e.key).cloned())).collect();
         if !changes.is_empty() {
             changes.extend(descriptions(&described));
+            match shared_notes(Path::new(".env"), &described) {
+                Ok(notes) => changes.extend(notes.iter().flat_map(|(record, notes)| noted(record, notes))),
+                Err(x) => problems.push(format!("  {}", x.text)),
+            }
         }
         Plan { text: format!("{HEADER}{text}"), changes, report, problems }
     }
