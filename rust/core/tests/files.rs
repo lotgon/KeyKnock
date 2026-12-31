@@ -83,7 +83,7 @@ fn variables_that_change_what_runs() {
 }
 
 fn line(key: &str, value: &str, comment: &str) -> EnvLine {
-    EnvLine { key: key.into(), value: value.into(), comment: comment.into() }
+    EnvLine { key: key.into(), value: value.into(), comment: comment.into(), notes: Notes::default() }
 }
 
 #[test]
@@ -373,6 +373,11 @@ fn a_keepass_file_gives_back_what_it_got() {
 fn comments_become_a_description() {
     let lines = parse_env("# about the file\n\n# ---- Jira ----\n# Jira of Acme\nA=kk:acme/jira#user\n# === x ===\nB=kk:acme/jira  # read only\n");
     assert_eq!(vec!["Jira of Acme", "read only"], lines.iter().map(|l| &*l.comment).collect::<Vec<_>>());
+    // what is said for everybody is no comment
+    let lines = parse_env("# about: Jira  of Acme\n# access:Read the issues\n# for the report\nA=kk:acme/jira#user # site: jira.example.com\n# about the wiki: old\nB=kk:acme/wiki\n# Site: main office\n# access:\nC=1\n");
+    assert_eq!(Notes { about: "Jira of Acme".into(), site: "jira.example.com".into(), access: "Read the issues".into() }, lines[0].notes);
+    assert_eq!(vec!["for the report", "about the wiki: old", "Site: main office"], lines.iter().map(|l| &*l.comment).collect::<Vec<_>>());
+    assert!(lines[1].notes.is_empty() && lines[2].notes.is_empty());
     assert_eq!("Jira of Acme; read only", description_from(&["Jira of Acme", "", "read only", " Jira of Acme "]));
     assert_eq!("", description_from(&["", " "]));
     // a line that somebody has switched off, with a secret in it

@@ -53,7 +53,7 @@ pub struct SecretsWindow {
 #[derive(Clone, Copy, PartialEq)]
 enum By {
     Name,
-    About,
+    Access,
     Site,
     LastRead,
     Programs,
@@ -113,13 +113,13 @@ impl SecretsWindow {
         let company = |r: &RecordView| r.info.name.split_once('/').map(|(company, _)| company.to_owned());
         let (in_company, alone): (Vec<_>, Vec<_>) = all.records.iter().partition(|r| company(r).is_some());
         let is_wanted = |r: &&RecordView| {
-            let text = format!("{}\n{}\n{}", r.info.name, r.info.about, r.info.site).to_lowercase();
+            let text = format!("{}\n{}\n{}\n{}", r.info.name, r.info.access, r.info.about, r.info.site).to_lowercase();
             words.iter().all(|word| text.contains(word)) && (!self.unused || r.used.reads_in_month == 0) && r.info.ssh_key.is_empty()
         };
         let mut records: Vec<_> = in_company.into_iter().chain(alone).filter(is_wanted).collect();
         match self.sort {
             By::Name => {}
-            By::About => records.sort_by_cached_key(|r| (r.info.about.is_empty(), r.info.about.to_lowercase())),
+            By::Access => records.sort_by_cached_key(|r| (r.info.access.is_empty(), r.info.about.is_empty(), format!("{}{}", r.info.access, r.info.about).to_lowercase())),
             By::Site => records.sort_by_cached_key(|r| (r.info.site.is_empty(), texts::site(&r.info.site).to_lowercase())),
             By::LastRead => records.sort_by_key(|r| Reverse(r.used.last_read.as_ref().map(|e| e.time))),
             By::Programs => records.sort_by_cached_key(|r| match programs(&may_read(permissions, &r.info)) {
@@ -154,7 +154,7 @@ impl SecretsWindow {
         let table = TableBuilder::new(ui).striped(false).auto_shrink([false, false]).sense(egui::Sense::click());
         let table = table.column(Column::exact(names).clip(true)).column(Column::remainder().at_least(80.0).clip(true)).column(Column::exact(150.0).clip(true)).column(Column::exact(100.0).clip(true)).column(Column::exact(160.0).clip(true));
         let table = table.header(26.0, |mut header| {
-            for (name, by) in [("Secret", By::Name), ("What it is", By::About), ("Site", By::Site), ("Last read", By::LastRead), ("Reads without asking", By::Programs)] {
+            for (name, by) in [("Secret", By::Name), ("Access", By::Access), ("Site", By::Site), ("Last read", By::LastRead), ("Reads without asking", By::Programs)] {
                 header.col(|ui| {
                     let arrow = (self.sort == by).then_some(self.is_reversed);
                     if look::column(ui, name, arrow).clicked() {
@@ -187,7 +187,7 @@ impl SecretsWindow {
                         click(&label);
                         self.menu(&label, name);
                     }));
-                    row.col(|ui| _ = look::one_line(ui, RichText::new(&r.info.about).weak()));
+                    row.col(|ui| _ = look::one_line(ui, if r.info.access.is_empty() { RichText::new(&r.info.about).weak() } else { look::access(ui, &r.info.access) }));
                     row.col(|ui| _ = look::one_line(ui, RichText::new(texts::site(&r.info.site)).weak()));
                     row.col(|ui| _ = match &r.used.last_read {
                         Some(e) => ui.label(day(e.time)),
@@ -232,6 +232,11 @@ impl SecretsWindow {
         look::page(ui, &r.info.name, false, |ui| {
             if ui.link(COPY).clicked() {
                 ui.ctx().copy_text(r.info.name.clone());
+            }
+            if r.info.access.is_empty() {
+                look::hint(ui, "What it gives is not noted. An agent or you can do it:  kk access");
+            } else {
+                ui.add(egui::Label::new(look::access(ui, &r.info.access).strong()).wrap());
             }
             if r.info.about.is_empty() {
                 look::hint(ui, "No description. An agent or you can add one:  kk describe");
@@ -353,7 +358,7 @@ impl Window for SecretsWindow {
         egui::CentralPanel::default_margins().frame(egui::Frame::new().inner_margin(10)).show(ui, |ui| {
             ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 32.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.checkbox(&mut self.unused, "Not read in 30 days");
-                ui.add(TextEdit::singleline(&mut self.filter).hint_text("Filter: name, description or site").desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)));
+                ui.add(TextEdit::singleline(&mut self.filter).hint_text("Filter: name, access, description or site").desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)));
             });
             self.latest.problem(ui);
             self.list(ui, &all, &permissions);

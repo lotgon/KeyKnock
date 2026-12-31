@@ -4,10 +4,10 @@
 //! made with KeyKnock's own account.
 
 use crate::gate::{RULES_PATH, TRAY_USER};
-use crate::outside::{Place, TELEGRAM};
+use crate::outside::{Place, TELEGRAM, check_address};
 use crate::setup::{self, Fields, Note};
 use crate::ssh::{self, SSH_FIELD};
-use crate::{AccessEvent, AccessKind, BaoClient, Caller, Error, Host, Order, Reply, Result, SecretRef, Waits, data_folder::new_password, log, matches};
+use crate::{AccessEvent, AccessKind, BaoClient, Caller, Error, Host, Order, Reply, Result, SecretRef, Waits, data_folder::new_password, log, matches, texts};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
@@ -29,6 +29,8 @@ pub enum Change {
     Describe { record: String, text: String, only_new: bool },
     /// The site its secret is for, see [`setup::check_site`]. An empty one removes it.
     Site { record: String, site: String, only_new: bool },
+    /// What a program can do with its secret, in a few words. An empty text removes it.
+    Access { record: String, access: String },
     AskAdd(String),
     AskRemove(String),
     ClientSet { name: String, read: Vec<String> },
@@ -58,6 +60,7 @@ impl fmt::Debug for Change {
             Change::SetSshKey { record, .. } => write!(f, "SetSshKey {record}"),
             Change::Describe { record, .. } => write!(f, "Describe {record}"),
             Change::Site { record, .. } => write!(f, "Site {record}"),
+            Change::Access { record, .. } => write!(f, "Access {record}"),
             Change::AskAdd(pattern) => write!(f, "AskAdd {pattern}"),
             Change::AskRemove(pattern) => write!(f, "AskRemove {pattern}"),
             Change::ClientSet { name, .. } => write!(f, "ClientSet {name}"),
@@ -126,8 +129,10 @@ enum Act {
     SetClient { name: String, read: Vec<String> },
     RemoveClient(String),
     AuditLogOn { place: Place, heartbeat: String },
-    AuditLogOff,
-    BackupsTo(PathBuf),
+    /// `from`: where it went when the owner was asked.
+    AuditLogOff { from: String },
+    /// `before`: the folder there was when the owner was asked.
+    BackupsTo { folder: PathBuf, before: Option<PathBuf> },
 }
 
 fn line(action: impl Into<String>, what: impl Into<String>) -> ChangeLine {
@@ -242,8 +247,7 @@ impl Host {
     /// Does what the owner allowed. Gives back the names of what was changed.
     pub(crate) async fn carry(&self, e: &AccessEvent, steps: Vec<Step>) -> Result<Vec<String>> {
         // a backup is waited for by itself when KeyKnock closes, and that is before this lock
-        let is_setting = |step: &Step| matches!(step.act, Act::AuditLogOn { .. } | Act::AuditLogOff | Act::BackupsTo(_));
-        let _writing = if steps.iter().any(is_setting) { None } else { Some(self.writing.lock().await) };
+        let _writing = if steps.iter().any(|step| matches!(step.act, Act::BackupsTo { .. })) { None } else { Some(self.writing.lock().await) };
         let paths: Vec<_> = steps.iter().flat_map(|s| s.paths.clone()).collect();
         let mut done = vec![];
         let (bao, run) = self.begin_own(e, paths).await?;
@@ -308,9 +312,20 @@ impl Host {
             }
             Act::SetClient { name, read } => setup::write_client(bao, &self.data, name, read).await?,
             Act::RemoveClient(name) => setup::remove_client(bao, &self.data, name).await?,
+            // the owner can change the settings in KeyKnock's own window while the question is open
+            Act::AuditLogOn { .. } if self.outside().is_some() => return Err(Error::State("the audit log was switched on meanwhile, so nothing was done".into())),
             Act::AuditLogOn { place, heartbeat } => Box::pin(self.switch_on_outside(place.clone(), heartbeat)).await?, // it can note a site, which is a change
-            Act::AuditLogOff => _ = self.switch_off_outside().await?,
-            Act::BackupsTo(folder) => self.switch_on_backups(folder).await?,
+            Act::AuditLogOff { from } => match self.outside() {
+                None => return Ok(false),
+                Some(now) if now.place != *from => return Err(Error::State(format!("the audit log goes to {} now, so it was not switched off", now.place))),
+                Some(_) => _ = self.switch_off_outside().await?,
+            },
+            Act::BackupsTo { folder, before } => {
+                if self.backup().map(|b| b.folder) != *before {
+                    return Err(Error::State("somebody chose another folder for the backups meanwhile, so nothing was done".into()));
+                }
+                self.switch_on_backups(folder).await?;
+            }
         }
         Ok(true)
     }
@@ -367,11 +382,12 @@ impl Host {
                         return Err(Error::BadInput(format!("two values for {secret}")));
                     }
                 }
-                Change::Describe { .. } | Change::Site { .. } => {
+                Change::Describe { .. } | Change::Site { .. } | Change::Access { .. } => {
                     let (record, note, text, only_new) = match change {
                         Change::Describe { record, text, only_new } => (record, Note::About, text, only_new),
                         Change::Site { record, site, only_new } => (record, Note::Site, site, only_new),
-                        _ => unreachable!("only these two"),
+                        Change::Access { record, access } => (record, Note::Access, access, false),
+                        _ => unreachable!("only these"),
                     };
                     let record = match self.only_here(record.parse()?) {
                         Ok(secret) => secret.name,
@@ -381,7 +397,7 @@ impl Host {
                     };
                     // comments of one project may be about "acme/jira" and "my@acme/jira": the first good one is taken below
                     if notes.iter().any(|n| (&n.0, n.1) == (&record, note) && !(only_new && n.3)) {
-                        return Err(Error::BadInput(format!("two {}s for {record}", note.key())));
+                        return Err(Error::BadInput(format!("the {} of {record} is there twice", note.key())));
                     }
                     notes.push((record, note, note.check(&text)?, only_new));
                 }
@@ -462,7 +478,9 @@ impl Host {
         }
         let mut lines = vec![];
         if !before.is_empty() {
-            lines.push(line(format!("no more the {} of {record}", note.key()), &before));
+            // later questions about this record would look harmless
+            let hides = note == Note::Access && texts::is_full(&before) && !texts::is_full(&text);
+            lines.push(ChangeLine { weakens: hides, ..line(format!("no more the {} of {record}", note.key()), &before) });
         }
         if !text.is_empty() {
             lines.push(line(format!("{} of {record}", note.key()), &text));
@@ -476,7 +494,7 @@ impl Host {
         match change {
             Change::AuditLogOff => {
                 let Some(now) = self.outside() else { return Ok(vec![]) };
-                Ok(vec![step(AUDIT_LOG, vec![weaker("no audit log any more to", now.place)], Act::AuditLogOff)])
+                Ok(vec![step(AUDIT_LOG, vec![weaker("no audit log any more to", &now.place)], Act::AuditLogOff { from: now.place })])
             }
             Change::BackupsTo(folder) => {
                 if !folder.is_absolute() {
@@ -486,13 +504,20 @@ impl Host {
                 if before.as_ref() == Some(&folder) {
                     return Ok(vec![]);
                 }
-                let mut lines: Vec<_> = before.map(|before| weaker("no more backups into", before.display().to_string())).into_iter().collect();
+                self.check_backup_folder(&folder)?;
+                let mut lines: Vec<_> = before.as_ref().map(|before| weaker("no more backups into", before.display().to_string())).into_iter().collect();
                 lines.push(weaker("backups every night into", folder.display().to_string()));
-                Ok(vec![step("the backups", lines, Act::BackupsTo(folder))])
+                Ok(vec![step("the backups", lines, Act::BackupsTo { folder, before })])
             }
             Change::AuditLogOn { to, heartbeat } => {
                 if let Some(now) = self.outside() {
                     return Err(Error::State(format!("the audit log goes to {} already: switch that off first", now.place)));
+                }
+                if let AuditLogTo::Web { address } = &to {
+                    check_address(address)?;
+                }
+                if !heartbeat.is_empty() {
+                    check_address(&heartbeat)?;
                 }
                 let mut noted = None;
                 let (place, mut lines) = match to {
@@ -508,6 +533,7 @@ impl Host {
                         if site.is_empty() {
                             return Err(Error::BadInput(format!("the address of HSM is missing: name it, or note it as the site of {}", secret.name)));
                         }
+                        check_address(&site)?;
                         noted = Some((secret.name.clone(), site.clone()));
                         (Place::hsm(&site, &secret.to_string()), vec![weaker("send the audit log to HSM", site), line("with the key in", secret.short())])
                     }

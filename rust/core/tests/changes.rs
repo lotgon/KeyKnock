@@ -76,7 +76,7 @@ async fn the_door_gives_what_the_owner_allows() {
     let looked = door.check(&order(""), &names(&[viewer, admin, "acme/jira-viewer#user", "acme/none"])).await.unwrap();
     let states: Vec<_> = looked.iter().map(|c| (c.state, c.asks)).collect();
     assert_eq!(vec![(VarState::Present, false), (VarState::Present, true), (VarState::MissingField, false), (VarState::MissingRecord, false)], states);
-    let record = |name: &str, fields: &[&str], asks| RecordInfo { name: name.into(), fields: names(fields), asks, about: String::new(), site: String::new(), ssh_key: String::new() };
+    let record = |name: &str, fields: &[&str], asks| RecordInfo { name: name.into(), fields: names(fields), asks, about: String::new(), site: String::new(), access: String::new(), ssh_key: String::new() };
     let all = [record("acme/gitlab", &["value"], false), record("acme/jira-admin", &["password"], true), record("acme/jira-viewer", &["password", "url"], false), record("acme/prod-db", &["password"], true)];
     assert_eq!(all, *door.list(&order("")).await.unwrap());
     assert_eq!(names(&["acme/jira-admin", "*/prod-*"]), door.rules().await.unwrap());
@@ -510,6 +510,27 @@ async fn a_record_says_what_it_is_for() {
     owner.change_question();
     assert_eq!(done(&["acme/jira"]), change(&[site("acme/jira", "", false)]).await);
     assert_eq!(vec!["no more the site of acme/jira: http://10.0.0.5:8080"], owner.change_question());
+
+    // what it gives, too; and hiding that it gives everything is a line that weakens
+    let access = |record: &str, text: &str| Change::Access { record: record.into(), access: text.into() };
+    let access_of = async |record: &str| door.list(&order("")).await.unwrap().into_iter().find(|r| r.name == record).unwrap().access;
+    assert_eq!(done(&["acme/jira"]), change(&[access("acme/jira", " Full control: all\n projects ")]).await);
+    assert_eq!(vec!["access of acme/jira: Full control: all projects"], owner.change_question());
+    assert_eq!("Full control: all projects", access_of("acme/jira").await);
+    assert!(all_lines(&host).iter().any(|l| l.kind == AccessKind::Write && l.secret == "acme/jira (access)"));
+    owner.say(Answer::Once);
+    same(values(&[("acme/jira#value", "fake-jira-2")]), door.read(&order(""), &names(&["acme/jira#value"])).await);
+    assert_eq!("Full control: all projects", owner.question().access["acme/jira"]);
+    assert_eq!(done(&["acme/jira"]), change(&[access("acme/jira", "Read the issues")]).await);
+    assert_eq!(vec!["!no more the access of acme/jira: Full control: all projects", "access of acme/jira: Read the issues"], owner.change_question());
+    assert_eq!(done(&[]), change(&[access("acme/jira", "Read the issues")]).await);
+    assert_eq!(done(&["acme/jira"]), change(&[access("acme/jira", "")]).await);
+    assert_eq!(vec!["no more the access of acme/jira: Read the issues"], owner.change_question());
+    for (wrong, why) in [(access("acme/jira", &"é".repeat(101)), "the access is too long: 101 letters"), (access("acme/none", "x"), "there is no record acme/none")] {
+        let Err(Error::BadInput(message)) = change(&[wrong]).await else { panic!("{why}") };
+        assert!(message.starts_with(why), "{message}");
+    }
+    assert!(matches!(change(&[set("acme/new", "fake-new"), access("acme/new", "with fake-new")]).await, Err(Error::BadInput(message)) if message.contains("has a secret value in it")));
 
     // the comments of a project fill only what is empty; a new record gets its own with the value
     let order_of_project = [set("acme/wiki", "fake-wiki"), describe("acme/wiki", "Wiki", true), describe("acme/jira", "other words", true), describe("acme/none", "nothing there", true)];

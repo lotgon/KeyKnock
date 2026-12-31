@@ -119,6 +119,11 @@ ever seeing them.
 - Say what a record is: `--about "<service, account, what it may do>"` with `kk set` and `kk new`, or `kk describe <record> "<text>"`. `kk describe` alone
   takes the comments of `keyknock.env` for the records that have none. Never write a secret value there.
   When it is for one address, note that too: `--site https://jira.example.com` with `kk set`, or `kk site <record>=<address> ...` for several with one question.
+- Say what a secret lets a program do, in a few words: `--access "Read the issues of all projects"` with `kk set`, or `kk access <record>="<text>" ...` for several with
+  one question. The user decides by it. One that gives everything begins with "Full": `"Full control: all projects and users"`. Write what the service itself shows for this
+  token, and ask the user when you can not see it; do not guess.
+- In a project of several people write these three into `keyknock.env`, above the variable: `# about: ...`, `# access: ...`, `# site: ...`. When `kk vars` or `kk run` says that
+  the file has something new about a record, run `kk describe`: the user allows it in a window.
 - The settings of KeyKnock can be prepared for the user too: `kk settings` shows them, `kk settings audit-log hsm <record>` sends the audit log to HSM,
   `kk settings backups <folder>` chooses the folder of the backups. Only when the user asked for it. The recovery phrase is never needed for that.
 - A new token: `kk new claude-token <record> [--github owner/repository]`, only when the user asked for a new one. Never let

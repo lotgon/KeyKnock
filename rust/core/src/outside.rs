@@ -233,7 +233,7 @@ async fn expect_success(request: RequestBuilder) -> Result<()> {
 }
 
 /// https only: on the way anybody could read which secrets there are. To 127.0.0.1 there is no way.
-fn check_address(text: &str) -> Result<Url> {
+pub(crate) fn check_address(text: &str) -> Result<Url> {
     let bad = |why: &str| Err(Error::BadInput(format!("Bad address: {why}.")));
     match Url::parse(text.trim()) {
         Ok(url) if matches!((url.scheme(), url.host_str()), ("https", Some(_)) | ("http", Some("127.0.0.1"))) => Ok(url),

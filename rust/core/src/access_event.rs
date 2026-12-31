@@ -191,6 +191,7 @@ impl Reported {
             let what = match kind {
                 AccessKind::Write if is_about && notes("description") => format!("{record} (description)"),
                 AccessKind::Write if is_about && notes("site") => format!("{record} (site)"),
+                AccessKind::Write if is_about && notes("access") => format!("{record} (access)"),
                 AccessKind::Write if is_about => format!("{record} (metadata)"),
                 _ => record,
             };

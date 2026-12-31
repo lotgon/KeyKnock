@@ -6,6 +6,7 @@ use axum::{Router, extract::State, http::{HeaderMap, StatusCode, Uri}};
 use common::{Store, no_bao, read, write};
 use keyknock_core::{AccessEvent, AccessKind, Answer, BackupState, Change, ChangeOutcome, AuditLogTo, Door, Error, Failure, Host, Order, OutsidePlace};
 use serde_json::{Value, json};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::SeqCst}};
 use std::time::{Duration, Instant};
 
@@ -451,6 +452,8 @@ async fn a_program_can_ask_for_other_settings() {
     let change = async |change: Change| door.change(&order, &[change]).await;
     let hsm = |key: &str, address: &str| Change::AuditLogOn { to: AuditLogTo::Hsm { key: key.into(), address: address.into() }, heartbeat: String::new() };
 
+    let web = |address: &str, heartbeat: &str| Change::AuditLogOn { to: AuditLogTo::Web { address: address.into() }, heartbeat: heartbeat.into() };
+
     // nobody is asked about what can not work, and a key does not go to another site than its own
     for (wrong, why) in [
         (hsm("acme/none", &address), "there is no acme/none#value on this computer"),
@@ -458,6 +461,11 @@ async fn a_program_can_ask_for_other_settings() {
         (hsm("acme/other", &address), "acme/other is for https://other.example.com, not for http://127.0.0.1"),
         (Change::AuditLogOn { to: AuditLogTo::Telegram { token: "acme/other".into(), chat: "7".into(), all: false }, heartbeat: String::new() }, "acme/other is for https://other.example.com, not for https://api.telegram.org"),
         (Change::BackupsTo("backups".into()), "the folder for the backups needs its full path"),
+        (Change::BackupsTo(store.root.join("none")), "There is no folder"),
+        (Change::BackupsTo(store.data.root().into()), "Choose a folder outside KeyKnock's own data folder"),
+        (hsm("acme/hsm", "http://hsm.example.com"), "Bad address: it has to begin with https://"),
+        (web("http://log.example.com", ""), "Bad address: it has to begin with https://"),
+        (web("https://log.example.com", "alive.example.com"), "Bad address"),
     ] {
         let Err(Error::BadInput(error)) = change(wrong).await else { panic!("{why}") };
         assert!(error.starts_with(why), "{error}");
@@ -485,6 +493,26 @@ async fn a_program_can_ask_for_other_settings() {
     // now the record knows its address
     assert_eq!(done(&["the audit log"]), change(hsm("acme/hsm", "")).await);
     owner.change_question();
+
+    // the owner changes it in KeyKnock's own window while the question is open: only what the question showed is done
+    let answer_after = async |asked: Change, meanwhile: Pin<Box<dyn Future<Output = ()> + '_>>| {
+        *owner.keep_changes.lock().unwrap() = true;
+        let answering = async {
+            wait_for(|| !owner.open_changes.lock().unwrap().is_empty()).await;
+            meanwhile.await;
+            owner.open_changes.lock().unwrap().remove(0).reply.send(true);
+        };
+        let result = tokio::join!(change(asked), answering).0;
+        *owner.keep_changes.lock().unwrap() = false;
+        owner.change_question();
+        result
+    };
+    let off = || Box::pin(async { host.switch_off_outside().await.map(drop).unwrap() });
+    let on = || Box::pin(async { host.switch_on_outside(OutsidePlace::web(&address, ""), "").await.unwrap() });
+    assert_eq!(done(&[]), answer_after(Change::AuditLogOff, off()).await);
+    let result = answer_after(hsm("acme/hsm", ""), on()).await;
+    assert!(matches!(&result, Err(Error::State(x)) if x.contains("switched on meanwhile")), "{result:?}");
+    host.switch_off_outside().await.unwrap();
 
     // KeyKnock closes in the middle of the first backup: neither waits for the other for ever
     let folder = store.root.join("backups");

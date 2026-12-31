@@ -29,6 +29,7 @@ pub struct Asked {
     pub records: Vec<String>,
     pub about: BTreeMap<String, String>,
     pub sites: BTreeMap<String, String>,
+    pub access: BTreeMap<String, String>,
     pub every_time: bool,
     pub may_remember: bool,
 }
@@ -88,6 +89,7 @@ impl Ui for Owner {
             records: q.records.clone(),
             about: q.about.clone(),
             sites: q.sites.clone(),
+            access: q.access.clone(),
             every_time: q.every_time,
             may_remember: q.may_remember,
         });

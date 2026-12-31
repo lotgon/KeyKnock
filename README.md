@@ -130,6 +130,7 @@ kk set acme/gitlab                   # a secret with one value (field "value")
 kk ask add acme/jira-admin           # this one asks you every time, not only the first; patterns work: */prod-*
 kk describe acme/gitlab "GitLab: API token of the bot"   # what it is and what for; or --about with kk set
 kk site acme/gitlab=https://gitlab.example.com      # the site it is for; or --site with kk set
+kk access acme/gitlab="Read and write the code of all projects"      # what it lets a program do: the first line of the question
 kk list                              # records, field names and descriptions, no values
 ```
 
@@ -143,6 +144,18 @@ JIRA_TOKEN=kk:acme/jira-viewer#password
 # Plain settings stay as they are
 REPORT_DAYS=7
 ```
+
+What a record is, what it gives and for which site can stand there too, once for the whole team. Everybody has their own token, and the same words about it:
+
+```ini
+# about: Jira of Acme, read-only account
+# access: Read the issues of all projects
+# site: https://jira.example.com
+JIRA_TOKEN=kk:acme/jira-viewer#password
+```
+
+A new record gets these words with its value. When somebody changes them later, `kk vars` and `kk run` say so, and `kk describe` takes them over after your click.
+An access that begins with "Full", such as "Full control: all projects and users", is shown in red.
 
 ```powershell
 kk vars                                            # every variable: where from, set up here or missing
@@ -167,7 +180,7 @@ kk run --why "weekly report" -- python report.py   # the program gets the variab
 - Adding or changing records, rules and clients needs no password: KeyKnock shows a window with the
   list of changes (names, never values) and makes them after you click Allow. `--why "<text>"` tells
   you there what it is for. No program has the right to write to the store itself.
-- **Secrets** in the tray menu lists all records with their descriptions: who read each one last, how often, and which programs may read it without a question. No values there.
+- **Secrets** in the tray menu lists all records with what they give and their descriptions: who read each one last, how often, and which programs may read it without a question. No values there.
 - There is deliberately no command that prints a secret. You can see values on the OpenBao page (tray
   menu), which opens without a login.
 

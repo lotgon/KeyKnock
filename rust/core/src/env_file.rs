@@ -9,6 +9,38 @@ pub struct EnvLine {
     pub key: String,
     pub value: String,
     pub comment: String,
+    pub notes: Notes,
+}
+
+/// What a keyknock.env says about a record for everybody who has the project: lines above the variable such as
+/// "# access: Read the issues". Another comment is about the variable, and at most fills a description that is empty.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Notes {
+    pub about: String,
+    pub site: String,
+    pub access: String,
+}
+
+impl Notes {
+    /// With the names in the file.
+    pub fn each(&self) -> [(&'static str, &String); 3] {
+        [("about", &self.about), ("site", &self.site), ("access", &self.access)]
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.each().iter().all(|(_, text)| text.is_empty())
+    }
+
+    /// `false`: it is an ordinary comment.
+    fn take(&mut self, comment: &str) -> bool {
+        for (name, note) in [("about", &mut self.about), ("site", &mut self.site), ("access", &mut self.access)] {
+            if let Some(text) = comment.strip_prefix(name).and_then(|rest| rest.strip_prefix(':')) {
+                *note = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                return true;
+            }
+        }
+        false
+    }
 }
 
 impl EnvLine {
@@ -34,7 +66,7 @@ pub fn parse_env(text: &str) -> Vec<EnvLine> {
         }
         if let Some(mut e) = parse_env_line(line) {
             comment.push(e.comment);
-            comment.retain(|c| !c.is_empty());
+            comment.retain(|c| !c.is_empty() && !e.notes.take(c));
             e.comment = comment.join(" ");
             result.push(e);
         }
@@ -61,7 +93,7 @@ pub fn parse_env_line(line: &str) -> Option<EnvLine> {
             None => (value, String::new()),
         },
     };
-    Some(EnvLine { key: key.into(), value: value.into(), comment })
+    Some(EnvLine { key: key.into(), value: value.into(), comment, notes: Notes::default() })
 }
 
 /// Copies a file line by line and lets `replace` give a new value for a variable (`None` keeps the line as it is).

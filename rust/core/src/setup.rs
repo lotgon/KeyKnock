@@ -419,13 +419,15 @@ pub(crate) struct Look {
     pub about: String,
     /// The site its secret is for, or empty.
     pub site: String,
+    /// What a program can do with its secret, or empty.
+    pub access: String,
     /// The public part of an SSH key, or empty. It stays when the key itself is deleted.
     pub ssh_key: String,
 }
 
 impl Look {
     pub(crate) fn nothing(fields: Fields) -> Look {
-        Look { fields, about: String::new(), site: String::new(), ssh_key: String::new() }
+        Look { fields, about: String::new(), site: String::new(), access: String::new(), ssh_key: String::new() }
     }
 }
 
@@ -441,7 +443,8 @@ pub(crate) async fn look(bao: &BaoClient, record: &str) -> Result<Look> {
             let about = all_in_one_line(metadata[Note::About.key()].as_str().unwrap_or_default());
             // the owner can write anything there on the OpenBao page
             let site = check_site(metadata[Note::Site.key()].as_str().unwrap_or_default()).unwrap_or_default();
-            Ok(Look { fields: Fields::Names(names), about, site, ssh_key: ssh::from_metadata(metadata) })
+            let access = check_access(metadata[Note::Access.key()].as_str().unwrap_or_default()).unwrap_or_default();
+            Ok(Look { fields: Fields::Names(names), about, site, access, ssh_key: ssh::from_metadata(metadata) })
         }
     }
 }
@@ -451,6 +454,7 @@ pub(crate) async fn look(bao: &BaoClient, record: &str) -> Result<Look> {
 pub(crate) enum Note {
     About,
     Site,
+    Access,
 }
 
 impl Note {
@@ -458,6 +462,7 @@ impl Note {
         match self {
             Note::About => "description",
             Note::Site => "site",
+            Note::Access => "access",
         }
     }
 
@@ -465,6 +470,7 @@ impl Note {
         match self {
             Note::About => check_description(text),
             Note::Site => check_site(text),
+            Note::Access => check_access(text),
         }
     }
 
@@ -472,6 +478,7 @@ impl Note {
         match self {
             Note::About => &look.about,
             Note::Site => &look.site,
+            Note::Access => &look.access,
         }
     }
 }
@@ -498,6 +505,18 @@ pub fn check_site(text: &str) -> Result<String> {
     let is_plain = |url: &Url| matches!(url.scheme(), "http" | "https") && url.has_host() && url.username().is_empty() && url.password().is_none() && url.query().is_none() && url.fragment().is_none();
     let site = url.filter(is_plain).map(|url| url.origin().ascii_serialization()).filter(|site| site.len() <= LONGEST_DESCRIPTION);
     site.ok_or_else(|| Error::BadInput("a site is an address such as https://jira.example.com, without a login, \"?\" and \"#\"".into()))
+}
+
+/// The first line of a question, so it has to be short. In letters.
+const LONGEST_ACCESS: usize = 100;
+
+/// What a program can do with a secret: "Read the issues of all projects".
+pub fn check_access(text: &str) -> Result<String> {
+    let text = all_in_one_line(text);
+    match text.chars().count() {
+        ..=LONGEST_ACCESS => Ok(text),
+        n => Err(Error::BadInput(format!("the access is too long: {n} letters, and {LONGEST_ACCESS} is the most. The rest belongs into the description"))),
+    }
 }
 
 /// Of a record that is there. An empty text removes it. What else somebody noted there stays.

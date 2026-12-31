@@ -133,7 +133,7 @@ fn event(app: &str) -> AccessEvent {
 
 fn ask(app: &str, records: &[&str], every_time: bool, seconds: u64) -> (Screen, Receiver<Answer>) {
     let (reply, answer) = Reply::new();
-    let question = ReadQuestion { event: event(app), records: records.iter().map(|r| r.to_string()).collect(), about: [("acme/jira".to_owned(), "Jira of Acme, read only".to_owned())].into(), sites: [("acme/jira".to_owned(), "https://jira.example.com".to_owned())].into(), on_server: false, every_time, may_remember: !app.is_empty(), waits: Waits::default(), reply };
+    let question = ReadQuestion { event: event(app), records: records.iter().map(|r| r.to_string()).collect(), about: [("acme/jira".to_owned(), "Jira of Acme, read only".to_owned())].into(), sites: [("acme/jira".to_owned(), "https://jira.example.com".to_owned())].into(), access: Default::default(), on_server: false, every_time, may_remember: !app.is_empty(), waits: Waits::default(), reply };
     (Screen::new(Ask::new(question, seconds)), answer)
 }
 
@@ -160,7 +160,7 @@ fn a_question_takes_one_answer() {
     assert!(ask(fake, &["acme/jira"], false, 60).0.has("only its name, not a signature"));
     let (reply, _answer) = Reply::new();
     let silent = AccessEvent { why: String::new(), folder: "C:/work/shop".into(), ..event("claude.exe") };
-    let silent = Screen::new(Ask::new(ReadQuestion { event: silent, records: vec!["acme/jira".into()], about: Default::default(), sites: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply }, 0));
+    let silent = Screen::new(Ask::new(ReadQuestion { event: silent, records: vec!["acme/jira".into()], about: Default::default(), sites: Default::default(), access: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply }, 0));
     assert!(silent.has("no reason given") && !silent.has("in its own words") && silent.has("says it works in shop"));
     // it has just come up: the click was meant for what lay under it
     screen.press("Always allow");
@@ -176,6 +176,30 @@ fn a_question_takes_one_answer() {
     screen.steps();
     screen.press("Always allow");
     assert_eq!((false, Ok(Answer::Always)), (screen.is_open(), answer.try_recv()));
+}
+
+#[test]
+fn what_a_secret_gives_comes_before_its_name() {
+    let asked = |access: &[(&str, &str)], records: &[&str]| {
+        let (reply, answer) = Reply::new();
+        std::mem::forget(answer);
+        let access = access.iter().map(|(record, text)| (record.to_string(), text.to_string())).collect();
+        let question = ReadQuestion { event: event("claude.exe"), records: records.iter().map(|r| r.to_string()).collect(), about: Default::default(), sites: Default::default(), access, on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply };
+        let mut screen = Screen::new(Ask::new(question, 0));
+        screen.steps();
+        screen
+    };
+    let top = |screen: &Screen, text: &str| screen.0.get_by_label(text).rect().top();
+    let screen = asked(&[("acme/jira", "Full control: all projects")], &["acme/jira"]);
+    assert!(top(&screen, "Full control: all projects") < top(&screen, "acme/jira"));
+    assert!(!asked(&[], &["acme/jira"]).has("Access"));
+    let screen = asked(&[("acme/jira", "Read the issues")], &["acme/jira", "acme/gitlab"]);
+    assert!(top(&screen, "acme/jira") < top(&screen, "Read the issues") && top(&screen, "Read the issues") < top(&screen, "acme/gitlab"));
+    let screen = asked(&[("acme/jira", "Full control")], &["acme/gitlab", "acme/jira"]);
+    assert!(top(&screen, "acme/jira") < top(&screen, "acme/gitlab"));
+    for (text, full) in [("Full control", true), ("full: everything", true), ("FULL", true), ("Fully read only", false), ("Read the full list", false), ("", false)] {
+        assert_eq!(full, texts::is_full(text), "{text}");
+    }
 }
 
 #[test]
@@ -201,11 +225,11 @@ fn a_question_offers_only_what_can_hold() {
     let (screen, _answer) = ask("claude.exe", &["acme/jira"], false, 60);
     assert!(screen.has("\"Always\" and \"1 hour\" are only for claude.exe, and only for this record.") && !screen.has("every record there"));
     let (reply, _answer) = Reply::new();
-    let question = ReadQuestion { event: AccessEvent { go_between: true, ..event("bash.exe") }, records: vec!["acme/jira".into()], about: Default::default(), sites: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply };
+    let question = ReadQuestion { event: AccessEvent { go_between: true, ..event("bash.exe") }, records: vec!["acme/jira".into()], about: Default::default(), sites: Default::default(), access: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply };
     assert!(Screen::new(Ask::new(question, 60)).has("only for what runs through bash.exe"));
     // of a server this would be all there is
     let (reply, _answer) = Reply::new();
-    let question = ReadQuestion { event: event("claude.exe"), records: vec!["acme/jira on the server acme".into()], about: Default::default(), sites: Default::default(), on_server: true, every_time: true, may_remember: true, waits: Waits::default(), reply };
+    let question = ReadQuestion { event: event("claude.exe"), records: vec!["acme/jira on the server acme".into()], about: Default::default(), sites: Default::default(), access: Default::default(), on_server: true, every_time: true, may_remember: true, waits: Waits::default(), reply };
     let screen = Screen::new(Ask::new(question, 60));
     assert!(screen.has("acme/jira on the server acme") && screen.has("For 1 hour") && !screen.has("/* for 1 hour"));
     let (screen, _answer) = ask("claude.exe", &["acme/jira", "web/gitlab"], true, 60);
@@ -217,7 +241,7 @@ fn a_question_offers_only_what_can_hold() {
 fn ask_to_sign(signs: Signs) -> Screen {
     let (reply, answer) = Reply::new();
     let event = AccessEvent { signs: Some(signs), secret: "acme/web-ssh".into(), why: String::new(), ..event("claude.exe") };
-    let question = ReadQuestion { records: vec![event.what()], event, about: [("acme/web-ssh".to_owned(), "The web server".to_owned())].into(), sites: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply };
+    let question = ReadQuestion { records: vec![event.what()], event, about: [("acme/web-ssh".to_owned(), "The web server".to_owned())].into(), sites: Default::default(), access: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply };
     std::mem::forget(answer); // it still waits
     Screen::new(Ask::new(question, 0))
 }
@@ -246,7 +270,7 @@ fn a_warning_is_in_sight_without_the_details() {
         let (reply, answer) = Reply::new();
         std::mem::forget(answer); // nobody has answered yet
         let event = AccessEvent { go_between, ..event("claude.exe") };
-        Screen::new(Ask::new(ReadQuestion { event, records: vec!["acme/jira".into()], about: Default::default(), sites: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply }, 0))
+        Screen::new(Ask::new(ReadQuestion { event, records: vec!["acme/jira".into()], about: Default::default(), sites: Default::default(), access: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply }, 0))
     };
     let screen = question(true);
     assert!(screen.has("can not see which one asks. A permission holds for all of them") && !screen.has("Started by"));
@@ -903,7 +927,7 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
         tops.is_sorted()
     };
     assert!(in_order(&screen, &["acme/gitlab", "acme/jira", "web/hosting", "notes"]) && screen.has("Without a company"));
-    for (column, names) in [("What it is", ["acme/jira", "acme/gitlab"]), ("Site", ["acme/gitlab", "acme/jira"]), ("Last read", ["acme/jira", "acme/gitlab"]), ("Reads without asking", ["acme/jira", "acme/gitlab"]), ("Secret", ["acme/gitlab", "acme/jira"])] {
+    for (column, names) in [("Access", ["acme/jira", "acme/gitlab"]), ("Site", ["acme/gitlab", "acme/jira"]), ("Last read", ["acme/jira", "acme/gitlab"]), ("Reads without asking", ["acme/jira", "acme/gitlab"]), ("Secret", ["acme/gitlab", "acme/jira"])] {
         screen.0.get_by_label(column).click();
         screen.steps();
         assert!(in_order(&screen, &names) && screen.has("Without a company") == (column == "Secret"), "{column}");
@@ -1021,7 +1045,7 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
 fn the_second_click_of_a_double_click_answers_nothing() {
     let ask = || {
         let (reply, answer) = Reply::new();
-        (Ask::new(ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], about: Default::default(), sites: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply }, 60), answer)
+        (Ask::new(ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], about: Default::default(), sites: Default::default(), access: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply }, 60), answer)
     };
     let (below, mut answer) = ask();
     let mut screen = Screen::new(below);
@@ -1055,7 +1079,7 @@ async fn a_typed_phrase_does_not_come_back() {
 #[test]
 fn a_game_takes_the_questions_off_the_screen() {
     let (reply, mut answer) = Reply::new();
-    let question = ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], about: Default::default(), sites: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply };
+    let question = ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], about: Default::default(), sites: Default::default(), access: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply };
     let mut windows = crate::windows::Windows::default();
     windows.ask("a question", "tool.exe, acme/jira".into(), Box::new(Ask::new(question, 60)));
     assert!(windows.has_questions());
@@ -1069,7 +1093,7 @@ fn a_question_waits_and_says_when_its_program_is_gone() {
     let (reply, mut answer) = Reply::new();
     let waits = Waits(vec![Default::default()]);
     let program = waits.0[0].clone();
-    let question = ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], about: Default::default(), sites: Default::default(), on_server: false, every_time: false, may_remember: true, waits: waits.clone(), reply };
+    let question = ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], about: Default::default(), sites: Default::default(), access: Default::default(), on_server: false, every_time: false, may_remember: true, waits: waits.clone(), reply };
     let mut screen = Screen::new(Ask::new(question, 0));
     std::thread::sleep(A_WHILE);
     screen.steps();

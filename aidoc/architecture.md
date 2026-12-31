@@ -111,10 +111,16 @@ an `Order` (account, reason, program, folder) and the changes with their values 
   the server and the port, because everybody sees it and the rest can hold a secret. `kk site <record>=<address> ...` (one question for many), `--site` of `kk set`. It is shown in `kk list`, the
   question, the secrets window, and is the URL in the KeePass copy when the record has no field `url`. A text on the OpenBao page that is no such address
   counts as none. It is a note, not a protection: KeyKnock can not see where a program sends a secret.
+- **Access**: what a program can do with the secret, up to 100 letters, in the same place (key `access`, `setup::check_access`). `kk access <record>="<text>" ...`,
+  `--access` of `kk set`. It is the first and biggest line of a question, before the name; one that begins with the word "Full" is red (`texts::is_full`). Changing a "Full" one into
+  another is a red line in the window for changes: later questions would look harmless. KeyKnock does not know whether it is true.
+- **Words for a whole team**: the lines `# about:`, `# access:` and `# site:` above a variable in `keyknock.env` (`env_file::Notes`). `kk` compares them with the records
+  (`Door::check`, no line in the history) and asks for the difference: `kk describe` for records that are there, `kk set` with a new value. `kk vars` and `kk run` only say
+  that there is something new. An ordinary comment still fills only an empty description.
 - **Settings** (`kk settings`): the audit log on and off and the folder of the backups are changes too (`Change::AuditLogOn`, `AuditLogOff`, `BackupsTo`), with red
   lines in the window. The order names the record of a token or key, never a value, and a key whose site is known is sent nowhere else
   (`Host::key_for`): a program could name a server of its own. The recovery phrase, the readable copy, an address with a password and servers stay in KeyKnock's own
-  windows. These steps do not hold `writing`: closing KeyKnock takes `backing` first, and a backup wants that one too.
+  windows. The folder of the backups does not hold `writing`: closing KeyKnock takes `backing` first, and a backup wants that one too. What the owner changed in the settings while the question was open is not overwritten.
 - The window shows what KeyKnock will do, not what a program claims. One order is one window, orders wait for
   each other, a permission is used once.
 - The account `keyknock` may write records, the ask rules, `client-*` policies and users other than `owner` and
@@ -360,8 +366,8 @@ The details and why they are so: [rust.md](rust.md), "Tray and windows".
   A login with an SSH key has the server in the first line, "user ..." in the second, and the program in the third; the key is in the details (owner, 2026-12-29: which server matters most, and key and server were mixed up in one line). There, and for a long name, the buttons stand in the second line, so that the name is not cut off.
   Everywhere else it is "server (user name), key record"; the details have a field for each. There a link opens `known_hosts` in an editor and names the lines with the key of this server: the names come from it (owner, 2026-12-29: where do two names come from, and how to change them).
 - **Question window**: lower right, on top, without the focus; waits until it is answered. First the icon out of the file of the program (`app_icon`, Windows only), so that the owner sees at once who asks. Only for a file with a valid signature: any file can carry the icon of another program, and an icon is believed sooner than a path. No icon means: none in the file (git, gh), or not signed. A picture (`look::Picture`: an eye for a read, a pencil for changes, an arrow into a door for a login, a signature, a plus for a new token) stands before the first line and on the main button (owner, 2026-12-29).
-  The first line says which program wants what, and named fields tell the rest (owner, 2026-12-28): "Secret" or "Server" and "Key" (or "What" for a signature of git), "Who" (signer or folder, and the folder it says it works in), "Why" (in its own words). Then the warnings, the rest behind "Details", a line that says for which program and what "Always" and "1 hour" hold (owner, 2026-12-29: the buttons did not tell), Deny and Allow. Changes and new tokens have the same fields.
-- **Secrets window** (issue 7): the records by company with description, site, last read and how many programs read without asking; a filter, "Not read in 30 days". Beside
+  The first line says which program wants what, and named fields tell the rest (owner, 2026-12-28): "Access" (when it is noted, before the name: owner, 2026-12-31), "Secret" or "Server" and "Key" (or "What" for a signature of git), "Who" (signer or folder, and the folder it says it works in), "Why" (in its own words). Then the warnings, the rest behind "Details", a line that says for which program and what "Always" and "1 hour" hold (owner, 2026-12-29: the buttons did not tell), Deny and Allow. Changes and new tokens have the same fields.
+- **Secrets window** (issue 7): the records by company with access (or the description, when none is noted), site, last read and how many programs read without asking; a filter, "Not read in 30 days". Beside
   the chosen one: fields, who read it last and how often, the last change of the value, who may read it without a question, restricted accounts. It asks OpenBao for names
   and descriptions only (`overview.rs`), so opening it adds no line to the history; the values stay on the OpenBao page. Records on servers of others are not in it.
   SSH keys are not in it. A click on a column sorts by it, without the companies, and a second one turns the order round. The name of a record is copied with the right mouse

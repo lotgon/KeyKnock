@@ -57,6 +57,12 @@ pub fn bold(text: impl Into<String>) -> RichText {
     RichText::new(text).family(FontFamily::Name(BOLD.into()))
 }
 
+/// What a secret gives. Everything is in red.
+pub fn access(ui: &Ui, text: &str) -> RichText {
+    let shown = RichText::new(text);
+    if crate::texts::is_full(text) { shown.color(color(ui, Tone::Bad)) } else { shown }
+}
+
 /// Colours that can be read on the light and on the dark background.
 pub fn color(ui: &Ui, tone: Tone) -> Color32 {
     match (tone, ui.visuals().dark_mode) {
