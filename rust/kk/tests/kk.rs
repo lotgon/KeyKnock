@@ -613,6 +613,9 @@ async fn changes_go_through_the_owner() {
     owner.changes.lock().unwrap().clear();
     has(&kk.with(&value, &["set", "team/wiki", "--from-env", "KK_TEST_VALUE", "--about", "My wiki"]).await, 0, &["stored team/wiki#value"]);
     assert_eq!(vec!["new record: team/wiki#value", "description of team/wiki: My wiki", "access of team/wiki: Read the wiki"], owner.change_question());
+    // a new value alone does not touch them
+    has(&kk.with(&value, &["set", "team/wiki", "--from-env", "KK_TEST_VALUE"]).await, 0, &["stored team/wiki#value"]);
+    assert_eq!(vec!["replace: team/wiki#value"], owner.change_question());
     has(&kk.with(&value, &["set", "team/other", "--from-env", "KK_TEST_VALUE"]).await, 0, &["stored team/other#value"]);
     assert_eq!(vec!["new record: team/other#value", "description of team/other: of a test"], owner.change_question());
     // an empty text removes, and another line that is wrong does not matter

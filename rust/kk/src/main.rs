@@ -512,7 +512,8 @@ async fn set(o: Options) -> Result<i32> {
     // everybody who has the project gets the same words about the same record
     if let Ok((file, mut variables)) = project_file(None) {
         variables.retain(|(_, of)| of.as_ref().is_some_and(|of| of.written() == secret.written()));
-        notes = shared_notes(&file, &variables)?.into_iter().next().map(|(_, notes)| notes).unwrap_or_default();
+        let shared = of_new_records(&o, shared_notes(&file, &variables)?).await?;
+        notes = shared.into_iter().next().map(|(_, notes)| notes).unwrap_or_default();
         if o.get("--about").is_none() {
             changes.extend(descriptions(&variables));
         }
@@ -552,7 +553,8 @@ async fn set_from_project(o: &Options, names: &[&str]) -> Result<i32> {
         changes.push(Change::Set { secret: secret.full(), value: Zeroizing::new(value) });
     }
     changes.extend(descriptions(&described));
-    changes.extend(shared_notes(&file, &described)?.iter().flat_map(|(record, notes)| noted(record, notes)));
+    let shared = of_new_records(o, shared_notes(&file, &described)?).await?;
+    changes.extend(shared.iter().flat_map(|(record, notes)| noted(record, notes)));
     change(o, "kk set", &changes).await?;
     for c in &changes {
         if let Change::Set { secret, .. } = c {
@@ -587,6 +589,17 @@ fn shared_notes(file: &Path, variables: &[Variable]) -> Result<Vec<(String, Note
         }
     }
     Ok(result)
+}
+
+/// A new value for a record that is there does not change the words about it: `kk describe` does that, with a question of its own.
+async fn of_new_records(o: &Options, mut notes: Vec<(String, Notes)>) -> Result<Vec<(String, Notes)>> {
+    if notes.is_empty() {
+        return Ok(notes);
+    }
+    let records: Vec<_> = notes.iter().map(|(record, _)| record.clone()).collect();
+    let mut checks = door()?.check(&order(o, "kk set"), &records).await?.into_iter();
+    notes.retain(|_| checks.next().is_some_and(|check| check.state == VarState::MissingRecord));
+    Ok(notes)
 }
 
 /// An empty note says nothing.

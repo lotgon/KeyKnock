@@ -173,9 +173,10 @@ impl Plan {
         let described: Vec<Variable> = described.map(|e| (e.clone(), records.get(&e.key).cloned())).collect();
         if !changes.is_empty() {
             changes.extend(descriptions(&described));
-            match shared_notes(Path::new(".env"), &described) {
-                Ok(notes) => changes.extend(notes.iter().flat_map(|(record, notes)| noted(record, notes))),
-                Err(x) => problems.push(format!("  {}", x.text)),
+            let is_new: HashSet<_> = changes.iter().filter_map(|c| if let Change::Set { secret, .. } = c { Some(secret.parse::<SecretRef>().ok()?.written()) } else { None }).collect();
+            match shared_notes(Path::new("the file"), &described) {
+                Ok(notes) => changes.extend(notes.iter().filter(|(record, _)| is_new.contains(record)).flat_map(|(record, notes)| noted(record, notes))),
+                Err(x) => report.push(format!("  comments: not taken over, because in {}", x.text)),
             }
         }
         Plan { text: format!("{HEADER}{text}"), changes, report, problems }
@@ -210,6 +211,18 @@ mod tests {
             stored.values.insert(value.to_string(), secret);
         }
         stored
+    }
+
+    #[test]
+    fn new_records_get_what_the_comments_say_for_everybody() {
+        let source = "# access: Read all\nONE_TOKEN=fake-1\n# access: of an old one\nOLD_TOKEN=fake-old\n# about: like fake-3\nTHREE_TOKEN=fake-3\n";
+        let plan = Plan::new(source, "acme", &stored(&[("acme/old", "fake-old")]));
+        let notes: Vec<_> = plan.changes.iter().filter(|c| !matches!(c, Change::Set { .. })).collect();
+        assert_eq!(vec![&Change::Access { record: "acme/one-token".into(), access: "Read all".into() }], notes);
+        // a wrong one does not stop the import
+        let plan = Plan::new("# site: main office\nONE_TOKEN=fake-1\n", "acme", &stored(&[]));
+        assert!(plan.problems.is_empty() && plan.changes.len() == 1);
+        assert!(plan.report.iter().any(|line| line.contains("above ONE_TOKEN: a site is an address")), "{:?}", plan.report);
     }
 
     #[test]
