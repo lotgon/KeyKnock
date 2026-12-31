@@ -1,10 +1,10 @@
-//! The copy of the history outside this computer, against made-up places.
+//! The audit log outside this computer, against made-up places.
 
 mod common;
 
 use axum::{Router, extract::State, http::{HeaderMap, StatusCode, Uri}};
 use common::{Store, no_bao, read, write};
-use keyknock_core::{AccessEvent, AccessKind, Answer, BackupState, Change, Door, Error, Failure, Host, Order, OutsidePlace};
+use keyknock_core::{AccessEvent, AccessKind, Answer, BackupState, Change, ChangeOutcome, AuditLogTo, Door, Error, Failure, Host, Order, OutsidePlace};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::SeqCst}};
 use std::time::{Duration, Instant};
@@ -109,7 +109,7 @@ async fn a_web_address_gets_every_line_in_order_and_no_value() {
 
     host.switch_on_outside(web(), "").await.unwrap();
     wait_for(|| place.lines().len() == 1 && !place.of("heartbeat").is_empty()).await;
-    assert_eq!([format!("Admin a copy of the history goes to {address}")], *place.lines()); // and none from before
+    assert_eq!([format!("Admin the audit log goes to {address}")], *place.lines()); // and none from before
     assert!(place.got.lock().unwrap().iter().all(|(path, header, _)| path == "/hidden-part" && header == "Bearer made-up-header"));
     let page = store.page(&host).await;
     write(&page, "acme/jira", "fake-value-1").await;
@@ -152,7 +152,7 @@ async fn a_web_address_gets_every_line_in_order_and_no_value() {
 
     // the last line says that nothing comes any more
     assert!(host.switch_off_outside().await.unwrap());
-    assert_eq!("Admin the history is not copied to another place any more", place.lines().pop().unwrap());
+    assert_eq!("Admin the audit log is switched off", place.lines().pop().unwrap());
     assert!(host.outside().is_none() && !store.data.has_secret("outside"));
     let count = place.lines().len();
     assert_eq!("fake-value-1", read(&program, "acme/jira").await);
@@ -431,6 +431,73 @@ async fn an_open_question_does_not_hold_up_the_settings() {
     }
     asking.await.unwrap().unwrap();
     host.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_can_ask_for_other_settings() {
+    if no_bao() {
+        return;
+    }
+    let store = Store::shared(100).await;
+    let owner = &store.owner;
+    let host = store.start().await;
+    let (place, address) = Place::start().await;
+    let page = store.page(&host).await;
+    write(&page, "acme/hsm", "made-up-key").await;
+    write(&page, "acme/other", "made-up-key").await;
+    page.must(reqwest::Method::PATCH, "secrets/metadata/acme/other", Some(&json!({ "custom_metadata": { "site": "https://other.example.com" } }))).await.unwrap();
+    let door = Door::new(&store.data).unwrap();
+    let order = Order { client: "default".into(), why: "tidy up".into(), ..Default::default() };
+    let change = async |change: Change| door.change(&order, &[change]).await;
+    let hsm = |key: &str, address: &str| Change::AuditLogOn { to: AuditLogTo::Hsm { key: key.into(), address: address.into() }, heartbeat: String::new() };
+
+    // nobody is asked about what can not work, and a key does not go to another site than its own
+    for (wrong, why) in [
+        (hsm("acme/none", &address), "there is no acme/none#value on this computer"),
+        (hsm("acme/hsm", ""), "the address of HSM is missing"),
+        (hsm("acme/other", &address), "acme/other is for https://other.example.com, not for http://127.0.0.1"),
+        (Change::AuditLogOn { to: AuditLogTo::Telegram { token: "acme/other".into(), chat: "7".into(), all: false }, heartbeat: String::new() }, "acme/other is for https://other.example.com, not for https://api.telegram.org"),
+        (Change::BackupsTo("backups".into()), "the folder for the backups needs its full path"),
+    ] {
+        let Err(Error::BadInput(error)) = change(wrong).await else { panic!("{why}") };
+        assert!(error.starts_with(why), "{error}");
+    }
+    assert_eq!(Ok(ChangeOutcome::Done(vec![])), change(Change::AuditLogOff).await);
+    assert!(owner.changes.lock().unwrap().is_empty() && place.all() == "[]");
+
+    owner.change.lock().unwrap().replace(false);
+    assert_eq!(Ok(ChangeOutcome::Refused(AccessKind::Denied)), change(hsm("acme/hsm", &address)).await);
+    assert_eq!(vec![format!("!send the audit log to HSM: {address}"), "with the key in: acme/hsm".into(), format!("site of acme/hsm: {address}")], owner.change_question());
+    assert!(host.outside().is_none() && place.all() == "[]");
+
+    owner.change.lock().unwrap().replace(true);
+    let done = |what: &[&str]| Ok(ChangeOutcome::Done(what.iter().map(|w| w.to_string()).collect()));
+    assert_eq!(done(&["the audit log", "acme/hsm"]), change(hsm("acme/hsm", &address)).await);
+    owner.change_question();
+    assert_eq!(Some("acme/hsm"), door.outside().await.unwrap().unwrap().record.as_deref());
+    assert!(host.records_for_outside().await.unwrap().iter().any(|(record, site)| record.name == "acme/hsm" && *site == address));
+    let Err(Error::State(error)) = change(hsm("acme/hsm", "")).await else { panic!("it is on") };
+    assert!(error.contains("already"), "{error}");
+    assert_eq!(done(&["the audit log"]), change(Change::AuditLogOff).await);
+    assert_eq!(vec![format!("!no audit log any more to: HSM, {address}")], owner.change_question());
+    assert!(host.outside().is_none());
+
+    // now the record knows its address
+    assert_eq!(done(&["the audit log"]), change(hsm("acme/hsm", "")).await);
+    owner.change_question();
+
+    // KeyKnock closes in the middle of the first backup: neither waits for the other for ever
+    let folder = store.root.join("backups");
+    std::fs::create_dir_all(&folder).unwrap();
+    let asking = change(Change::BackupsTo(folder.clone()));
+    let closing = async {
+        wait_for(|| !owner.changes.lock().unwrap().is_empty()).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        host.stop().await;
+    };
+    let both = tokio::time::timeout(Duration::from_secs(100), async { tokio::join!(asking, closing) }).await;
+    both.expect("it closes").0.ok();
+    assert_eq!(vec![format!("!backups every night into: {}", folder.display())], owner.change_question());
 }
 
 #[tokio::test(flavor = "multi_thread")]

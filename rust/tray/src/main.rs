@@ -246,7 +246,7 @@ impl App {
         }
     }
 
-    /// The icon says how the backups are, that the copy of the history does not get out, or that the owner is not to be disturbed.
+    /// The icon says how the backups are, that the audit log does not get out, or that the owner is not to be disturbed.
     fn show_state(&self) {
         let (Some(tray), Some(host)) = (&self.tray, &self.host) else { return };
         let now = chrono::Local::now().fixed_offset();

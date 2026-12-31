@@ -4,13 +4,16 @@
 //! made with KeyKnock's own account.
 
 use crate::gate::{RULES_PATH, TRAY_USER};
+use crate::outside::{Place, TELEGRAM};
 use crate::setup::{self, Fields, Note};
 use crate::ssh::{self, SSH_FIELD};
 use crate::{AccessEvent, AccessKind, BaoClient, Caller, Error, Host, Order, Reply, Result, SecretRef, Waits, data_folder::new_password, log, matches};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
@@ -30,6 +33,21 @@ pub enum Change {
     AskRemove(String),
     ClientSet { name: String, read: Vec<String> },
     ClientRemove(String),
+    /// The audit log goes to a place outside. `heartbeat`: an address, or empty.
+    AuditLogOn { to: AuditLogTo, heartbeat: String },
+    AuditLogOff,
+    /// The nightly backups go to this folder. The first one is made and checked at once.
+    BackupsTo(PathBuf),
+}
+
+/// The token or the key is always one in a record on this computer, never the value itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AuditLogTo {
+    /// `address`: empty for the site of the record.
+    Hsm { key: String, address: String },
+    /// `chat`: empty for the one that wrote to the bot. `all`: every line, also reads.
+    Telegram { token: String, chat: String, all: bool },
+    Web { address: String },
 }
 
 /// Without the value, so that no message or log can show it.
@@ -44,6 +62,9 @@ impl fmt::Debug for Change {
             Change::AskRemove(pattern) => write!(f, "AskRemove {pattern}"),
             Change::ClientSet { name, .. } => write!(f, "ClientSet {name}"),
             Change::ClientRemove(name) => write!(f, "ClientRemove {name}"),
+            Change::AuditLogOn { .. } => write!(f, "AuditLogOn"), // an address can hold a secret
+            Change::AuditLogOff => write!(f, "AuditLogOff"),
+            Change::BackupsTo(folder) => write!(f, "BackupsTo {}", folder.display()),
         }
     }
 }
@@ -104,6 +125,9 @@ enum Act {
     Rules(Vec<(bool, String)>),
     SetClient { name: String, read: Vec<String> },
     RemoveClient(String),
+    AuditLogOn { place: Place, heartbeat: String },
+    AuditLogOff,
+    BackupsTo(PathBuf),
 }
 
 fn line(action: impl Into<String>, what: impl Into<String>) -> ChangeLine {
@@ -193,8 +217,8 @@ impl Host {
         if !site.trim().is_empty() {
             changes.push(Change::Site { record: secret.written(), site: site.into(), only_new: false });
         }
-        // the owner sits before this window, and the other question may wait for hours
-        let _changing = self.changing.try_lock().map_err(|_| Error::State("Another change waits for your answer in a window of KeyKnock. Answer it first, then save this one.".into()))?;
+        // the owner sits before this window, and the other question may wait for hours; a change that asks nothing is done soon
+        let _changing = tokio::time::timeout(Duration::from_secs(3), self.changing.lock()).await.map_err(|_| Error::State("Another change waits for your answer in a window of KeyKnock. Answer it first, then save this one.".into()))?;
         let steps = self.plan(changes).await?;
         if steps.iter().any(|step| matches!(step.act, Act::Fields { known: Some(_), .. })) {
             return Err(Error::BadInput(format!("There is a record {} already. Choose it in the list, or take another name.", secret.name)));
@@ -217,7 +241,9 @@ impl Host {
 
     /// Does what the owner allowed. Gives back the names of what was changed.
     pub(crate) async fn carry(&self, e: &AccessEvent, steps: Vec<Step>) -> Result<Vec<String>> {
-        let _writing = self.writing.lock().await;
+        // a backup is waited for by itself when KeyKnock closes, and that is before this lock
+        let is_setting = |step: &Step| matches!(step.act, Act::AuditLogOn { .. } | Act::AuditLogOff | Act::BackupsTo(_));
+        let _writing = if steps.iter().any(is_setting) { None } else { Some(self.writing.lock().await) };
         let paths: Vec<_> = steps.iter().flat_map(|s| s.paths.clone()).collect();
         let mut done = vec![];
         let (bao, run) = self.begin_own(e, paths).await?;
@@ -282,6 +308,9 @@ impl Host {
             }
             Act::SetClient { name, read } => setup::write_client(bao, &self.data, name, read).await?,
             Act::RemoveClient(name) => setup::remove_client(bao, &self.data, name).await?,
+            Act::AuditLogOn { place, heartbeat } => Box::pin(self.switch_on_outside(place.clone(), heartbeat)).await?, // it can note a site, which is a change
+            Act::AuditLogOff => _ = self.switch_off_outside().await?,
+            Act::BackupsTo(folder) => self.switch_on_backups(folder).await?,
         }
         Ok(true)
     }
@@ -309,6 +338,7 @@ impl Host {
         let mut notes: Vec<(String, Note, String, bool)> = vec![];
         let mut rules = vec![];
         let mut clients = vec![];
+        let mut settings = vec![];
         for change in changes {
             let change = match change {
                 Change::SetSshKey { record, key } => {
@@ -359,6 +389,7 @@ impl Host {
                 Change::AskRemove(pattern) => rules.push((false, pattern)),
                 Change::ClientSet { name, read } => clients.push((name, Some(setup::check_reads(&read)?))),
                 Change::ClientRemove(name) => clients.push((name, None)),
+                change @ (Change::AuditLogOn { .. } | Change::AuditLogOff | Change::BackupsTo(_)) => settings.push(change),
             }
         }
         for (_, pattern) in &rules {
@@ -412,6 +443,9 @@ impl Host {
         for (name, read) in clients {
             steps.push(self.plan_client(name, read).await?);
         }
+        for change in settings {
+            steps.extend(self.plan_setting(change).await?);
+        }
         Ok(steps)
     }
 
@@ -434,6 +468,77 @@ impl Host {
             lines.push(line(format!("{} of {record}", note.key()), &text));
         }
         Ok(Some(Step { lines, paths: vec![format!("secrets/metadata/{record}")], name: record.clone(), act: Act::Note { record, note, text, before, only_new } }))
+    }
+
+    async fn plan_setting(&self, change: Change) -> Result<Vec<Step>> {
+        const AUDIT_LOG: &str = "the audit log";
+        let step = |name: &str, lines, act| Step { lines, paths: vec![], name: name.into(), act };
+        match change {
+            Change::AuditLogOff => {
+                let Some(now) = self.outside() else { return Ok(vec![]) };
+                Ok(vec![step(AUDIT_LOG, vec![weaker("no audit log any more to", now.place)], Act::AuditLogOff)])
+            }
+            Change::BackupsTo(folder) => {
+                if !folder.is_absolute() {
+                    return Err(Error::BadInput("the folder for the backups needs its full path".into()));
+                }
+                let before = self.backup().map(|b| b.folder);
+                if before.as_ref() == Some(&folder) {
+                    return Ok(vec![]);
+                }
+                let mut lines: Vec<_> = before.map(|before| weaker("no more backups into", before.display().to_string())).into_iter().collect();
+                lines.push(weaker("backups every night into", folder.display().to_string()));
+                Ok(vec![step("the backups", lines, Act::BackupsTo(folder))])
+            }
+            Change::AuditLogOn { to, heartbeat } => {
+                if let Some(now) = self.outside() {
+                    return Err(Error::State(format!("the audit log goes to {} already: switch that off first", now.place)));
+                }
+                let mut noted = None;
+                let (place, mut lines) = match to {
+                    AuditLogTo::Web { address } => (Place::web(&address, ""), vec![weaker("send the audit log to", address)]),
+                    AuditLogTo::Telegram { token, chat, all } => {
+                        let (secret, _) = self.key_for(&token, TELEGRAM).await?;
+                        let to = if chat.is_empty() { "the one chat that wrote to the bot".into() } else { format!("the chat {chat}") };
+                        let what = if all { "send the audit log, every line, to Telegram, to" } else { "send the audit log, only what needs a look, to Telegram, to" };
+                        (Place::telegram(&secret.to_string(), &chat, all), vec![weaker(what, to), line("with the token in", secret.short())])
+                    }
+                    AuditLogTo::Hsm { key, address } => {
+                        let (secret, site) = self.key_for(&key, &address).await?;
+                        if site.is_empty() {
+                            return Err(Error::BadInput(format!("the address of HSM is missing: name it, or note it as the site of {}", secret.name)));
+                        }
+                        noted = Some((secret.name.clone(), site.clone()));
+                        (Place::hsm(&site, &secret.to_string()), vec![weaker("send the audit log to HSM", site), line("with the key in", secret.short())])
+                    }
+                };
+                if !heartbeat.is_empty() {
+                    lines.push(line("a heartbeat every five minutes to", &heartbeat));
+                }
+                let mut steps = vec![step(AUDIT_LOG, lines, Act::AuditLogOn { place, heartbeat })];
+                if let Some((record, site)) = noted {
+                    // after the first message: then the key has worked there
+                    steps.extend(self.plan_note(record, Note::Site, site, true, &HashSet::new()).await?);
+                }
+                Ok(steps)
+            }
+            _ => unreachable!("only settings come here"),
+        }
+    }
+
+    /// The record with a token or a key for this address, and the address; without one the site of the record. A key whose site is
+    /// known goes nowhere else: a program could have it sent to a server of its own.
+    async fn key_for(&self, key: &str, address: &str) -> Result<(SecretRef, String)> {
+        let secret = SecretRef { place: Some(SecretRef::HERE.into()), ..self.only_here(key.parse()?)? };
+        let look = self.tray(|bao| { let name = secret.name.clone(); async move { setup::look(&bao, &name).await } }).await?;
+        if !matches!(&look.fields, Fields::Names(names) if names.contains(&secret.field)) || secret.field == SSH_FIELD {
+            return Err(Error::BadInput(format!("there is no {}#{} on this computer", secret.name, secret.field)));
+        }
+        let address = setup::check_site(address)?;
+        if !look.site.is_empty() && !address.is_empty() && look.site != address {
+            return Err(Error::BadInput(format!("{} is for {}, not for {address}", secret.name, look.site)));
+        }
+        Ok((secret, if address.is_empty() { look.site } else { address }))
     }
 
     async fn plan_rules(&self, wanted: Vec<(bool, String)>) -> Result<Option<Step>> {

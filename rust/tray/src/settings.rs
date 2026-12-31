@@ -27,7 +27,7 @@ pub enum Page {
 const PAGES: [(Page, &str); 6] = [
     (Page::General, "General"),
     (Page::Backups, "Backups"),
-    (Page::Outside, "Copy of the history"),
+    (Page::Outside, "Audit log"),
     (Page::Phrase, "Recovery phrase"),
     (Page::Permissions, "Permissions"),
     (Page::Servers, "Servers"),
@@ -45,7 +45,7 @@ pub(crate) enum Doing {
     Server(Box<ServerForm>),
     /// Asks once more before this one is removed.
     RemoveServer(String),
-    /// A token or a key for the copy of the history.
+    /// A token or a key for the audit log.
     NewSecret(NewSecret),
 }
 

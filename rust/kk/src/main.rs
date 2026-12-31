@@ -69,6 +69,18 @@ login itself, after the owner's rules, and the question shows the user and the s
          Keys that are only in the agent ssh asked before (ssh-agent of Windows, SSH_AUTH_SOCK) work on, without a question here.
   kk ssh list                           The keys with their public parts.
 
+Settings of KeyKnock (every change waits for the owner's click too; --why "<text>" is shown there):
+  kk settings                           Where the audit log and the backups go, and whether they get there.
+  kk settings audit-log hsm <company/service> [--address <address>]
+         Every line of the history to HSM, with the access key in this record. Without --address to the site of the record.
+  kk settings audit-log telegram <company/service> [--chat <id>] [--all] [--heartbeat <address>]
+         What needs a look to a chat of Telegram, with the token of the bot in this record. --all: every line.
+  kk settings audit-log web <address> [--heartbeat <address>]
+         Every line as JSON to an address that needs no password. One with a password is set in KeyKnock's own settings.
+  kk settings audit-log off
+  kk settings backups <folder>          The backups of every night go there. The first one is made and checked at once.
+         The recovery phrase and passwords are only in KeyKnock's own windows.
+
 Accounts: kk uses the account "default", which may read every record. A restricted client:
   kk client set <name> --read <company/service,company/*>    Creates it or replaces what it may read.
   kk client list | kk client remove <name>
@@ -197,6 +209,7 @@ async fn command(mut args: Vec<OsString>) -> Result<i32> {
         "setup" => first_setup(options(&["--bao", "--port"])?).await,
         "backup" => backup(options(&["--as"])?).await,
         "restore" => restore(options(&["--bao"])?).await,
+        "settings" => settings(Options::parse(&args, &["--address", "--chat", "--heartbeat", "--why", "--as"], &["--all"])?).await,
         "status" => status(options(&[])?).await,
         "help" | "--help" | "-h" => {
             say(HELP);
@@ -790,6 +803,76 @@ async fn backup(o: Options) -> Result<i32> {
     Ok(0)
 }
 
+async fn settings(o: Options) -> Result<i32> {
+    const USAGE: &str = "usage: kk settings | kk settings audit-log hsm <company/service> [--address <address>] | kk settings audit-log telegram <company/service> [--chat <id>] [--all] \
+                         | kk settings audit-log web <address> | kk settings audit-log off | kk settings backups <folder>";
+    let allowed = |names: &[&str]| match ["--address", "--chat", "--heartbeat", "--all"].iter().find(|name| !names.contains(name) && (o.get(name).is_some() || o.has(name))) {
+        Some(name) => Err(usage(format!("{name} does not belong here\n{USAGE}"))),
+        None => Ok(()),
+    };
+    let text = |name: &str| o.get(name).unwrap_or_default().trim().to_owned();
+    let wanted = match &o.words()[..] {
+        [] => {
+            allowed(&[])?;
+            return show_settings().await;
+        }
+        ["audit-log", "off"] => {
+            allowed(&[])?;
+            Change::AuditLogOff
+        }
+        ["audit-log", "hsm", key] => {
+            allowed(&["--address"])?;
+            Change::AuditLogOn { to: AuditLogTo::Hsm { key: key.to_string(), address: text("--address") }, heartbeat: String::new() }
+        }
+        ["audit-log", "telegram", token] => {
+            allowed(&["--chat", "--all", "--heartbeat"])?;
+            Change::AuditLogOn { to: AuditLogTo::Telegram { token: token.to_string(), chat: text("--chat"), all: o.has("--all") }, heartbeat: text("--heartbeat") }
+        }
+        ["audit-log", "web", address] => {
+            allowed(&["--heartbeat"])?;
+            Change::AuditLogOn { to: AuditLogTo::Web { address: address.trim().into() }, heartbeat: text("--heartbeat") }
+        }
+        ["backups", folder] => {
+            allowed(&[])?;
+            Change::BackupsTo(std::path::absolute(folder)?)
+        }
+        _ => return Err(usage(USAGE)),
+    };
+    if change(&o, "kk settings", &[wanted]).await?.is_empty() {
+        say("nothing to do: it is as you want it");
+    }
+    show_settings().await
+}
+
+async fn show_settings() -> Result<i32> {
+    match door()?.outside().await? {
+        None => say("Audit log: off"),
+        Some(outside) => {
+            say(format!("Audit log: {}", outside.place));
+            if let Some(record) = &outside.record {
+                say(format!("  with {record}"));
+            }
+            match (&outside.error, outside.is_waiting) {
+                (Some(x), _) => say(format!("  it does not get through: {}", x.text)),
+                (None, true) => say("  sending"),
+                (None, false) => say("  everything was sent"),
+            }
+            say(match (&outside.heartbeat, &outside.heartbeat_error) {
+                (None, _) => "  no heartbeat".into(),
+                (Some(_), Some(x)) => format!("  the heartbeat does not get through: {}", x.text),
+                (Some(address), None) => format!("  heartbeat every five minutes: {address}"),
+            });
+        }
+    }
+    say(format!("Backups: {}", backups(&DataFolder::usual()?)?));
+    Ok(0)
+}
+
+fn backups(data: &DataFolder) -> Result<String> {
+    let state = BackupState::load(data)?.map(|b| format!("{}, into {}", b.text(chrono::Local::now().fixed_offset()), b.folder.display()));
+    Ok(state.unwrap_or("off".into()))
+}
+
 async fn status(o: Options) -> Result<i32> {
     o.only(0, "usage: kk status")?;
     let data = DataFolder::usual()?;
@@ -812,7 +895,6 @@ async fn status(o: Options) -> Result<i32> {
         Err(x) => say(format!("KeyKnock: not ready ({x})")),
     }
     say(format!("Clients:  {}", setup::clients(&data)?.into_keys().collect::<Vec<_>>().join(", ")));
-    let backups = BackupState::load(&data)?.map(|b| format!("{}, into {}", b.text(chrono::Local::now().fixed_offset()), b.folder.display()));
-    say(format!("Backups:  {}", backups.unwrap_or("off".into())));
+    say(format!("Backups:  {}", backups(&data)?));
     Ok(if rules.is_ok() { 0 } else { 1 })
 }

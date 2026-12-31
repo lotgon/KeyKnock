@@ -487,8 +487,8 @@ pub(crate) fn check_description(text: &str) -> Result<String> {
     Ok(text)
 }
 
-/// The address of the site a secret is for: "https://jira.example.com", "https" when nothing is before it. Everybody sees it, so
-/// it takes no part of an address that usually holds a secret, and a mistake is not repeated in the message.
+/// The site a secret is for: "https://jira.example.com", "https" when nothing is before it. Everybody sees it, so it keeps only the
+/// server and the port: what comes after them can hold a secret. A mistake is not repeated in the message.
 pub fn check_site(text: &str) -> Result<String> {
     let text = text.trim();
     if text.is_empty() {
@@ -496,7 +496,7 @@ pub fn check_site(text: &str) -> Result<String> {
     }
     let url = Url::parse(&if text.contains("://") { text.to_owned() } else { format!("https://{text}") }).ok();
     let is_plain = |url: &Url| matches!(url.scheme(), "http" | "https") && url.has_host() && url.username().is_empty() && url.password().is_none() && url.query().is_none() && url.fragment().is_none();
-    let site = url.filter(is_plain).map(|url| url.as_str().trim_end_matches('/').to_owned()).filter(|site| site.len() <= LONGEST_DESCRIPTION);
+    let site = url.filter(is_plain).map(|url| url.origin().ascii_serialization()).filter(|site| site.len() <= LONGEST_DESCRIPTION);
     site.ok_or_else(|| Error::BadInput("a site is an address such as https://jira.example.com, without a login, \"?\" and \"#\"".into()))
 }
 

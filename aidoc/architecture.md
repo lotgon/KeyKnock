@@ -107,10 +107,14 @@ an `Order` (account, reason, program, folder) and the changes with their values 
 
 - `kk describe` and `--about` are such changes too: KeyKnock's account may only `patch` `secrets/metadata/*`, and the window shows the old and the
   new text; a text that changed while the window was open is not overwritten. `kk new --about` fills only an empty description, because its window does not show the old one. A description that holds a value of the same order is refused, and one from a comment is left out without a word, so that the values get stored; other secrets in it KeyKnock can not know.
-- **Site**: the address a secret is for, in the same place as the description (`custom_metadata`, key `site`, `setup::check_site`): `http` or `https`, without
-  a login, `?` and `#`, because everybody sees it. `kk site <record>=<address> ...` (one question for many), `--site` of `kk set`. It is shown in `kk list`, the
+- **Site**: the address a secret is for, in the same place as the description (`custom_metadata`, key `site`, `setup::check_site`): `http` or `https`, only
+  the server and the port, because everybody sees it and the rest can hold a secret. `kk site <record>=<address> ...` (one question for many), `--site` of `kk set`. It is shown in `kk list`, the
   question, the secrets window, and is the URL in the KeePass copy when the record has no field `url`. A text on the OpenBao page that is no such address
   counts as none. It is a note, not a protection: KeyKnock can not see where a program sends a secret.
+- **Settings** (`kk settings`): the audit log on and off and the folder of the backups are changes too (`Change::AuditLogOn`, `AuditLogOff`, `BackupsTo`), with red
+  lines in the window. The order names the record of a token or key, never a value, and a key whose site is known is sent nowhere else
+  (`Host::key_for`): a program could name a server of its own. The recovery phrase, the readable copy, an address with a password and servers stay in KeyKnock's own
+  windows. These steps do not hold `writing`: closing KeyKnock takes `backing` first, and a backup wants that one too.
 - The window shows what KeyKnock will do, not what a program claims. One order is one window, orders wait for
   each other, a permission is used once.
 - The account `keyknock` may write records, the ask rules, `client-*` policies and users other than `owner` and
@@ -211,9 +215,9 @@ The page "Backups" of the settings: a folder.
   replaces it, a restore on another computer does not bring it back. When only this copy fails, the backup itself counts, and the icon turns orange.
 - **Restore** (`kk restore`, or the button in the setup window): only where there is no store, or a lost one (see `is_lost`): what is left of it goes into `lost-<time>/` and comes back when the restore fails, the history stays; takes the phrase (also typed with a keyboard that is switched to Russian or Ukrainian), and the same ports as before. `kk restore` refuses while KeyKnock runs.
 
-## A copy of the history outside the computer (`outside.rs`, issue 6)
+## The audit log: the history outside the computer (`outside.rs`, issue 6)
 
-Off until the owner switches it on, on the page "Copy of the history" of the settings. One place: a chat of a Telegram bot, an HSM server, or a web address that gets JSON.
+Off until the owner switches it on, on the page "Audit log" of the settings. One place: a chat of a Telegram bot, an HSM server, or a web address that gets JSON.
 
 - **The history is the queue.** `outside.json` holds how far `history.jsonl` was sent (a position in the file, and the time of the last line). `Host::record` wakes the sender, which never holds up a read.
   So lines survive a dead network and an end of KeyKnock, arrive in order, and one can come twice (sent, and killed before the note).
@@ -244,7 +248,7 @@ Administrators, SYSTEM.
 | `clients.json` | client name → list of records it may read (`default` → `*`) |
 | `keys\lock.bin`, `keys\tray.bin`, `keys\client-<name>.bin`, `keys\open.bin` | the locks of the store (see above), password of the tray user, password of each client; encrypted with DPAPI for the Windows user. `door.bin`: the key of the door, new at every start |
 | `backup.json` | backup folder, last backup, last check, last error. No key |
-| `keys\outside.bin`, `outside.json` | where the copy of the history goes (token or key, or the record that holds it, address, header; under DPAPI); how far it was sent. Not in a backup |
+| `keys\outside.bin`, `outside.json` | where the audit log goes (token or key, or the record that holds it, address, header; under DPAPI); how far it was sent. Not in a backup |
 | `history.jsonl` | one JSON line per event: Time, Kind, Who (account), Secret (the record), App and Chain (seen by KeyKnock), Program, Why, Folder (what the client says), RequestId, Until, Always, Signs (an SSH signature: user, fingerprint and names of the server, or what a file is for). Never a value. Lines before 2026-12-23 have no App: their Program may be either |
 | `ssh/agent.sock`, `ssh/git<U+F07C>bash.conf` | the way in for the ssh of Git Bash, new at every start; the settings that lead it there |
 | `openbao.hcl`, the raft data folder, `openbao-server.log` | OpenBao's own files. The config has no keys in it. When `vault.db` is gone from a store that was set up (`DataFolder::is_lost`), KeyKnock does not start OpenBao, which would begin an empty store, and offers the restore |
@@ -306,7 +310,7 @@ A copy with `unins000.exe` beside it is an installed one: it starts with Windows
 | `recovery.rs` | gives up the owner password, a new phrase, the link to the OpenBao page |
 | `backup_file.rs`, `backups.rs` | the backup file; schedule, writing, check, thinning out, restore |
 | `readable_copy.rs`, `keepass_file.rs` | which record becomes which KeePass entry; writes a KeePass file (KDBX 4.0), and reads its own back as a check |
-| `outside.rs`, `hsm.rs` | the copy of the history in Telegram, in HSM or at a web address, heartbeat, alerts |
+| `outside.rs`, `hsm.rs` | the audit log in Telegram, in HSM or at a web address, heartbeat, alerts |
 | `texts.rs` | words for programs and events, for the windows and for the copy outside |
 | `overview.rs` | the records with what the history knows about each, for the secrets window; no values |
 | `ssh_servers.rs` | which servers each SSH key is for, from `~/.ssh/config` and the history |

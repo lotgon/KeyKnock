@@ -595,7 +595,7 @@ async fn the_history_goes_to_another_place() {
     let host = store.start().await;
     let mut screen = Screen::new(SettingsWindow::new(link(), store.data.clone(), host.clone(), Wanted::default(), Arc::default()));
     write(&store.page(&host).await, "acme/hsm", "made-up-key").await;
-    screen.press("Copy of the history");
+    screen.press("Audit log");
     screen.wait_until(|screen| !screen.0.get_by_role(egui::Role::ComboBox).accesskit_node().is_disabled());
     screen.open_list();
     screen.press("Add a new one...");
@@ -632,7 +632,7 @@ async fn the_history_goes_to_another_place() {
     screen.wait_for("Everything was sent.");
     assert!(screen.has(&format!("On: http://127.0.0.1:{port}")) && !screen.has("hidden-part") && screen.has("Heartbeat every five minutes"));
     screen.press("Switch off");
-    screen.wait_for("The history stays on this computer only.");
+    screen.wait_for("The audit log is off: the history stays on this computer only.");
     assert!(screen.has("Send a test and switch on") && !screen.has("hidden-part") && host.outside().is_none());
     screen.0.get_by_label("HSM").click();
     screen.steps();
@@ -663,7 +663,7 @@ async fn the_history_goes_to_another_place() {
     screen.wait_for("Everything was sent.");
     assert!(screen.has(&format!("On: HSM, http://127.0.0.1:{port}")) && !screen.has("made-up-key") && screen.has("Its key is in the record hsm-key."));
     let heard = heard.lock().unwrap().to_lowercase();
-    assert!(heard.contains("sends its history here from now on") && heard.contains("authorization: bearer made-up-header") && heard.contains("is not copied to another place any more") && heard.contains("key: made-up-key"));
+    assert!(heard.contains("sends its audit log here from now on") && heard.contains("authorization: bearer made-up-header") && heard.contains("the audit log is switched off") && heard.contains("key: made-up-key"));
     host.stop().await;
 }
 

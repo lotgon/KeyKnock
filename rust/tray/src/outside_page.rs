@@ -1,4 +1,4 @@
-//! The page "Copy of the history" of the settings: where it goes outside this computer.
+//! The page "Audit log" of the settings: where it goes outside this computer.
 
 use crate::look;
 use crate::settings::{Doing, Page, SettingsWindow};
@@ -161,7 +161,7 @@ fn state(ui: &mut Ui, outside: &Outside) -> bool {
     if let Some(record) = &outside.record {
         ui.label(format!("Its key is in the record {record}. When you change it there, KeyKnock takes the new one."));
     }
-    failure(ui, "The history", &outside.error);
+    failure(ui, "The audit log", &outside.error);
     if outside.error.is_some() {
         look::hint(ui, "Nothing is lost: the lines wait in the history of this computer. Programs get their secrets meanwhile.");
     }
@@ -238,7 +238,7 @@ impl SettingsWindow {
         let buttons: &[&str] = if outside.is_some() { &[] } else { &["Send a test and switch on"] };
         let mut pressed = look::bottom(ui, &self.work.line, working, buttons).is_some();
         let mut new = None;
-        look::page(ui, "Copy of the history", working, |ui| {
+        look::page(ui, "Audit log", working, |ui| {
             ui.label("New lines of the history also go to a place outside this computer. Who gets hold of a password here can delete the traces here, but not there.");
             look::hint(ui, "No secret value is ever sent. But that place learns the names of your secrets, programs, servers and folders, and what a program says it needs them for.");
             ui.add_space(6.0);
@@ -261,7 +261,7 @@ impl SettingsWindow {
         if outside.is_some() {
             return self.work.start(&self.link, ui, "Sending the last lines...", async move { host.switch_off_outside().await }, |w, arrived| {
                 let last = if arrived { "" } else { " The place was not told: the last lines did not get there." };
-                w.work.note(format!("The history stays on this computer only.{last}"));
+                w.work.note(format!("The audit log is off: the history stays on this computer only.{last}"));
             });
         }
         let missing = match self.outside_form.kind {

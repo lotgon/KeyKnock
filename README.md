@@ -15,7 +15,7 @@ OpenBao keeps the secrets and checks the rights. KeyKnock makes every access vis
 - **Who really asks:** KeyKnock looks up the process, its parents and its signature (`kk < bash < claude.exe`,
   signed by Anthropic). A name that a program gives itself is shown only as what it says.
 - **A history** of every request, with a filter. No values in it, ever.
-- **A copy of the history outside the computer,** in a Telegram chat, in the monitoring server HSM or at a web address: who gets hold of a secret here can not take back the message about it. Off until you switch it on.
+- **An audit log outside the computer:** what happens in KeyKnock is also sent to a Telegram chat, the monitoring server HSM or a web address. Who gets hold of a secret here can not take back the message about it. Off until you switch it on.
 - **One place instead of `.env` files.** A secret belongs to a service of a company (`acme/jira-viewer`),
   not to a project: the Jira that fifteen projects use is stored once. A project commits a
   `keyknock.env` that lists the variables it may use, with names and no values, the same for the whole
@@ -92,7 +92,7 @@ KeyKnock starts `bao.exe` itself, listens on `127.0.0.1` only, and keeps everyth
 
 KeyKnock sends nothing to anybody unless you ask it to. It has no telemetry and does not look for updates. It uses the network only for these:
 the servers that you add in the settings, `kk new` (Claude's or ChatGPT's page in your browser, and GitHub when you name a repository), links that you open,
-and the [copy of the history](#a-copy-of-the-history-outside-the-computer) when you switch it on.
+and the [audit log](#the-audit-log) when you switch it on.
 Everything else goes through `127.0.0.1`, to the OpenBao on this computer. What a cloud drive does with a backup in its folder is up to that drive.
 
 ## Install
@@ -200,12 +200,13 @@ ssh deploy@web.example.com                           # KeyKnock asks: log in to 
 **Moving a project from `.env`, and working as a team:** [docs/from-env-files.md](docs/from-env-files.md).
 **Text for an AI agent's instructions** (`CLAUDE.md`, `AGENTS.md`): [docs/for-ai-agents.md](docs/for-ai-agents.md).
 
-## A copy of the history outside the computer
+## The audit log
 
-Who gets into your computer can delete the history there. So KeyKnock can send every new line of it to another place at once. Open **Settings...** in the menu
-of the key icon, then **Copy of the history**. A first message has to arrive before anything is switched on.
+Who gets into your computer can delete the history there. So KeyKnock can send every new line of it to another place at once: that is the audit log. Open **Settings...** in the menu
+of the key icon, then **Audit log**. A first message has to arrive before anything is switched on.
 
 The token of the bot or the access key of HSM is a record of KeyKnock like every other secret: choose it there, or add it on the same page with **Add a new one...**. When you change it later, KeyKnock takes the new one.
+An AI agent can prepare all this for you: `kk settings audit-log hsm acme/hsm`, and `kk settings` shows whether the lines get there. You see in a window what would go where, and nothing changes before you allow it.
 A key can note the site it is for. Then choosing it fills in the address too; when none is noted, KeyKnock notes the address of HSM after the first message has arrived there.
 
 No secret value is ever sent. But the place learns the names of your secrets, programs, servers and folders, and what a program says it needs a secret for.
@@ -235,7 +236,7 @@ After three minutes the key icon turns orange.
 that has to be asked for regularly, and warn you when that stops. Put it into the field "Heartbeat": KeyKnock asks for it every five minutes. Set the service to
 some more, such as 15 minutes, and remember that it also warns when the computer is off. Without an address of its own the heartbeat goes to the web address, and with Telegram there is none. HSM has the sensor `Alive` instead.
 
-A backup does not hold these settings: after a restore switch the copy on again.
+A backup does not hold these settings: after a restore switch the audit log on again.
 
 ## Backups
 

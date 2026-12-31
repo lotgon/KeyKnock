@@ -1,4 +1,4 @@
-//! A copy of the history in a place outside this computer. Whoever reads a secret here can clean up here, but not there.
+//! The audit log: every new line of the history also goes to a place outside this computer. Whoever reads a secret here can clean up here, but not there.
 //!
 //! The history itself is the queue: KeyKnock keeps how far it has been sent. So nothing gets lost while the place does not
 //! answer or KeyKnock does not run, everything arrives in order, and a line can arrive twice.
@@ -69,7 +69,7 @@ struct Target {
 }
 
 /// What the owner sees about it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Outside {
     /// Without anything secret.
     pub place: String,
@@ -83,7 +83,7 @@ pub struct Outside {
     pub record: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Failure {
     /// What went wrong at the last try.
     pub text: String,
@@ -96,7 +96,7 @@ impl Outside {
     pub fn problem(&self) -> Option<&'static str> {
         let lasts = |failure: &Option<Failure>| failure.as_ref().is_some_and(|f| f.lasts);
         match () {
-            _ if lasts(&self.error) => Some("The copy of the history does not get out"),
+            _ if lasts(&self.error) => Some("The audit log does not get out"),
             _ if lasts(&self.heartbeat_error) => Some("The heartbeat does not get out"),
             _ => None,
         }
@@ -153,7 +153,7 @@ impl Outgoing {
     pub fn has_news(&self, e: &AccessEvent) {
         if matches!(e.kind, AccessKind::Write | AccessKind::Delete) && self.target().is_some_and(|t| t.place.record().is_some_and(|r| r.name == e.secret)) {
             self.is_stale.store(true, Ordering::SeqCst);
-            // a new key can be what a failing copy waits for
+            // a new key can be what a failing audit log waits for
             self.changed.iter().for_each(Notify::notify_one);
         }
         self.news.notify_one();
@@ -515,7 +515,7 @@ impl Host {
     async fn read_for_outside(&self, secret: &SecretRef) -> Result<Zeroizing<String>> {
         let missing = || Error::State(format!("there is no {}#{} on this computer", secret.name, secret.field));
         let event = Order { client: DEFAULT_CLIENT.into(), ..Order::default() }.event(AccessKind::Read, &secret.name);
-        let event = AccessEvent { program: "KeyKnock".into(), why: "To send the copy of the history".into(), ..event };
+        let event = AccessEvent { program: "KeyKnock".into(), why: "To send the audit log".into(), ..event };
         let mut bao = self.login_of(DEFAULT_CLIENT, &event).await?;
         let read = async {
             // tried again and again while it is missing, and this look leaves no line
@@ -546,7 +546,7 @@ impl Host {
         if !target.heartbeat.is_empty() {
             expect_success(HTTP.get(&*target.heartbeat)).await.map_err(|x| Error::State(format!("The address for the heartbeat: {x}")))?;
         }
-        let hello = Message { kind: "hello", text: "KeyKnock sends its history here from now on.".into(), event: None, is_loud: true };
+        let hello = Message { kind: "hello", text: "KeyKnock sends its audit log here from now on.".into(), event: None, is_loud: true };
         target.place.send(&hello).await?;
         let title = target.place.title();
         let address = if let Place::Hsm(hsm) = &target.place { hsm.address.to_string() } else { String::new() };
@@ -562,7 +562,7 @@ impl Host {
             self.outgoing.set(Some(target), Some(sent));
         }
         self.ui.state_changed();
-        self.record_outside(&format!("a copy of the history goes to {title}"))?;
+        self.record_outside(&format!("the audit log goes to {title}"))?;
         // the key has just worked there
         if let Some(record) = record && let Err(x) = self.note_site(&record.name, &address).await {
             log::error(&format!("The site of {} could not be noted", record.name), &x);
@@ -572,7 +572,7 @@ impl Host {
 
     /// The last line that goes out says so. `false`: it did not get there.
     pub async fn switch_off_outside(&self) -> Result<bool> {
-        self.record_outside("the history is not copied to another place any more")?;
+        self.record_outside("the audit log is switched off")?;
         let last = async {
             loop {
                 match self.send_next().await {
@@ -643,7 +643,7 @@ impl Host {
             return Duration::ZERO;
         };
         if had.as_ref().is_none_or(|(_, before)| *before != x.to_string()) {
-            log::error(if what == LINES { "The history could not be sent" } else { "The heartbeat could not be sent" }, x);
+            log::error(if what == LINES { "The audit log could not be sent" } else { "The heartbeat could not be sent" }, x);
         }
         errors[what] = Some((had.map_or_else(Instant::now, |(since, _)| since), x.to_string()));
         drop(errors);
@@ -752,6 +752,6 @@ mod tests {
         let state = |error, heartbeat_error| Outside { place: String::new(), heartbeat: None, is_waiting: false, error, heartbeat_error, record: None }.problem();
         assert_eq!((None, None), (state(None, None), state(failure(false), failure(false))));
         assert_eq!(Some("The heartbeat does not get out"), state(failure(false), failure(true)));
-        assert_eq!(Some("The copy of the history does not get out"), state(failure(true), failure(true)));
+        assert_eq!(Some("The audit log does not get out"), state(failure(true), failure(true)));
     }
 }

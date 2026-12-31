@@ -585,6 +585,19 @@ async fn changes_go_through_the_owner() {
     has(&kk.run(&["site", "many/one=https://one.example.com"]).await, 0, &["nothing to do"]);
     has(&kk.run(&["site", "many/none=one.example.com"]).await, 2, &["there is no record many/none"]);
     has(&kk.run(&["site", "many/one"]).await, 2, &["usage: kk site"]);
+    // the settings, after the owner's yes
+    owner.changes.lock().unwrap().clear();
+    has(&kk.run(&["settings"]).await, 0, &["Audit log: off\n", "Backups: off\n"]);
+    has(&kk.run(&["settings", "audit-log", "off"]).await, 0, &["nothing to do"]);
+    has(&kk.run(&["settings", "audit-log", "hsm", "many/none", "--address", "https://hsm.example.com"]).await, 2, &["there is no many/none#value"]);
+    has(&kk.run(&["settings", "audit-log", "hsm", "many/two", "--all"]).await, 2, &["--all does not belong here", "usage: kk settings"]);
+    has(&kk.run(&["settings", "audit-log"]).await, 2, &["usage: kk settings"]);
+    assert!(owner.changes.lock().unwrap().is_empty());
+    owner.change.lock().unwrap().replace(false);
+    has(&kk.run(&["settings", "audit-log", "web", "https://log.example.com/keyknock"]).await, 5, &["the owner denied it"]);
+    assert_eq!(vec!["!send the audit log to: https://log.example.com/keyknock"], owner.change_question());
+    owner.change.lock().unwrap().replace(true);
+    has(&kk.run(&["settings"]).await, 0, &["Audit log: off\n"]);
     // a comment that repeats a value is left out, and the values are stored
     owner.changes.lock().unwrap().clear();
     kk.file("keyknock.env", "KK_TEST_VALUE=kk:noted/one#url # see fake-from-env\nKK_TEST_OTHER=kk:noted/two # of a test\n");
