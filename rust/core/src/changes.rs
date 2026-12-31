@@ -193,7 +193,8 @@ impl Host {
         if !site.trim().is_empty() {
             changes.push(Change::Site { record: secret.written(), site: site.into(), only_new: false });
         }
-        let _changing = self.changing.lock().await;
+        // the owner sits before this window, and the other question may wait for hours
+        let _changing = self.changing.try_lock().map_err(|_| Error::State("Another change waits for your answer in a window of KeyKnock. Answer it first, then save this one.".into()))?;
         let steps = self.plan(changes).await?;
         if steps.iter().any(|step| matches!(step.act, Act::Fields { known: Some(_), .. })) {
             return Err(Error::BadInput(format!("There is a record {} already. Choose it in the list, or take another name.", secret.name)));
@@ -204,8 +205,9 @@ impl Host {
 
     /// Notes the site of a record on this computer when none is noted. Nobody is asked: the owner has just used the two together
     /// in KeyKnock's own window.
+    /// Only a help, so it does not wait while the owner is asked about another change.
     pub(crate) async fn note_site(&self, record: &str, site: &str) -> Result<()> {
-        let _changing = self.changing.lock().await;
+        let Ok(_changing) = self.changing.try_lock() else { return Ok(()) };
         let steps = self.plan(vec![Change::Site { record: format!("{}@{record}", SecretRef::HERE), site: site.into(), only_new: true }]).await?;
         if steps.is_empty() {
             return Ok(());
