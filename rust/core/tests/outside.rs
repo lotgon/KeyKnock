@@ -136,7 +136,7 @@ async fn a_web_address_gets_every_line_in_order_and_no_value() {
     host.stop().await;
     let host = store.start().await; // also over an end of KeyKnock
     place.is_down.store(false, SeqCst);
-    let sent = |host: &Host| host.history.last(100_000).unwrap().iter().rev().map(|e| format!("{:?} {}", e.kind, if e.secret.chars().count() > 1000 { e.secret.chars().take(1000).chain(['\u{2026}']).collect() } else { e.secret.clone() })).skip_while(|l| !l.starts_with("Admin a copy")).collect::<Vec<_>>();
+    let sent = |host: &Host| host.history.last(100_000).unwrap().iter().rev().map(|e| format!("{:?} {}", e.kind, if e.secret.chars().count() > 1000 { e.secret.chars().take(1000).chain(['\u{2026}']).collect() } else { e.secret.clone() })).skip_while(|l| !l.starts_with("Admin the audit log goes")).collect::<Vec<_>>();
     wait_for(|| place.lines() == sent(&host) && host.outside().unwrap().error.is_none()).await;
     assert!(place.lines().iter().filter(|l| *l == "Read acme/jira").count() == 5);
 
