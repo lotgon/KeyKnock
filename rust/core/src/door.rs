@@ -126,6 +126,9 @@ pub struct RecordInfo {
     /// Its description, or empty.
     #[serde(default)]
     pub about: String,
+    /// The site its secret is for, or empty.
+    #[serde(default)]
+    pub site: String,
     /// The public part of an SSH key ("ssh-ed25519 AAAA..."), or empty.
     #[serde(default)]
     pub ssh_key: String,
@@ -480,10 +483,10 @@ impl Host {
         let mut result = vec![];
         for name in setup::list_secrets(bao).await? {
             // the owner can make any name on the OpenBao page, and an odd one would be a path to something else
-            let Look { fields, about, ssh_key } = if name.parse::<SecretRef>().is_ok() { setup::look(bao, &name).await? } else { Look::nothing(Fields::Missing) };
+            let Look { fields, about, site, ssh_key } = if name.parse::<SecretRef>().is_ok() { setup::look(bao, &name).await? } else { Look::nothing(Fields::Missing) };
             let fields = if let Fields::Names(fields) = fields { fields } else { vec![] };
             let ssh_key = if fields.iter().any(|f| f == SSH_FIELD) { ssh_key } else { String::new() };
-            result.push(RecordInfo { asks: self.asks_every_time(&name).await, name, fields, about, ssh_key });
+            result.push(RecordInfo { asks: self.asks_every_time(&name).await, name, fields, about, site, ssh_key });
         }
         Ok(result)
     }

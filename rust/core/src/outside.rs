@@ -489,10 +489,10 @@ impl Host {
         })
     }
 
-    /// The records a token or a key can come from, one entry for each field. Names, no values.
-    pub async fn records_for_outside(&self) -> Result<Vec<SecretRef>> {
+    /// The records a token or a key can come from, one entry for each field, with its site. No values.
+    pub async fn records_for_outside(&self) -> Result<Vec<(SecretRef, String)>> {
         let records = self.records_of(&Order { client: DEFAULT_CLIENT.into(), ..Order::default() }).await?;
-        let fields = records.into_iter().flat_map(|r| r.fields.into_iter().filter(|f| f != SSH_FIELD).map(move |field| SecretRef { place: Some(SecretRef::HERE.into()), name: r.name.clone(), field }));
+        let fields = records.into_iter().flat_map(|r| r.fields.into_iter().filter(|f| f != SSH_FIELD).map(move |field| (SecretRef { place: Some(SecretRef::HERE.into()), name: r.name.clone(), field }, r.site.clone())));
         Ok(fields.collect())
     }
 
@@ -549,9 +549,11 @@ impl Host {
         let hello = Message { kind: "hello", text: "KeyKnock sends its history here from now on.".into(), event: None, is_loud: true };
         target.place.send(&hello).await?;
         let title = target.place.title();
+        let address = if let Place::Hsm(hsm) = &target.place { hsm.address.to_string() } else { String::new() };
         if let (Some(hidden), Some(typed)) = (target.place.hidden(), typed) {
             *hidden = typed;
         }
+        let record = target.place.record().filter(|_| !address.is_empty());
         {
             let _sending = self.outgoing.sending.lock().await;
             let sent = Sent { position: self.history.size()?, last: Local::now().fixed_offset(), again: false };
@@ -560,7 +562,12 @@ impl Host {
             self.outgoing.set(Some(target), Some(sent));
         }
         self.ui.state_changed();
-        self.record_outside(&format!("a copy of the history goes to {title}"))
+        self.record_outside(&format!("a copy of the history goes to {title}"))?;
+        // the key has just worked there
+        if let Some(record) = record && let Err(x) = self.note_site(&record.name, &address).await {
+            log::error(&format!("The site of {} could not be noted", record.name), &x);
+        }
+        Ok(())
     }
 
     /// The last line that goes out says so. `false`: it did not get there.
@@ -680,7 +687,8 @@ impl Host {
                 continue;
             };
             // KeyKnock runs also when the record with the token is gone, so an address for the heartbeat hears it all the same
-            let place = self.filled(target.place).await;
+            // and of Telegram only a warning about the backup needs it
+            let place = if matches!(target.place, Place::Telegram { .. }) { Ok(target.place) } else { self.filled(target.place).await };
             let mut done = async {
                 match &place {
                     _ if !target.heartbeat.is_empty() => expect_success(HTTP.get(&*target.heartbeat)).await,
@@ -705,7 +713,7 @@ impl Host {
                     }
                 }
             } else if old_backup.needs_warning(is_old, Instant::now()) && let (Some(backup), Ok(place)) = (backup, &place) {
-                match place.send(&Message::alert(backup.text(now))).await {
+                match async { self.filled(place.clone()).await?.send(&Message::alert(backup.text(now))).await }.await {
                     Ok(()) => old_backup.warned = Some(Instant::now()),
                     Err(x) => log::error("The warning about the backup could not be sent", &x),
                 }

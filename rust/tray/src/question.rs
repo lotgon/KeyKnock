@@ -280,6 +280,7 @@ impl Window for Ask {
                 look::hint(ui, about);
             }
         };
+        let site = |record: &str| question.sites.get(record);
         let picture = match &e.signs {
             None => Picture::Read,
             Some(Signs::Login { .. }) => Picture::LogIn,
@@ -306,6 +307,9 @@ impl Window for Ask {
                 big(ui, record);
                 about(ui, record);
             });
+            if let Some(site) = site(record) {
+                field(ui, "Site", |ui| _ = look::one_line(ui, texts::site(site)).on_hover_text(site));
+            }
         } else {
             head(ui, picture, e, &format!("read {} secrets", records.len()));
             field(ui, "Secrets", |ui| {
@@ -313,6 +317,9 @@ impl Window for Ask {
                 ScrollArea::vertical().max_height(130.0).auto_shrink([false, true]).show(ui, |ui| {
                     for record in records {
                         ui.label(look::bold(record));
+                        if let Some(site) = site(record) {
+                            look::hint(ui, format!("for {}", texts::site(site)));
+                        }
                         about(ui, record);
                         ui.add_space(3.0);
                     }

@@ -4,7 +4,7 @@ mod common;
 
 use axum::{Router, extract::State, http::{HeaderMap, StatusCode, Uri}};
 use common::{Store, no_bao, read, write};
-use keyknock_core::{AccessEvent, AccessKind, Answer, BackupState, Error, Failure, Host, OutsidePlace};
+use keyknock_core::{AccessEvent, AccessKind, Answer, BackupState, Change, Door, Error, Failure, Host, Order, OutsidePlace};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::SeqCst}};
 use std::time::{Duration, Instant};
@@ -365,9 +365,11 @@ async fn the_key_of_the_place_can_stay_in_its_record() {
     write(&page, "acme/hsm", "another-key").await;
     assert_eq!("HSM says: Invalid access key", host.switch_on_outside(hsm("kk:acme/hsm"), "").await.unwrap_err().to_string());
     write(&page, "acme/hsm", "made-up-key").await;
-    assert_eq!(vec!["acme/hsm"], host.records_for_outside().await.unwrap().iter().map(|r| r.short()).collect::<Vec<_>>());
+    assert_eq!(vec![("acme/hsm".to_owned(), String::new())], host.records_for_outside().await.unwrap().into_iter().map(|(r, site)| (r.short(), site)).collect::<Vec<_>>());
     host.switch_on_outside(hsm("kk:acme/hsm"), "").await.unwrap();
     assert_eq!(Some("acme/hsm".into()), host.outside().unwrap().record);
+    // it worked there, so that is its site from now on
+    assert_eq!(address, host.records_for_outside().await.unwrap()[0].1);
     let kept = store.data.load_secret("outside").unwrap();
     assert!(kept.contains("kk:acme/hsm") && !kept.contains("made-up-key"));
 
@@ -401,6 +403,34 @@ async fn the_key_of_the_place_can_stay_in_its_record() {
     wait_for(|| is_sent("acme/after")).await;
     host.stop().await;
     assert!(!place.all().contains("fake-value"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_question_does_not_hold_up_the_settings() {
+    if no_bao() {
+        return;
+    }
+    let store = Store::shared(100).await;
+    let host = store.start().await;
+    let (_place, address) = Place::start().await;
+    write(&store.page(&host).await, "acme/hsm", "made-up-key").await;
+    *store.owner.keep_changes.lock().unwrap() = true;
+    let door = Door::new(&store.data).unwrap();
+    let asking = tokio::spawn(async move {
+        let order = Order { client: "default".into(), ..Default::default() };
+        door.change(&order, &[Change::AskAdd("acme/other".into())]).await
+    });
+    wait_for(|| !store.owner.open_changes.lock().unwrap().is_empty()).await;
+    let error = host.add_record("acme/new", "", "", "fake-value").await.unwrap_err().to_string();
+    assert!(error.starts_with("Another change waits for your answer"), "{error}");
+    let on = host.switch_on_outside(OutsidePlace::hsm(&address, "kk:acme/hsm"), "");
+    tokio::time::timeout(Duration::from_secs(30), on).await.expect("it does not wait for the other question").unwrap();
+    assert!(!asking.is_finished());
+    for question in store.owner.open_changes.lock().unwrap().drain(..) {
+        question.reply.send(false);
+    }
+    asking.await.unwrap().unwrap();
+    host.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

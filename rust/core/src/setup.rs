@@ -8,7 +8,7 @@ use crate::gate::{RULES_MOUNT, SERVERS_DATA, SERVERS_META, TRAY_USER};
 use crate::{BaoClient, DataFolder, Error, Host, KeyLock, Permission, Result, SecretRef, Settings, StoreKey, StoreLocks, Ui, crypto, log, phrase, ssh};
 use chrono::DateTime;
 use regex::Regex;
-use reqwest::Method;
+use reqwest::{Method, Url};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::net::{Ipv4Addr, TcpListener};
@@ -417,13 +417,15 @@ pub(crate) struct Look {
     pub fields: Fields,
     /// Its description, or empty.
     pub about: String,
+    /// The site its secret is for, or empty.
+    pub site: String,
     /// The public part of an SSH key, or empty. It stays when the key itself is deleted.
     pub ssh_key: String,
 }
 
 impl Look {
     pub(crate) fn nothing(fields: Fields) -> Look {
-        Look { fields, about: String::new(), ssh_key: String::new() }
+        Look { fields, about: String::new(), site: String::new(), ssh_key: String::new() }
     }
 }
 
@@ -436,14 +438,44 @@ pub(crate) async fn look(bao: &BaoClient, record: &str) -> Result<Look> {
         300.. => Err(Error::Bao { status, message: format!("fields of {record}: {status}") }),
         _ => {
             let names = body["data"]["subkeys"].as_object().map(|f| f.keys().cloned().collect()).unwrap_or_default();
-            let about = all_in_one_line(metadata[DESCRIPTION].as_str().unwrap_or_default());
-            Ok(Look { fields: Fields::Names(names), about, ssh_key: ssh::from_metadata(metadata) })
+            let about = all_in_one_line(metadata[Note::About.key()].as_str().unwrap_or_default());
+            // the owner can write anything there on the OpenBao page
+            let site = check_site(metadata[Note::Site.key()].as_str().unwrap_or_default()).unwrap_or_default();
+            Ok(Look { fields: Fields::Names(names), about, site, ssh_key: ssh::from_metadata(metadata) })
         }
     }
 }
 
-/// Where a record keeps its description: OpenBao's page shows it under "Metadata". It is no secret and stays when the value changes.
-const DESCRIPTION: &str = "description";
+/// What is noted at a record, beside its values: OpenBao's page shows it under "Metadata". It is no secret and stays when the value changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Note {
+    About,
+    Site,
+}
+
+impl Note {
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Note::About => "description",
+            Note::Site => "site",
+        }
+    }
+
+    pub(crate) fn check(self, text: &str) -> Result<String> {
+        match self {
+            Note::About => check_description(text),
+            Note::Site => check_site(text),
+        }
+    }
+
+    pub(crate) fn of(self, look: &Look) -> &str {
+        match self {
+            Note::About => &look.about,
+            Note::Site => &look.site,
+        }
+    }
+}
+
 /// OpenBao takes no more, in bytes.
 pub const LONGEST_DESCRIPTION: usize = 512;
 
@@ -455,10 +487,23 @@ pub(crate) fn check_description(text: &str) -> Result<String> {
     Ok(text)
 }
 
+/// The address of the site a secret is for: "https://jira.example.com", "https" when nothing is before it. Everybody sees it, so
+/// it takes no part of an address that usually holds a secret, and a mistake is not repeated in the message.
+pub fn check_site(text: &str) -> Result<String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(String::new());
+    }
+    let url = Url::parse(&if text.contains("://") { text.to_owned() } else { format!("https://{text}") }).ok();
+    let is_plain = |url: &Url| matches!(url.scheme(), "http" | "https") && url.has_host() && url.username().is_empty() && url.password().is_none() && url.query().is_none() && url.fragment().is_none();
+    let site = url.filter(is_plain).map(|url| url.as_str().trim_end_matches('/').to_owned()).filter(|site| site.len() <= LONGEST_DESCRIPTION);
+    site.ok_or_else(|| Error::BadInput("a site is an address such as https://jira.example.com, without a login, \"?\" and \"#\"".into()))
+}
+
 /// Of a record that is there. An empty text removes it. What else somebody noted there stays.
-pub(crate) async fn write_description(bao: &BaoClient, record: &str, text: &str) -> Result<()> {
+pub(crate) async fn write_note(bao: &BaoClient, record: &str, note: Note, text: &str) -> Result<()> {
     let text = if text.is_empty() { Value::Null } else { text.into() };
-    bao.must(Method::PATCH, &format!("secrets/metadata/{record}"), Some(&json!({ "custom_metadata": { DESCRIPTION: text } }))).await.map(drop)
+    bao.must(Method::PATCH, &format!("secrets/metadata/{record}"), Some(&json!({ "custom_metadata": { note.key(): text } }))).await.map(drop)
 }
 
 /// The public part of an SSH key, beside the record with the private one.

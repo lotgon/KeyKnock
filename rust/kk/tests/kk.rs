@@ -578,14 +578,21 @@ async fn changes_go_through_the_owner() {
     has(&kk.run(&["describe", "many/none", ""]).await, 2, &["there is no record many/none"]);
     has(&kk.run(&["describe", "many/none", "x"]).await, 2, &["there is no record many/none", "Nothing was changed."]);
     has(&kk.run(&["describe", "many/one"]).await, 2, &["usage: kk describe"]);
+    owner.changes.lock().unwrap().clear();
+    has(&kk.run(&["site", "many/one=one.example.com", "many/two=http://two.example.com:8080/"]).await, 0, &["noted the site of many/one, many/two\n"]);
+    assert_eq!(vec!["site of many/one: https://one.example.com", "site of many/two: http://two.example.com:8080"], owner.change_question());
+    has(&kk.run(&["list"]).await, 0, &["      The first of many; its user\n      https://one.example.com\n"]);
+    has(&kk.run(&["site", "many/one=https://one.example.com"]).await, 0, &["nothing to do"]);
+    has(&kk.run(&["site", "many/none=one.example.com"]).await, 2, &["there is no record many/none"]);
+    has(&kk.run(&["site", "many/one"]).await, 2, &["usage: kk site"]);
     // a comment that repeats a value is left out, and the values are stored
     owner.changes.lock().unwrap().clear();
     kk.file("keyknock.env", "KK_TEST_VALUE=kk:noted/one#url # see fake-from-env\nKK_TEST_OTHER=kk:noted/two # of a test\n");
     has(&kk.with(&[("KK_TEST_VALUE", "fake-from-env"), ("KK_TEST_OTHER", "fake-other")], &["set", "--from-env", "KK_TEST_VALUE,KK_TEST_OTHER"]).await, 0, &["noted/one", "noted/two"]);
     assert_eq!(vec!["new record: noted/one#url", "new record: noted/two#value", "description of noted/two: of a test"], owner.change_question());
     owner.changes.lock().unwrap().clear();
-    has(&kk.with(&value, &["set", "made/described", "--from-env", "KK_TEST_VALUE", "--about", "Made by a test"]).await, 0, &["stored made/described#value"]);
-    assert_eq!(vec!["new record: made/described#value", "description of made/described: Made by a test"], owner.change_question());
+    has(&kk.with(&value, &["set", "made/described", "--from-env", "KK_TEST_VALUE", "--about", "Made by a test", "--site", "made.example.com"]).await, 0, &["stored made/described#value"]);
+    assert_eq!(vec!["new record: made/described#value", "description of made/described: Made by a test", "site of made/described: https://made.example.com"], owner.change_question());
     has(&kk.with(&value, &["set", "--from-env", "KK_TEST_VALUE", "--about", "x"]).await, 2, &["--about describes one record"]);
 
     has(&kk.run(&["client", "set", "robot", "--read", "acme/gitlab"]).await, 0, &[]);

@@ -76,7 +76,7 @@ async fn the_door_gives_what_the_owner_allows() {
     let looked = door.check(&order(""), &names(&[viewer, admin, "acme/jira-viewer#user", "acme/none"])).await.unwrap();
     let states: Vec<_> = looked.iter().map(|c| (c.state, c.asks)).collect();
     assert_eq!(vec![(VarState::Present, false), (VarState::Present, true), (VarState::MissingField, false), (VarState::MissingRecord, false)], states);
-    let record = |name: &str, fields: &[&str], asks| RecordInfo { name: name.into(), fields: names(fields), asks, about: String::new(), ssh_key: String::new() };
+    let record = |name: &str, fields: &[&str], asks| RecordInfo { name: name.into(), fields: names(fields), asks, about: String::new(), site: String::new(), ssh_key: String::new() };
     let all = [record("acme/gitlab", &["value"], false), record("acme/jira-admin", &["password"], true), record("acme/jira-viewer", &["password", "url"], false), record("acme/prod-db", &["password"], true)];
     assert_eq!(all, *door.list(&order("")).await.unwrap());
     assert_eq!(names(&["acme/jira-admin", "*/prod-*"]), door.rules().await.unwrap());
@@ -432,6 +432,10 @@ async fn nobody_writes_or_reads_around_keyknock() {
     host.stop().await;
 }
 
+fn site(record: &str, site: &str, only_new: bool) -> Change {
+    Change::Site { record: record.into(), site: site.into(), only_new }
+}
+
 fn describe(record: &str, text: &str, only_new: bool) -> Change {
     Change::Describe { record: record.into(), text: text.into(), only_new }
 }
@@ -484,6 +488,28 @@ async fn a_record_says_what_it_is_for() {
     owner.say(Answer::Once);
     same(values(&[("acme/jira#value", "fake-jira-2")]), door.read(&order(""), &names(&["acme/jira#value"])).await);
     assert_eq!("Jira of Acme, reads only, 5 €", owner.question().about["acme/jira"]);
+
+    // the site is beside it, and in the question too
+    let site_of = async |record: &str| door.list(&order("")).await.unwrap().into_iter().find(|r| r.name == record).unwrap().site;
+    assert_eq!(done(&["acme/jira"]), change(&[site("acme/jira", " Jira.example.com/ ", false)]).await);
+    assert_eq!(vec!["site of acme/jira: https://jira.example.com"], owner.change_question());
+    assert_eq!(("https://jira.example.com", "Jira of Acme, reads only, 5 €"), (&*site_of("acme/jira").await, &*about("acme/jira").await));
+    assert!(all_lines(&host).iter().any(|l| l.kind == AccessKind::Write && l.secret == "acme/jira (site)"));
+    owner.say(Answer::Once);
+    same(values(&[("acme/jira#value", "fake-jira-2")]), door.read(&order(""), &names(&["acme/jira#value"])).await);
+    assert_eq!("https://jira.example.com", owner.question().sites["acme/jira"]);
+    assert_eq!(done(&[]), change(&[site("acme/jira", "https://other.example.com", true)]).await);
+    for wrong in ["https://me:secret@jira.example.com", "https://jira.example.com/?token=secret", "https://jira.example.com/#secret", "ftp://jira.example.com", "file:///secret", "not a secret"] {
+        let Err(Error::BadInput(message)) = change(&[site("acme/jira", wrong, false)]).await else { panic!("{wrong}") };
+        assert!(message.starts_with("a site is an address") && !message.contains("secret"), "{message}");
+    }
+    // anything can be written on the page of OpenBao
+    page.must(Method::PATCH, "secrets/metadata/acme/jira", Some(&json!({ "custom_metadata": { "site": "javascript:alert(1)" } }))).await.unwrap();
+    assert_eq!("", site_of("acme/jira").await);
+    assert_eq!(done(&["acme/jira", "acme/jira"]), change(&[site("acme/jira", "http://10.0.0.5:8080", false), describe("acme/jira", "Jira", false)]).await);
+    owner.change_question();
+    assert_eq!(done(&["acme/jira"]), change(&[site("acme/jira", "", false)]).await);
+    assert_eq!(vec!["no more the site of acme/jira: http://10.0.0.5:8080"], owner.change_question());
 
     // the comments of a project fill only what is empty; a new record gets its own with the value
     let order_of_project = [set("acme/wiki", "fake-wiki"), describe("acme/wiki", "Wiki", true), describe("acme/jira", "other words", true), describe("acme/none", "nothing there", true)];

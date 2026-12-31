@@ -4,7 +4,7 @@
 //! made with KeyKnock's own account.
 
 use crate::gate::{RULES_PATH, TRAY_USER};
-use crate::setup::{self, Fields, Look};
+use crate::setup::{self, Fields, Note};
 use crate::ssh::{self, SSH_FIELD};
 use crate::{AccessEvent, AccessKind, BaoClient, Caller, Error, Host, Order, Reply, Result, SecretRef, Waits, data_folder::new_password, log, matches};
 use serde::{Deserialize, Serialize};
@@ -24,6 +24,8 @@ pub enum Change {
     SetSshKey { record: String, key: Zeroizing<String> },
     /// What a record is and what for. An empty text removes it. `only_new`: only when the record is there and has none.
     Describe { record: String, text: String, only_new: bool },
+    /// The site its secret is for, see [`setup::check_site`]. An empty one removes it.
+    Site { record: String, site: String, only_new: bool },
     AskAdd(String),
     AskRemove(String),
     ClientSet { name: String, read: Vec<String> },
@@ -37,6 +39,7 @@ impl fmt::Debug for Change {
             Change::Set { secret, .. } => write!(f, "Set {secret}"),
             Change::SetSshKey { record, .. } => write!(f, "SetSshKey {record}"),
             Change::Describe { record, .. } => write!(f, "Describe {record}"),
+            Change::Site { record, .. } => write!(f, "Site {record}"),
             Change::AskAdd(pattern) => write!(f, "AskAdd {pattern}"),
             Change::AskRemove(pattern) => write!(f, "AskRemove {pattern}"),
             Change::ClientSet { name, .. } => write!(f, "ClientSet {name}"),
@@ -96,7 +99,7 @@ enum Act {
     /// `known`: the fields there were when the owner was asked; `None`: a new record. `ssh_key`: the public part of the one in the fields.
     Fields { record: String, fields: BTreeMap<String, Zeroizing<String>>, known: Option<Vec<String>>, ssh_key: Option<String> },
     /// `before`: the text there was when the owner was asked.
-    Describe { record: String, text: String, before: String, only_new: bool },
+    Note { record: String, note: Note, text: String, before: String, only_new: bool },
     /// `true`: add. Not the whole list: the owner may change it on the OpenBao page while the question is open.
     Rules(Vec<(bool, String)>),
     SetClient { name: String, read: Vec<String> },
@@ -109,6 +112,11 @@ fn line(action: impl Into<String>, what: impl Into<String>) -> ChangeLine {
 
 fn weaker(action: impl Into<String>, what: impl Into<String>) -> ChangeLine {
     ChangeLine { weakens: true, ..line(action, what) }
+}
+
+/// A change that the owner makes in a window of KeyKnock.
+fn own_change(record: &str) -> AccessEvent {
+    AccessEvent { program: "KeyKnock".into(), ..AccessEvent::new(AccessKind::Write, TRAY_USER, record) }
 }
 
 /// What came of an order.
@@ -172,20 +180,39 @@ impl Host {
     }
 
     /// A new record on this computer. Only for the owner in KeyKnock's own window: nobody is asked.
-    pub async fn add_record(&self, name: &str, about: &str, value: &str) -> Result<SecretRef> {
-        let secret = SecretRef { place: Some(SecretRef::HERE.into()), ..self.only_here(SecretRef { place: Some(SecretRef::HERE.into()), ..name.trim().parse()? })? };
+    pub async fn add_record(&self, name: &str, about: &str, site: &str, value: &str) -> Result<SecretRef> {
+        let secret: SecretRef = name.trim().parse()?;
+        if secret.place.is_some() {
+            return Err(Error::BadInput("a new record is on this computer: write its name without \"@\"".into()));
+        }
+        let secret = SecretRef { place: Some(SecretRef::HERE.into()), ..secret };
         let mut changes = vec![Change::Set { secret: secret.to_string(), value: Zeroizing::new(value.trim().into()) }];
         if !about.trim().is_empty() {
             changes.push(Change::Describe { record: secret.written(), text: about.trim().into(), only_new: false });
         }
-        let _changing = self.changing.lock().await;
+        if !site.trim().is_empty() {
+            changes.push(Change::Site { record: secret.written(), site: site.into(), only_new: false });
+        }
+        // the owner sits before this window, and the other question may wait for hours
+        let _changing = self.changing.try_lock().map_err(|_| Error::State("Another change waits for your answer in a window of KeyKnock. Answer it first, then save this one.".into()))?;
         let steps = self.plan(changes).await?;
         if steps.iter().any(|step| matches!(step.act, Act::Fields { known: Some(_), .. })) {
             return Err(Error::BadInput(format!("There is a record {} already. Choose it in the list, or take another name.", secret.name)));
         }
-        let event = AccessEvent { program: "KeyKnock".into(), ..AccessEvent::new(AccessKind::Write, TRAY_USER, &secret.name) };
-        self.carry(&event, steps).await?;
+        self.carry(&own_change(&secret.name), steps).await?;
         Ok(secret)
+    }
+
+    /// Notes the site of a record on this computer when none is noted. Nobody is asked: the owner has just used the two together
+    /// in KeyKnock's own window.
+    /// Only a help, so it does not wait while the owner is asked about another change.
+    pub(crate) async fn note_site(&self, record: &str, site: &str) -> Result<()> {
+        let Ok(_changing) = self.changing.try_lock() else { return Ok(()) };
+        let steps = self.plan(vec![Change::Site { record: format!("{}@{record}", SecretRef::HERE), site: site.into(), only_new: true }]).await?;
+        if steps.is_empty() {
+            return Ok(());
+        }
+        self.carry(&own_change(record), steps).await.map(drop)
     }
 
     /// Does what the owner allowed. Gives back the names of what was changed.
@@ -232,15 +259,16 @@ impl Host {
                     setup::write_ssh_key(bao, record, ssh_key).await?;
                 }
             }
-            Act::Describe { record, text, before, only_new } => {
-                let now = setup::look(bao, record).await?.about;
+            Act::Note { record, note, text, before, only_new } => {
+                let look = setup::look(bao, record).await?;
+                let now = note.of(&look);
                 if *only_new && !now.is_empty() {
                     return Ok(false);
                 }
-                if now != *before {
-                    return Err(Error::State(format!("somebody changed the description of {record} meanwhile, so it was not written")));
+                if now != before {
+                    return Err(Error::State(format!("somebody changed the {} of {record} meanwhile, so it was not written", note.key())));
                 }
-                setup::write_description(bao, record, text).await?;
+                setup::write_note(bao, record, *note, text).await?;
             }
             Act::Rules(wanted) => {
                 let mut rules = setup::read_ask_rules(bao).await?;
@@ -278,7 +306,7 @@ impl Host {
     pub(crate) async fn plan(&self, changes: Vec<Change>) -> Result<Vec<Step>> {
         let mut records: Vec<(String, BTreeMap<String, Zeroizing<String>>)> = vec![];
         let mut ssh_keys = BTreeMap::new();
-        let mut descriptions: Vec<(String, String, bool)> = vec![];
+        let mut notes: Vec<(String, Note, String, bool)> = vec![];
         let mut rules = vec![];
         let mut clients = vec![];
         for change in changes {
@@ -309,7 +337,12 @@ impl Host {
                         return Err(Error::BadInput(format!("two values for {secret}")));
                     }
                 }
-                Change::Describe { record, text, only_new } => {
+                Change::Describe { .. } | Change::Site { .. } => {
+                    let (record, note, text, only_new) = match change {
+                        Change::Describe { record, text, only_new } => (record, Note::About, text, only_new),
+                        Change::Site { record, site, only_new } => (record, Note::Site, site, only_new),
+                        _ => unreachable!("only these two"),
+                    };
                     let record = match self.only_here(record.parse()?) {
                         Ok(secret) => secret.name,
                         // the comments of a project are also about what is on a server
@@ -317,10 +350,10 @@ impl Host {
                         Err(x) => return Err(x),
                     };
                     // comments of one project may be about "acme/jira" and "my@acme/jira": the first good one is taken below
-                    if descriptions.iter().any(|d| d.0 == record && !(only_new && d.2)) {
-                        return Err(Error::BadInput(format!("two descriptions for {record}")));
+                    if notes.iter().any(|n| (&n.0, n.1) == (&record, note) && !(only_new && n.3)) {
+                        return Err(Error::BadInput(format!("two {}s for {record}", note.key())));
                     }
-                    descriptions.push((record, setup::check_description(&text)?, only_new));
+                    notes.push((record, note, note.check(&text)?, only_new));
                 }
                 Change::AskAdd(pattern) => rules.push((true, pattern)),
                 Change::AskRemove(pattern) => rules.push((false, pattern)),
@@ -337,11 +370,11 @@ impl Host {
 
         // a description is shown to everybody; a comment of a project may name an address or a user, and must not hold up the values
         let has_value = |text: &str| records.iter().flat_map(|r| r.1.values()).any(|value| value.len() > 3 && text.contains(value.as_str()));
-        descriptions.retain(|(_, text, only_new)| !(*only_new && has_value(text)));
+        notes.retain(|(_, _, text, only_new)| !(*only_new && has_value(text)));
         let mut described = HashSet::new();
-        descriptions.retain(|(record, ..)| described.insert(record.clone()));
-        if let Some((record, ..)) = descriptions.iter().find(|(_, text, _)| has_value(text)) {
-            return Err(Error::BadInput(format!("the description of {record} has a secret value in it")));
+        notes.retain(|(record, note, ..)| described.insert((record.clone(), *note)));
+        if let Some((record, note, ..)) = notes.iter().find(|(_, _, text, _)| has_value(text)) {
+            return Err(Error::BadInput(format!("the {} of {record} has a secret value in it", note.key())));
         }
 
         let made: HashSet<_> = records.iter().map(|r| r.0.clone()).collect();
@@ -372,8 +405,8 @@ impl Host {
                 act: Act::Fields { known: existing.map(|names| names.into_iter().collect()), record, fields, ssh_key },
             });
         }
-        for (record, text, only_new) in descriptions {
-            steps.extend(self.plan_description(record, text, only_new, &made).await?);
+        for (record, note, text, only_new) in notes {
+            steps.extend(self.plan_note(record, note, text, only_new, &made).await?);
         }
         steps.extend(self.plan_rules(rules).await?);
         for (name, read) in clients {
@@ -383,9 +416,10 @@ impl Host {
     }
 
     /// `made`: the records that the same order writes.
-    async fn plan_description(&self, record: String, text: String, only_new: bool, made: &HashSet<String>) -> Result<Option<Step>> {
-        let Look { fields, about: before, .. } = self.tray(|bao| { let record = record.clone(); async move { setup::look(&bao, &record).await } }).await?;
-        let is_there = matches!(fields, Fields::Names(_)) || made.contains(&record);
+    async fn plan_note(&self, record: String, note: Note, text: String, only_new: bool, made: &HashSet<String>) -> Result<Option<Step>> {
+        let look = self.tray(|bao| { let record = record.clone(); async move { setup::look(&bao, &record).await } }).await?;
+        let before = note.of(&look).to_owned();
+        let is_there = matches!(look.fields, Fields::Names(_)) || made.contains(&record);
         if !is_there && !only_new {
             return Err(Error::BadInput(format!("there is no record {record} to describe")));
         }
@@ -394,12 +428,12 @@ impl Host {
         }
         let mut lines = vec![];
         if !before.is_empty() {
-            lines.push(line(format!("no more the description of {record}"), &before));
+            lines.push(line(format!("no more the {} of {record}", note.key()), &before));
         }
         if !text.is_empty() {
-            lines.push(line(format!("description of {record}"), &text));
+            lines.push(line(format!("{} of {record}", note.key()), &text));
         }
-        Ok(Some(Step { lines, paths: vec![format!("secrets/metadata/{record}")], name: record.clone(), act: Act::Describe { record, text, before, only_new } }))
+        Ok(Some(Step { lines, paths: vec![format!("secrets/metadata/{record}")], name: record.clone(), act: Act::Note { record, note, text, before, only_new } }))
     }
 
     async fn plan_rules(&self, wanted: Vec<(bool, String)>) -> Result<Option<Step>> {
