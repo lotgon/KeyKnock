@@ -230,7 +230,8 @@ No secret value is ever sent. But the place learns the names of your secrets, pr
   last two days in the chat, but not the notification you have already seen.
 - **HSM** ([Hierarchical Sensor Monitoring](https://github.com/SoftFx/Hierarchical-Sensor-Monitoring), a server of your own): give KeyKnock its address and an access key of a product that can
   send data and add sensors, but not read. The folder `KeyKnock/<computer>` gets `History` (every line), `Changes` (only changed secrets, permissions that last, settings and rules), `Backup` (the size of the last one; an error when one failed or none was made for two days,
-  also when KeyKnock does not run) and `Alive` (every five minutes). The rule that warns when `Alive` stops is there, but off: a computer sleeps at night. Whom HSM tells, you set there.
+  also when KeyKnock does not run) and `Alive` (every five minutes). The rule that warns when `Alive` stops is there, but off: a computer sleeps at night. Whom HSM tells, you set there,
+  and try it once: as of version 3.46.38 HSM sends nothing, and says nothing about it, for a product that is in no folder of HSM.
 - **Web address:** KeyKnock posts every line as JSON, with a header of your choice. Let the place only take lines and never delete them: then this is the stronger one.
 
   ```json
