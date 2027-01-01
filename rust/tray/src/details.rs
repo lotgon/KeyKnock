@@ -1,6 +1,6 @@
 //! Everything that is known about one line of the history: opened with a click in the corner window or in the history. No value.
 
-use crate::link::{Link, Msg};
+use crate::link::{self, Link, Msg, ServerToName};
 use crate::{look, texts, windows::Window};
 use eframe::egui::{Label, RichText, Ui};
 use keyknock_core::{AccessEvent, AccessKind};
@@ -31,6 +31,10 @@ fn explained(e: &AccessEvent) -> Option<&'static str> {
 }
 
 impl Window for EventWindow {
+    fn server_named(&mut self, ids: &[String], name: &str) {
+        link::rename(self.event.signs.as_mut(), ids, name);
+    }
+
     fn show(&mut self, ui: &mut Ui) -> bool {
         let e = &self.event;
         look::let_copy(ui);
@@ -44,13 +48,24 @@ impl Window for EventWindow {
         }
         ui.add_space(4.0);
         let time = e.time.format("%Y-%m-%d %H:%M:%S").to_string();
-        let rows = [(if self.count > 1 { "Last time" } else { "Time" }, time)].into_iter().chain(texts::who_asks(e)).chain([("It says: why", e.why.clone())]);
+        let (own, known) = (texts::own_server_name(e), texts::server_names(e));
+        let (server, known_as) = if own.is_empty() { (known, String::new()) } else { (own.into(), known) };
+        let of_ssh = [("Server", server), ("Known as", known_as), ("User", texts::login_as(e).unwrap_or_default().to_owned()), ("SSH key", texts::ssh_key(e).unwrap_or_default().into())];
+        let rows = of_ssh.into_iter().chain([(if self.count > 1 { "Last time" } else { "Time" }, time)]).chain(texts::who_asks(e)).chain([("It says: why", e.why.clone())]);
         for (name, text) in rows.filter(|(_, text)| !text.is_empty()) {
             ui.horizontal_top(|ui| {
                 let start = ui.cursor().left();
                 ui.label(RichText::new(name).weak());
                 ui.add_space((start + 100.0 - ui.cursor().left()).max(0.0));
-                ui.add(Label::new(text).wrap());
+                ui.vertical(|ui| {
+                    ui.add(Label::new(text).wrap());
+                    if name == "Server"
+                        && let Some(server) = ServerToName::of(e.signs.as_ref())
+                        && ui.link(if own.is_empty() { "Give it a name..." } else { "Change the name..." }).clicked()
+                    {
+                        self.link.send(Msg::NameServer(server));
+                    }
+                });
             });
         }
         if e.go_between {

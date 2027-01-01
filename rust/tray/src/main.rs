@@ -7,10 +7,12 @@ mod history;
 mod icon;
 mod link;
 mod look;
+mod name_window;
 mod phrase_pages;
 mod question;
 mod quiet;
 mod secrets;
+mod outside_page;
 mod servers_page;
 mod settings;
 mod setup;
@@ -18,13 +20,12 @@ mod ssh_window;
 mod system;
 #[cfg(test)]
 mod tests;
-mod texts;
 mod windows;
 
 use corner::Corner;
 use eframe::egui::{self, ViewportBuilder, ViewportCommand, ViewportId};
 use icon::{Look, Tray};
-use keyknock_core::{AccessEvent, AccessKind, DataFolder, Error, Host, Result, log};
+use keyknock_core::{AccessEvent, AccessKind, DataFolder, Error, Host, Result, log, texts};
 use link::{Link, Menu, Msg};
 use quiet::Quiet;
 use settings::{Page, SettingsWindow, Wanted};
@@ -246,12 +247,14 @@ impl App {
         }
     }
 
-    /// The icon says how the backups are, or that the owner is not to be disturbed.
+    /// The icon says how the backups are, that the audit log does not get out, or that the owner is not to be disturbed.
     fn show_state(&self) {
         let (Some(tray), Some(host)) = (&self.tray, &self.host) else { return };
         let now = chrono::Local::now().fixed_offset();
+        let outside = host.outside().and_then(|o| o.problem());
         match host.backup() {
             _ if self.quiet.chosen => tray.set(Look::Quiet, "KeyKnock. Do not disturb: every question is refused"),
+            state if state.as_ref().is_none_or(|s| !s.is_problem(now)) && outside.is_some() => tray.set(Look::Warning, &format!("KeyKnock. {}, see the settings", outside.unwrap_or_default())),
             Some(state) => tray.set(if state.is_problem(now) { Look::Warning } else { Look::Usual }, &format!("KeyKnock. {}", state.text(now))),
             None => tray.set(Look::Usual, "KeyKnock. Backups are off"),
         }
@@ -262,7 +265,7 @@ impl App {
             Msg::Started(Ok(host)) => self.started(host),
             Msg::Started(Err(x)) => self.failed(&x),
             Msg::Problem(text) => self.quiet.note(&text),
-            Msg::BackupChanged => {
+            Msg::StateChanged => {
                 self.show_state();
                 self.windows.repaint(&self.link.ctx, Kind::Settings);
             }
@@ -281,7 +284,7 @@ impl App {
             // the reply is dropped with the question: no answer
             Msg::Ask(question) if self.quiet.is_on() => self.miss(about(&question.event, &question.records.join(", "))),
             Msg::Change(question) if self.quiet.is_on() => self.miss(about(&question.event, "a change")),
-            Msg::Ask(question) => self.windows.ask(&question::Ask::title(&question), about(&question.event, &question.records.join(", ")), Box::new(question::Ask::new(question, self.answer_seconds()))),
+            Msg::Ask(question) => self.windows.ask(&question::Ask::title(&question), about(&question.event, &question.records.join(", ")), Box::new(question::Ask::new(question, self.answer_seconds()).linked(self.link.clone()))),
             Msg::Change(question) => self.windows.ask(&question::AskChange::title(&question), about(&question.event, "a change"), Box::new(question::AskChange::new(question, self.answer_seconds()))),
             Msg::Token(question) if self.quiet.is_on() => self.miss(about(&question.event, "a new token")),
             Msg::Token(question) => self.windows.ask(&question::AskToken::title(&question), about(&question.event, "a new token"), Box::new(question::AskToken::new(question, self.answer_seconds()))),
@@ -307,6 +310,15 @@ impl App {
                 self.windows.show(&ctx, Kind::Event, "KeyKnock: details", [560.0, 320.0], || Box::new(details::EventWindow::new(link, *e, count, is_covered)));
                 ctx.send_viewport_cmd_to(windows::id(Kind::Event), ViewportCommand::Focus);
             }
+            Msg::NameServer(server) => {
+                if let Some(host) = self.host.clone() {
+                    let (ctx, link) = (self.link.ctx.clone(), self.link.clone());
+                    self.windows.forget(Kind::Name); // another server may be in it
+                    self.windows.show(&ctx, Kind::Name, "KeyKnock: name of a server", [460.0, 260.0], || Box::new(name_window::NameWindow::new(link, host, server)));
+                    ctx.send_viewport_cmd_to(windows::id(Kind::Name), ViewportCommand::Focus);
+                }
+            }
+            Msg::ServerNamed(ids, name) => self.windows.server_named(&self.link.ctx, &ids, &name),
             Msg::TakeBack(e) => {
                 if let Some(host) = self.host.clone() {
                     let link = self.link.clone();
@@ -366,7 +378,7 @@ impl App {
             Menu::Secrets => {
                 if let Some(host) = self.host.clone() {
                     let (link, news) = (self.link.clone(), self.news.clone());
-                    self.windows.show(&ctx, Kind::Secrets, "KeyKnock: secrets", [1100.0, 600.0], || Box::new(secrets::SecretsWindow::new(link, host, std::env::home_dir().unwrap_or_default(), news)));
+                    self.windows.show(&ctx, Kind::Secrets, "KeyKnock: secrets", [1200.0, 600.0], || Box::new(secrets::SecretsWindow::new(link, host, std::env::home_dir().unwrap_or_default(), news)));
                 }
             }
             Menu::SshKeys => {

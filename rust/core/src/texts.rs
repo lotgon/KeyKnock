@@ -1,16 +1,25 @@
 //! What the windows say about programs and events.
 
-use keyknock_core::{AccessEvent, AccessKind, RECOVERY_PHRASE, Signs};
+use crate::{AccessEvent, AccessKind, RECOVERY_PHRASE, Signs};
+use crate::gate::TRAY_USER;
 use std::path::Path;
 
 pub fn kind(e: &AccessEvent) -> String {
     let until = |text: &str| e.until.map(|u| format!("{text} until {}", u.with_timezone(&chrono::Local).format("%H:%M")));
-    let is_ssh = e.signs.is_some();
+    // the program did not get the key; whether the server let it in, KeyKnock does not see
+    let signed = match &e.signs {
+        Some(Signs::Login { .. }) => Some("logs in"),
+        Some(Signs::File { .. }) => Some("signed"),
+        None => None,
+    };
+    if let (AccessKind::Read, Some(signed)) = (e.kind, signed) {
+        return match () {
+            _ if e.always => format!("{signed}, always allowed"),
+            _ if e.asked => format!("{signed}, you allowed it"),
+            _ => until(&format!("{signed}, allowed")).unwrap_or(signed.into()),
+        };
+    }
     match e.kind {
-        // the program did not get the key
-        AccessKind::Read if is_ssh && e.always => "signed, always allowed",
-        AccessKind::Read if is_ssh && e.asked => "signed, you allowed it",
-        AccessKind::Read if is_ssh => return until("signed, allowed").unwrap_or("signed".into()),
         // why nobody was asked, or that somebody was
         AccessKind::Read if e.always => "read, always allowed",
         AccessKind::Read if e.asked => "read, you allowed it",
@@ -39,9 +48,82 @@ pub fn kind(e: &AccessEvent) -> String {
     .into()
 }
 
-/// What a line is about: the record, or the account when there is none.
+/// A line of the history for somebody who is not at this computer.
+pub fn line(e: &AccessEvent) -> String {
+    let time = e.time.with_timezone(&chrono::Local);
+    let mut text = format!("{} {}: {}", time.format("%Y-%m-%d %H:%M:%S"), kind(e), subject(e));
+    if let Some(user) = login_as(e) {
+        text += &format!(", user {user}");
+    }
+    if let Some(key) = ssh_key(e) {
+        text += &format!(", key {key}");
+    }
+    // what KeyKnock does by itself comes from no program
+    if !(e.who == TRAY_USER && e.app.is_empty()) {
+        text += &format!(" | {}", if e.app.is_empty() { "unknown program" } else { &e.app });
+    }
+    if !e.folder.is_empty() {
+        text += &format!(" | says it works in {}", folder_name(e));
+    }
+    if !e.why.is_empty() {
+        text += &format!(" | says why: {}", e.why);
+    }
+    text
+}
+
+/// An address for a narrow place. That it is not encrypted stays in sight.
+pub fn site(address: &str) -> &str {
+    address.strip_prefix("https://").unwrap_or(address)
+}
+
+/// The access of a record that gives everything: it begins with "Full", and the windows show it in red.
+pub fn is_full(access: &str) -> bool {
+    access.split(|c: char| !c.is_alphanumeric()).next().is_some_and(|word| word.eq_ignore_ascii_case("full"))
+}
+
+/// What a line is about: the server of a login, the record, or the account when there is none. An SSH key is never in it, see [`ssh_key`].
 pub fn subject(e: &AccessEvent) -> String {
-    if e.secret.is_empty() { e.who.clone() } else { e.what() }
+    match &e.signs {
+        Some(Signs::Login { name, .. }) if !name.is_empty() => name.clone(),
+        Some(Signs::Login { host, host_key, .. }) => match host.split(", ").find(|name| !is_address(name)).or(host.split(", ").next()).unwrap_or_default() {
+            "" if host_key.is_empty() => "unknown server".into(),
+            "" => host_key.clone(),
+            name => name.into(),
+        },
+        Some(signs) => signs.what(),
+        None if e.secret.is_empty() => e.who.clone(),
+        None => e.what(),
+    }
+}
+
+/// "192.0.2.7", "[192.0.2.7]:2222" or "fe80::1%4", as known_hosts has them: a name tells the owner more.
+fn is_address(name: &str) -> bool {
+    let inside = name.strip_prefix('[').and_then(|rest| rest.split_once(']')).map_or(name, |(inside, _)| inside);
+    inside.split('%').next().is_some_and(|address| address.parse::<std::net::IpAddr>().is_ok())
+}
+
+/// The user of a login.
+pub fn login_as(e: &AccessEvent) -> Option<&str> {
+    if let Some(Signs::Login { user, .. }) = &e.signs { Some(user) } else { None }
+}
+
+/// The record with the SSH key of a login or a signature.
+pub fn ssh_key(e: &AccessEvent) -> Option<&str> {
+    e.signs.as_ref().map(|_| e.secret.as_str())
+}
+
+/// All names that the server of a login had in known_hosts at that time.
+pub fn server_names(e: &AccessEvent) -> String {
+    match &e.signs {
+        Some(Signs::Login { host, host_key, .. }) if host.is_empty() && !host_key.is_empty() => "no name in known_hosts".into(),
+        Some(Signs::Login { host, .. }) => host.clone(),
+        _ => String::new(),
+    }
+}
+
+/// The fingerprint of the server's own key, when the program told it.
+pub fn server_id(e: &AccessEvent) -> Option<&str> {
+    if let Some(Signs::Login { host_key, .. }) = &e.signs { Some(host_key.as_str()).filter(|id| !id.is_empty()) } else { None }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,8 +206,8 @@ pub fn head(app: &str) -> Head {
 /// What KeyKnock knows about the program that asks, and apart from that what the program says.
 pub fn who_asks(e: &AccessEvent) -> Vec<(&'static str, String)> {
     let mut rows = vec![("Program", if e.app.is_empty() { "unknown".into() } else { e.app.clone() }), ("Started by", e.chain.clone()), ("Account", e.who.clone())];
-    if let Some(Signs::Login { host_key, .. }) = &e.signs {
-        rows.push(("Server key", host_key.clone()));
+    if let Some(id) = server_id(e) {
+        rows.push(("Server ID", id.into())); // not "key": the owner took it for his own
     }
     rows.extend([("It says: for", e.program.clone()), ("It says: in", e.folder.clone())]);
     rows.retain(|(_, text)| !text.is_empty());
@@ -142,28 +224,37 @@ pub fn go_between(app: &str) -> String {
     format!("{} runs other programs, and KeyKnock can not see which one asks. A permission holds for all of them.", app_name(app))
 }
 
+/// What the owner calls the server of a login, or empty.
+pub fn own_server_name(e: &AccessEvent) -> &str {
+    if let Some(Signs::Login { name, .. }) = &e.signs { name } else { "" }
+}
+
 /// The question about a signature.
 pub struct AskedSignature {
     pub wants: &'static str,
     /// The name of the field, and what stands in it.
     pub name: &'static str,
     pub what: String,
+    /// The names of the server in known_hosts, when the owner calls it something else.
+    pub known_as: String,
     /// What the owner should know about it.
     pub note: Option<String>,
 }
 
 pub fn asks_to_sign(signs: &Signs) -> AskedSignature {
+    let known_as = if let Signs::Login { name, host, .. } = signs && !name.is_empty() { host.clone() } else { String::new() };
     let (what, note) = match signs {
         Signs::Login { host_key, .. } if host_key.is_empty() => {
             ("not told".into(), Some("The program did not say to which server. It is an older ssh, or somebody on another computer asks through 'ssh -A'. Allow it only if you log in right now.".into()))
         }
+        Signs::Login { name, .. } if !name.is_empty() => (name.clone(), None),
         Signs::Login { host_key, host, .. } if host.is_empty() => ("unknown".into(), Some(format!("Your known_hosts has no name for this server. Its key is {host_key}."))),
         Signs::Login { host, .. } => (host.clone(), None),
         Signs::File { namespace } if namespace == "git" => ("a commit or a tag of git".into(), Some("KeyKnock can not see which one.".into())),
         Signs::File { namespace } => (format!("something for \"{namespace}\""), Some("KeyKnock can not see what it is.".into())),
     };
     let (wants, name) = if matches!(signs, Signs::Login { .. }) { ("log in to a server", "Server") } else { ("sign with your SSH key", "What") };
-    AskedSignature { wants, name, what, note }
+    AskedSignature { wants, name, what, known_as, note }
 }
 
 #[cfg(test)]
@@ -208,6 +299,20 @@ mod tests {
         let said: Vec<_> = who_asks(&e).into_iter().filter(|(name, _)| name.starts_with("It says")).map(|(_, text)| text).collect();
         assert_eq!(["node", r"C:\work\shop\"], *said);
         assert_eq!("shop", folder_name(&e));
+    }
+
+    #[test]
+    fn a_server_is_called_by_its_name_and_not_by_its_address() {
+        let login = |host: &str| AccessEvent { signs: Some(Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: host.into(), name: String::new() }), ..AccessEvent::new(AccessKind::Read, "default", "acme/web-ssh") };
+        for (names, shown) in [
+            ("web.example.com, web.lan", "web.example.com"),
+            ("192.0.2.7, [192.0.2.7]:2222, fe80::1%4, web.example.com", "web.example.com"),
+            ("192.0.2.7, [web.example.com]:2222", "[web.example.com]:2222"),
+            ("192.0.2.7, 192.0.2.8", "192.0.2.7"),
+            ("", "SHA256:made-up"),
+        ] {
+            assert_eq!(shown, subject(&login(names)), "{names}");
+        }
     }
 
     #[test]

@@ -1,6 +1,7 @@
 use crate::changes::{ChangeQuestion, Running};
 use crate::data_folder::new_password;
 use crate::gate::{PERMISSIONS_PATH, RULES_MOUNT, SERVERS_DATA, SERVERS_META, TRAY_USER};
+use crate::outside::Outgoing;
 use crate::questions::{Questions, ReadQuestion, Saved};
 use crate::recovery::RECOVERY_PHRASE;
 use crate::{AccessEvent, AccessKind, BackupState, BaoClient, BaoServer, Caller, DataFolder, Error, History, Reported, Result, Settings, StoreKey};
@@ -28,8 +29,8 @@ pub trait Ui: Send + Sync {
     /// A new history line.
     fn event(&self, _: &AccessEvent) {}
     fn problem(&self, _: &str) {}
-    /// The state of the backups changed, or its text ("today" becomes "yesterday").
-    fn backup_changed(&self) {}
+    /// The state of the backups or of the copy outside changed, or its text ("today" becomes "yesterday").
+    fn state_changed(&self) {}
     fn ask(&self, _: ReadQuestion) {}
     fn ask_change(&self, _: ChangeQuestion) {}
     fn ask_token(&self, _: TokenQuestion) {}
@@ -117,6 +118,7 @@ pub struct Host {
     /// One backup at a time; closing KeyKnock waits for it, so that no half-made check folder stays.
     pub(crate) backing: tokio::sync::Mutex<()>,
     pub(crate) copy: Mutex<crate::backups::Copy>,
+    pub(crate) outgoing: Outgoing,
 }
 
 impl Host {
@@ -155,6 +157,7 @@ impl Host {
             writing: Default::default(),
             backing: Default::default(),
             copy: Mutex::default(),
+            outgoing: Outgoing::load(data),
         });
         let started = host.clone().run().await;
         if started.is_err() {
@@ -214,6 +217,8 @@ impl Host {
         }
         self.watch(Self::watch_rules);
         self.watch(Self::run_backups);
+        self.watch(Self::send_outside);
+        self.watch(Self::send_heartbeats);
         if self.data.is_set_up() {
             self.start_ssh_agent();
         }
@@ -491,6 +496,7 @@ impl Host {
     /// When the line can not be saved, nothing may be given out.
     pub(crate) fn record(&self, e: AccessEvent) -> Result<AccessKind> {
         self.history.add(&e)?;
+        self.outgoing.has_news(&e);
         self.ui.event(&e);
         Ok(e.kind)
     }

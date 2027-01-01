@@ -35,10 +35,10 @@ Names: kk:acme/jira is the field "value" of a record, kk:acme/jira#token another
   Without it the record is in the place by default, which the owner chooses in the settings: this computer or a server.
 
 Records (every change waits for the owner's click in a KeyKnock window; --why "<text>" is shown there):
-  kk set <company/service[#field]> [--from-env NAME] [--about "<text>"]
+  kk set <company/service[#field]> [--from-env NAME] [--about "<text>"] [--site <address>] [--access "<text>"]
          Stores a value: typed hidden, read from a pipe, or taken from the environment variable NAME
          (to move a secret from another tool that puts it there). Field "value" when no #field.
-         --about: the description of the record, see 'kk describe'.
+         --about: the description of the record, see 'kk describe'. --site: see 'kk site'. --access: see 'kk access'.
   kk set --from-env NAME,NAME [--file keyknock.env]
          Stores these environment variables under the records keyknock.env names for them, with one question.
   kk new claude-token|codex-token|token <company/service> [--github <owner/repository> [--github-secret NAME]] [--about "<text>"]
@@ -50,7 +50,22 @@ Records (every change waits for the owner's click in a KeyKnock window; --why "<
          What the record is and what for: which service, which account, what it may do. Shown in "kk list", in the question to the
          owner and on the OpenBao page (Metadata). Up to 512 bytes, never a secret value. An empty text removes it.
   kk describe [--file keyknock.env]
-         Gives the records of keyknock.env that have no description the comments of their variables, with one question.
+         Takes over what keyknock.env says about its records, with one question. So everybody who has the project has the same words,
+         also after somebody changed them. Lines above a variable, each of them can be left out:
+           # about: Jira of Acme, token of the account robot
+           # access: Read the issues of all projects
+           # site: https://jira.example.com
+           JIRA_TOKEN=kk:acme/jira
+         Other comments are about the variable: they become the description of a record that has none.
+         "kk set" takes them too, for a new record; "kk vars" and "kk run" say when there is something new.
+  kk site <company/service>=<address> [<company/service>=<address>...]
+         The site a secret is for: acme/jira=https://jira.example.com. Shown in "kk list", in the question to the owner and in the list
+         of secrets. It is only a note: KeyKnock can not see where a program sends a secret. No secret, and an empty one removes it.
+  kk access <company/service>="<text>" [<company/service>="<text>"...]
+         What a program can do with the secret, in a few words: acme/jira="Read the issues of all projects". The owner decides by it, so it is
+         the first thing in the question; the name comes after it. One that gives everything begins with "Full" and is shown in red:
+         acme/jira-admin="Full control: all projects, users and settings". Up to 100 letters. It is only a note: say what the service
+         itself shows, and do not guess. An empty text removes it.
   kk import <.env file> --to <company> [--out keyknock.env]
          Moves the secrets of a .env file into records <company>/<variable> and writes keyknock.env with the
          same lines and comments, which become the descriptions. A value that is already stored is reused, whatever record holds it.
@@ -59,12 +74,27 @@ Records (every change waits for the owner's click in a KeyKnock window; --why "<
 
 SSH keys: ssh, git, scp and sftp log in with a key that lies in KeyKnock, and no program gets it. KeyKnock is an SSH agent: it signs the
 login itself, after the owner's rules, and the question shows the user and the server.
-  kk ssh add <file of a private key> --to <company/service> [--about "<text>"] [--why "<text>"]
+  kk ssh add <file of a private key> --to <company/service> [--access "<text>"] [--about "<text>"] [--why "<text>"]
          Stores the key, also one with a passphrase (typed hidden). The file stays: the owner deletes it when a login has worked without it.
-         Its .pub file has to stay, ssh finds the key by it.
+         Its .pub file has to stay, ssh finds the key by it. --access: what the owner reads for the key, "Servers of the web shop"; see 'kk access'.
   kk ssh config                         Leads ssh to KeyKnock, with lines at the beginning of ~/.ssh/config. Once is enough.
          Keys that are only in the agent ssh asked before (ssh-agent of Windows, SSH_AUTH_SOCK) work on, without a question here.
   kk ssh list                           The keys with their public parts.
+  kk ssh name <server>="<name>" [<server>="<name>"...]
+         What the owner calls a server: web.example.com="The web shop". Shown in the questions and the history instead of the address. <server>: a name or an
+         address that it had at a login through KeyKnock, or its key, SHA256:... The name belongs to that key. Up to 40 letters, an empty one removes it.
+
+Settings of KeyKnock (every change waits for the owner's click too; --why "<text>" is shown there):
+  kk settings                           Where the audit log and the backups go, and whether they get there.
+  kk settings audit-log hsm <company/service> [--address <address>]
+         Every line of the history to HSM, with the access key in this record. Without --address to the site of the record.
+  kk settings audit-log telegram <company/service> [--chat <id>] [--all] [--heartbeat <address>]
+         What needs a look to a chat of Telegram, with the token of the bot in this record. --all: every line.
+  kk settings audit-log web <address> [--heartbeat <address>]
+         Every line as JSON to an address that needs no password. One with a password is set in KeyKnock's own settings.
+  kk settings audit-log off
+  kk settings backups <folder>          The backups of every night go there. The first one is made and checked at once.
+         The recovery phrase and passwords are only in KeyKnock's own windows.
 
 Accounts: kk uses the account "default", which may read every record. A restricted client:
   kk client set <name> --read <company/service,company/*>    Creates it or replaces what it may read.
@@ -99,6 +129,7 @@ For AI agents, in any project:
   - Name a record by service and account, such as claude/personal/oauthToken, and look with "kk list" whether it is there
     already. Use a token that is there: make a new one only when the owner asked for a new one.
   - Say what a new record is with --about: the service, the account, what it may do. The owner sees only names otherwise.
+    And with --site for which address it is, when it is for one, and with --access what it lets a program do there.
   - Write the variables of a project into its keyknock.env, one line each, no values:
       CLAUDE_CODE_OAUTH_TOKEN=kk:claude/personal/oauthToken  # reviews of pull requests
   - The first time in a project, add two lines to its CLAUDE.md or AGENTS.md: that its secrets are in KeyKnock, and that
@@ -183,15 +214,18 @@ async fn command(mut args: Vec<OsString>) -> Result<i32> {
         "vars" => vars(options(&["--as", "--file"])?).await,
         "import" => import::command(options(&["--to", "--out", "--why", "--as"])?).await,
         "new" => new_token(options(&["--github", "--github-secret", "--about", "--why", "--as"])?).await,
-        "set" => set(options(&["--from-env", "--file", "--about", "--why", "--as"])?).await,
+        "set" => set(options(&["--from-env", "--file", "--about", "--site", "--access", "--why", "--as"])?).await,
+        "site" => site(options(&["--why", "--as"])?).await,
+        "access" => access(options(&["--why", "--as"])?).await,
         "describe" => describe(options(&["--file", "--why", "--as"])?).await,
         "list" => list(options(&["--as"])?).await,
-        "ssh" => ssh_keys(options(&["--to", "--file", "--about", "--why", "--as"])?).await,
+        "ssh" => ssh_keys(options(&["--to", "--file", "--about", "--access", "--why", "--as"])?).await,
         "ask" => ask(options(&["--why", "--as"])?).await,
         "client" => client(options(&["--read", "--why", "--as"])?).await,
         "setup" => first_setup(options(&["--bao", "--port"])?).await,
         "backup" => backup(options(&["--as"])?).await,
         "restore" => restore(options(&["--bao"])?).await,
+        "settings" => settings(Options::parse(&args, &["--address", "--chat", "--heartbeat", "--why", "--as"], &["--all"])?).await,
         "status" => status(options(&[])?).await,
         "help" | "--help" | "-h" => {
             say(HELP);
@@ -233,7 +267,7 @@ async fn change(o: &Options, command: &str, changes: &[Change]) -> Result<Vec<St
     match waiting(door()?.change(&order(o, command), changes)).await {
         Ok(ChangeOutcome::Done(names)) => Ok(names),
         Ok(ChangeOutcome::Refused(AccessKind::Denied)) => Err(refused("the owner denied it, nothing was changed")),
-        Ok(ChangeOutcome::Refused(_)) => Err(refused("no answer from the owner, nothing was changed")),
+        Ok(ChangeOutcome::Refused(_)) => Err(refused(format!("no answer from the owner, nothing was changed. {QUIET}"))),
         Err(x @ (Error::BadInput(_) | Error::BadRecordName(_))) => Err(usage(format!("{x}\nNothing was changed."))),
         Err(x) => Err(x.into()),
     }
@@ -301,6 +335,16 @@ async fn run(mut args: Vec<OsString>) -> Result<i32> {
     let secrets: Vec<_> = wanted.iter().filter_map(|(_, secret)| secret.as_ref().map(SecretRef::full)).collect();
     // all or nothing: KeyKnock looks first whether everything is there, and then asks one question for all of it
     let values = if secrets.is_empty() { Default::default() } else { values(&order(&o, &program), &secrets, &wanted).await? };
+    // only a hint, so nothing about it stops the program, and only records with notes are looked up for it
+    if let Ok(notes) = shared_notes(&file, &wanted) && !notes.is_empty() && let Ok(door) = door() {
+        let is_noted = |secret: &SecretRef| notes.iter().any(|(record, _)| *record == secret.written());
+        let noted: Vec<_> = wanted.iter().filter_map(|(_, secret)| secret.as_ref()).filter(|secret| is_noted(secret)).map(SecretRef::full).collect();
+        let checks = door.check(&order(&o, &program), &noted).await.unwrap_or_default();
+        let news = news(&notes, &noted, &checks);
+        if !news.is_empty() {
+            note(format!("kk: {}", news_text(&file, &news)));
+        }
+    }
     let environment = wanted.into_iter().map(|(line, secret)| match secret {
         None => (line.key, Zeroizing::new(line.value)),
         Some(secret) => (line.key, values[&secret.full()].clone()),
@@ -314,7 +358,10 @@ async fn values(order: &Order, secrets: &[String], wanted: &[Variable]) -> Resul
         ReadOutcome::Values(values) => Ok(values),
         ReadOutcome::NotAllowed(records) => Err(refused(format!("client '{}' may not read: {}. Nothing was started.", order.client, records.join(", ")))),
         ReadOutcome::Missing { names, elsewhere } => Err(Stop { code: 4, text: missing_text(&names, &elsewhere, wanted) }),
-        ReadOutcome::Refused(records) => Err(refused(format!("{}. Nothing was started.", refusals(&records)))),
+        ReadOutcome::Refused(records) => {
+            let quiet = if records.iter().any(|(_, kind)| *kind == AccessKind::NoAnswer) { format!(" {QUIET}") } else { String::new() };
+            Err(refused(format!("{}. Nothing was started.{quiet}", refusals(&records))))
+        }
         ReadOutcome::ServerFailed { server, records, why, kind } => {
             let code = match kind {
                 AccessKind::RefusedByServer => 5,
@@ -325,6 +372,9 @@ async fn values(order: &Order, secrets: &[String], wanted: &[Variable]) -> Resul
         }
     }
 }
+
+/// Why there can be no answer although the owner saw no question.
+const QUIET: &str = "While it is not to disturb, such as during a game, KeyKnock refuses without asking.";
 
 fn refusals(records: &[(String, AccessKind)]) -> String {
     let one = |(record, kind): &(String, AccessKind)| match kind {
@@ -362,7 +412,15 @@ async fn vars(o: Options) -> Result<i32> {
     let (file, variables) = project_file(o.get("--file"))?;
     let order = order(&o, "kk vars");
     let secrets: Vec<_> = variables.iter().filter_map(|(_, secret)| secret.as_ref().map(SecretRef::full)).collect();
-    let mut checks = door()?.check(&order, &secrets).await?.into_iter();
+    let checks = door()?.check(&order, &secrets).await?;
+    let news = match shared_notes(&file, &variables) {
+        Ok(notes) => news(&notes, &secrets, &checks),
+        Err(x) => {
+            note(format!("kk: {}", x.text));
+            vec![]
+        }
+    };
+    let mut checks = checks.into_iter();
 
     let mut rows = vec![];
     let (mut missing, mut missing_there, mut others) = (vec![], vec![], vec![]);
@@ -400,7 +458,8 @@ async fn vars(o: Options) -> Result<i32> {
                 list.push(text);
             }
         }
-        rows.push([line.key, short_name(&secret), state, if line.comment.is_empty() { std::mem::take(&mut check.about) } else { line.comment }]);
+        let texts = [std::mem::take(&mut check.access), if line.comment.is_empty() { std::mem::take(&mut check.about) } else { line.comment }];
+        rows.push([line.key, short_name(&secret), state, texts.into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("; ")]);
     }
     say(format!("{}, account '{}':\n", std::path::absolute(&file)?.display(), order.client));
     let [a, b, c] = [0, 1, 2].map(|i| rows.iter().map(|r| r[i].chars().count()).max().unwrap_or_default());
@@ -416,6 +475,9 @@ async fn vars(o: Options) -> Result<i32> {
     if !others.is_empty() {
         say(format!("\nIn another place, write that name if you mean it:\n{}", others.join("\n")));
     }
+    if !news.is_empty() {
+        say(format!("\n{}", news_text(&file, &news)));
+    }
     say("\nStart programs with: kk run -- <program>");
     Ok(if missing.is_empty() && missing_there.is_empty() && others.is_empty() { 0 } else { 4 })
 }
@@ -427,9 +489,15 @@ async fn set(o: Options) -> Result<i32> {
         if o.get("--about").is_some() {
             return Err(usage("--about describes one record: name it, or write comments into keyknock.env"));
         }
+        if o.get("--site").is_some() {
+            return Err(usage("--site is about one record: name it"));
+        }
+        if o.get("--access").is_some() {
+            return Err(usage("--access is about one record: name it"));
+        }
         return set_from_project(&o, &split_list(names)).await;
     }
-    o.only(1, "usage: kk set <company/service[#field]> [--from-env NAME] [--about \"<text>\"] | kk set --from-env NAME,NAME [--file keyknock.env]")?;
+    o.only(1, "usage: kk set <company/service[#field]> [--from-env NAME] [--about \"<text>\"] [--site <address>] [--access \"<text>\"] | kk set --from-env NAME,NAME [--file keyknock.env]")?;
     let secret: SecretRef = o.positional[0].parse()?;
     let name = secret.full();
     let value = if let Some(variable) = o.get("--from-env") {
@@ -446,9 +514,31 @@ async fn set(o: Options) -> Result<i32> {
         return Err(usage("empty value, nothing stored"));
     }
     let mut changes = vec![Change::Set { secret: name.clone(), value }];
-    if let Some(about) = o.get("--about") {
-        changes.push(Change::Describe { record: secret.written(), text: about.into(), only_new: false });
+    let mut notes = Notes::default();
+    // everybody who has the project gets the same words about the same record
+    if let Ok((file, mut variables)) = project_file(None) {
+        variables.retain(|(_, of)| of.as_ref().is_some_and(|of| of.written() == secret.written()));
+        let shared = of_new_records(&o, &file, &variables).await?;
+        notes = shared.into_iter().next().map(|(_, notes)| notes).unwrap_or_default();
+        if o.get("--about").is_none() {
+            changes.extend(descriptions(&variables));
+        }
     }
+    // what is typed goes before the file, and an empty text removes the old one
+    let record = secret.written();
+    if let Some(about) = o.get("--about") {
+        notes.about.clear();
+        changes.push(Change::Describe { record: record.clone(), text: about.into(), only_new: false });
+    }
+    if let Some(site) = o.get("--site") {
+        notes.site.clear();
+        changes.push(Change::Site { record: record.clone(), site: site.into(), only_new: false });
+    }
+    if let Some(access) = o.get("--access") {
+        notes.access.clear();
+        changes.push(Change::Access { record: record.clone(), access: access.into() });
+    }
+    changes.extend(noted(&record, &notes));
     change(&o, "kk set", &changes).await?;
     say(format!("stored {name}"));
     Ok(0)
@@ -469,6 +559,8 @@ async fn set_from_project(o: &Options, names: &[&str]) -> Result<i32> {
         changes.push(Change::Set { secret: secret.full(), value: Zeroizing::new(value) });
     }
     changes.extend(descriptions(&described));
+    let shared = of_new_records(o, &file, &described).await?;
+    changes.extend(shared.iter().flat_map(|(record, notes)| noted(record, notes)));
     change(o, "kk set", &changes).await?;
     for c in &changes {
         if let Change::Set { secret, .. } = c {
@@ -478,11 +570,94 @@ async fn set_from_project(o: &Options, names: &[&str]) -> Result<i32> {
     Ok(0)
 }
 
+/// What the file says for everybody about each record, see [`Notes`]. Several variables can be fields of one record.
+fn shared_notes(file: &Path, variables: &[Variable]) -> Result<Vec<(String, Notes)>> {
+    let mut result: Vec<(String, Notes)> = vec![];
+    for (line, secret) in variables {
+        let Some(secret) = secret.as_ref().filter(|_| !line.notes.is_empty()) else { continue };
+        let record = secret.written();
+        let wrong = |x: String| usage(format!("{}, above {}: {x}", file.display(), line.key));
+        let mut notes = line.notes.clone();
+        notes.site = setup::check_site(&notes.site).map_err(|x| wrong(x.to_string()))?;
+        setup::check_description(&notes.about).map_err(|x| wrong(x.to_string()))?;
+        setup::check_access(&notes.access).map_err(|x| wrong(x.to_string()))?;
+        // everybody sees them
+        if let Some((name, _)) = notes.each().into_iter().find(|(_, text)| has_secret_line(text)) {
+            return Err(wrong(format!("\"{name}:\" looks as if it has a secret value in it")));
+        }
+        let at = result.iter().position(|(of, _)| *of == record).unwrap_or_else(|| {
+            result.push((record.clone(), Notes::default()));
+            result.len() - 1
+        });
+        let known = &mut result[at].1;
+        for (name, known, new) in [("about", &mut known.about, notes.about), ("site", &mut known.site, notes.site), ("access", &mut known.access, notes.access)] {
+            if !known.is_empty() && !new.is_empty() && *known != new {
+                return Err(wrong(format!("another \"{name}:\" for {record} than before")));
+            }
+            if !new.is_empty() {
+                *known = new;
+            }
+        }
+    }
+    Ok(result)
+}
+
+/// A new value for a record that is there does not change the words about it: `kk describe` does that, with a question of its own.
+/// The value is what counts here, so a wrong line in the file is only said.
+async fn of_new_records(o: &Options, file: &Path, variables: &[Variable]) -> Result<Vec<(String, Notes)>> {
+    let mut notes = shared_notes(file, variables).unwrap_or_else(|x| {
+        note(format!("kk: left out what the file says about it: {}", x.text));
+        vec![]
+    });
+    if notes.is_empty() {
+        return Ok(notes);
+    }
+    let records: Vec<_> = notes.iter().map(|(record, _)| record.clone()).collect();
+    let mut checks = door()?.check(&order(o, "kk set"), &records).await?.into_iter();
+    notes.retain(|_| checks.next().is_some_and(|check| check.state == VarState::MissingRecord));
+    Ok(notes)
+}
+
+/// An empty note says nothing.
+fn noted(record: &str, notes: &Notes) -> Vec<Change> {
+    let record = || record.to_owned();
+    let about = Change::Describe { record: record(), text: notes.about.clone(), only_new: false };
+    let site = Change::Site { record: record(), site: notes.site.clone(), only_new: false };
+    let access = Change::Access { record: record(), access: notes.access.clone() };
+    [about, site, access].into_iter().zip(notes.each()).filter(|(_, (_, text))| !text.is_empty()).map(|(change, _)| change).collect()
+}
+
+/// Which of these notes are not yet at the records of this computer. A record that is missing gets them with its value.
+fn news(notes: &[(String, Notes)], secrets: &[String], checks: &[VarCheck]) -> Vec<(String, Notes)> {
+    let other = |record: &str, notes: &Notes| {
+        let is_it = |secret: &String| secret.parse::<SecretRef>().is_ok_and(|secret| secret.written() == record);
+        let (_, check) = secrets.iter().zip(checks).find(|(secret, _)| is_it(secret))?;
+        if !check.server.is_empty() || !matches!(check.state, VarState::Present | VarState::MissingField) {
+            return None;
+        }
+        let new = |now: &String, wanted: &String| if now == wanted { String::new() } else { wanted.clone() };
+        let new = Notes { about: new(&check.about, &notes.about), site: new(&check.site, &notes.site), access: new(&check.access, &notes.access) };
+        (!new.is_empty()).then(|| (record.to_owned(), new))
+    };
+    notes.iter().filter_map(|(record, notes)| other(record, notes)).collect()
+}
+
+fn news_text(file: &Path, news: &[(String, Notes)]) -> String {
+    let records: Vec<_> = news.iter().map(|(record, _)| &**record).collect();
+    let file = file.display().to_string();
+    let command = if file == PROJECT_FILE { "kk describe".into() } else { format!("kk describe --file {file}") };
+    format!("{file} says something new about {}. To take it over:  {command}", records.join(", "))
+}
+
 /// The comments of variables as descriptions for their records, where there is none yet.
 fn descriptions(variables: &[Variable]) -> Vec<Change> {
     let mut comments: Vec<(String, Vec<&str>)> = vec![];
     for (line, secret) in variables {
         let Some(secret) = secret else { continue };
+        // the file has a description of its own for this record
+        if variables.iter().any(|(line, of)| !line.notes.about.is_empty() && of.as_ref().is_some_and(|of| of.written() == secret.written())) {
+            continue;
+        }
         match comments.iter_mut().find(|(record, _)| *record == secret.written()) {
             Some((_, all)) => all.push(&line.comment),
             None => comments.push((secret.written(), vec![&line.comment])),
@@ -496,11 +671,19 @@ async fn describe(o: Options) -> Result<i32> {
     match &o.words()[..] {
         [] => {
             let (file, variables) = project_file(o.get("--file"))?;
-            let changes = descriptions(&variables);
-            if changes.is_empty() {
+            let mut changes = descriptions(&variables);
+            let notes = shared_notes(&file, &variables)?;
+            if changes.is_empty() && notes.is_empty() {
                 return Err(usage(format!("{} has no comments for its records", file.display())));
             }
-            let done = change(&o, "kk describe", &changes).await?;
+            if !notes.is_empty() {
+                let secrets: Vec<_> = variables.iter().filter_map(|(_, secret)| secret.as_ref().map(SecretRef::full)).collect();
+                let checks = door()?.check(&order(&o, "kk describe"), &secrets).await?;
+                changes.extend(news(&notes, &secrets, &checks).iter().flat_map(|(record, notes)| noted(record, notes)));
+            }
+            let mut done = if changes.is_empty() { vec![] } else { change(&o, "kk describe", &changes).await? };
+            let mut seen = HashSet::new();
+            done.retain(|record| seen.insert(record.clone()));
             say(if done.is_empty() { "nothing to do: the records that are here have descriptions".into() } else { format!("described {}", done.join(", ")) });
         }
         [record, text] if o.get("--file").is_none() => {
@@ -514,6 +697,37 @@ async fn describe(o: Options) -> Result<i32> {
         }
         _ => return Err(usage("usage: kk describe <company/service> \"<text>\" | kk describe [--file keyknock.env]")),
     }
+    Ok(0)
+}
+
+/// Notes for which sites secrets are: one question for all.
+async fn site(o: Options) -> Result<i32> {
+    let mut changes = vec![];
+    for one in o.words() {
+        let (record, site) = one.split_once('=').ok_or_else(|| usage("usage: kk site <company/service>=<address> [<company/service>=<address>...]"))?;
+        changes.push(Change::Site { record: record.parse::<SecretRef>()?.written(), site: site.into(), only_new: false });
+    }
+    if changes.is_empty() {
+        return Err(usage("usage: kk site <company/service>=<address> [<company/service>=<address>...]"));
+    }
+    let done = change(&o, "kk site", &changes).await?;
+    say(if done.is_empty() { "nothing to do: the sites are as you want them".into() } else { format!("noted the site of {}", done.join(", ")) });
+    Ok(0)
+}
+
+/// Notes what secrets let a program do: one question for all.
+async fn access(o: Options) -> Result<i32> {
+    const USAGE: &str = "usage: kk access <company/service>=\"<text>\" [<company/service>=\"<text>\"...]";
+    let mut changes = vec![];
+    for one in o.words() {
+        let (record, access) = one.split_once('=').ok_or_else(|| usage(USAGE))?;
+        changes.push(Change::Access { record: record.parse::<SecretRef>()?.written(), access: access.into() });
+    }
+    if changes.is_empty() {
+        return Err(usage(USAGE));
+    }
+    let done = change(&o, "kk access", &changes).await?;
+    say(if done.is_empty() { "nothing to do: the access is noted as you want it".into() } else { format!("noted the access of {}", done.join(", ")) });
     Ok(0)
 }
 
@@ -545,7 +759,7 @@ async fn new_token(o: Options) -> Result<i32> {
             Ok(0)
         }
         TokenOutcome::Refused(AccessKind::Denied) => Err(refused("the owner denied or stopped it, there is no new token")),
-        TokenOutcome::Refused(_) => Err(refused("no answer from the owner, there is no new token")),
+        TokenOutcome::Refused(_) => Err(refused(format!("no answer from the owner, there is no new token. {QUIET}"))),
     }
 }
 
@@ -561,8 +775,14 @@ async fn list(o: Options) -> Result<i32> {
     }
     for r in records {
         say(format!("  {here}{}   {}{}", r.name, r.fields.join(", "), if r.asks { "   (asks the owner)" } else { "" }));
+        if !r.access.is_empty() {
+            say(format!("      access: {}", r.access));
+        }
         if !r.about.is_empty() {
             say(format!("      {}", r.about));
+        }
+        if !r.site.is_empty() {
+            say(format!("      {}", r.site));
         }
     }
     for at in door.list_servers(&order).await? {
@@ -598,6 +818,9 @@ async fn ssh_keys(o: Options) -> Result<i32> {
             if let Some(about) = o.get("--about") {
                 changes.push(Change::Describe { record: record.clone(), text: about.into(), only_new: false });
             }
+            if let Some(access) = o.get("--access") {
+                changes.push(Change::Access { record: record.clone(), access: access.into() });
+            }
             change(&o, "kk ssh add", &changes).await?;
             say(format!("stored {record}\nThe file {file} is still there. Delete it when a login has worked without it, and keep the .pub file: ssh finds the key by it.\nIf an ssh-agent has this key too, take it out there: every program can use it there without a question.  ssh-add -d \"{file}.pub\""));
         }
@@ -609,7 +832,18 @@ async fn ssh_keys(o: Options) -> Result<i32> {
             }
             for key in keys {
                 say(format!("  {here}{}   {}\n      {} {}", key.name, ssh::fingerprint(&key.ssh_key), key.ssh_key, key.name));
+                if !key.access.is_empty() {
+                    say(format!("      access: {}", key.access));
+                }
             }
+        }
+        (["name", servers @ ..], None) if !servers.is_empty() => {
+            let one = |text: &&str| {
+                let (server, name) = text.split_once('=').ok_or_else(|| usage("usage: kk ssh name <server>=\"<name>\" [<server>=\"<name>\"...]"))?;
+                Ok(Change::ServerName { server: server.into(), name: name.into() })
+            };
+            let done = change(&o, "kk ssh name", &servers.iter().map(one).collect::<Result<Vec<_>>>()?).await?;
+            say(if done.is_empty() { "nothing to do: the servers are called so already".into() } else { format!("noted {}", done.join(", ")) });
         }
         (["config"], None) => {
             let usual = || std::env::home_dir().map(|home| home.join(".ssh").join("config"));
@@ -634,7 +868,7 @@ async fn ssh_keys(o: Options) -> Result<i32> {
                 None => "ssh asks no other agent now: a key that is only in another one has to be stored in KeyKnock too.".into(),
             });
         }
-        _ => return Err(usage("usage: kk ssh add <file of a private key> --to <company/service> [--about \"<text>\"] | kk ssh config [--file <~/.ssh/config>] | kk ssh list")),
+        _ => return Err(usage("usage: kk ssh add <file of a private key> --to <company/service> [--access \"<text>\"] [--about \"<text>\"] | kk ssh config [--file <~/.ssh/config>] | kk ssh list | kk ssh name <server>=\"<name>\"")),
     }
     Ok(0)
 }
@@ -755,6 +989,76 @@ async fn backup(o: Options) -> Result<i32> {
     Ok(0)
 }
 
+async fn settings(o: Options) -> Result<i32> {
+    const USAGE: &str = "usage: kk settings | kk settings audit-log hsm <company/service> [--address <address>] | kk settings audit-log telegram <company/service> [--chat <id>] [--all] [--heartbeat <address>] \
+                         | kk settings audit-log web <address> [--heartbeat <address>] | kk settings audit-log off | kk settings backups <folder>";
+    let allowed = |names: &[&str]| match ["--address", "--chat", "--heartbeat", "--all"].iter().find(|name| !names.contains(name) && (o.get(name).is_some() || o.has(name))) {
+        Some(name) => Err(usage(format!("{name} does not belong here\n{USAGE}"))),
+        None => Ok(()),
+    };
+    let text = |name: &str| o.get(name).unwrap_or_default().trim().to_owned();
+    let wanted = match &o.words()[..] {
+        [] => {
+            allowed(&[])?;
+            return show_settings().await;
+        }
+        ["audit-log", "off"] => {
+            allowed(&[])?;
+            Change::AuditLogOff
+        }
+        ["audit-log", "hsm", key] => {
+            allowed(&["--address"])?;
+            Change::AuditLogOn { to: AuditLogTo::Hsm { key: key.to_string(), address: text("--address") }, heartbeat: String::new() }
+        }
+        ["audit-log", "telegram", token] => {
+            allowed(&["--chat", "--all", "--heartbeat"])?;
+            Change::AuditLogOn { to: AuditLogTo::Telegram { token: token.to_string(), chat: text("--chat"), all: o.has("--all") }, heartbeat: text("--heartbeat") }
+        }
+        ["audit-log", "web", address] => {
+            allowed(&["--heartbeat"])?;
+            Change::AuditLogOn { to: AuditLogTo::Web { address: address.trim().into() }, heartbeat: text("--heartbeat") }
+        }
+        ["backups", folder] => {
+            allowed(&[])?;
+            Change::BackupsTo(std::path::absolute(folder)?)
+        }
+        _ => return Err(usage(USAGE)),
+    };
+    if change(&o, "kk settings", &[wanted]).await?.is_empty() {
+        say("nothing to do: it is as you want it");
+    }
+    show_settings().await
+}
+
+async fn show_settings() -> Result<i32> {
+    match door()?.outside().await? {
+        None => say("Audit log: off"),
+        Some(outside) => {
+            say(format!("Audit log: {}", outside.place));
+            if let Some(record) = &outside.record {
+                say(format!("  with {record}"));
+            }
+            match (&outside.error, outside.is_waiting) {
+                (Some(x), _) => say(format!("  it does not get through: {}", x.text)),
+                (None, true) => say("  sending"),
+                (None, false) => say("  everything was sent"),
+            }
+            say(match (&outside.heartbeat, &outside.heartbeat_error) {
+                (None, _) => "  no heartbeat".into(),
+                (Some(_), Some(x)) => format!("  the heartbeat does not get through: {}", x.text),
+                (Some(address), None) => format!("  heartbeat every five minutes: {address}"),
+            });
+        }
+    }
+    say(format!("Backups: {}", backups(&DataFolder::usual()?)?));
+    Ok(0)
+}
+
+fn backups(data: &DataFolder) -> Result<String> {
+    let state = BackupState::load(data)?.map(|b| format!("{}, into {}", b.text(chrono::Local::now().fixed_offset()), b.folder.display()));
+    Ok(state.unwrap_or("off".into()))
+}
+
 async fn status(o: Options) -> Result<i32> {
     o.only(0, "usage: kk status")?;
     let data = DataFolder::usual()?;
@@ -777,7 +1081,6 @@ async fn status(o: Options) -> Result<i32> {
         Err(x) => say(format!("KeyKnock: not ready ({x})")),
     }
     say(format!("Clients:  {}", setup::clients(&data)?.into_keys().collect::<Vec<_>>().join(", ")));
-    let backups = BackupState::load(&data)?.map(|b| format!("{}, into {}", b.text(chrono::Local::now().fixed_offset()), b.folder.display()));
-    say(format!("Backups:  {}", backups.unwrap_or("off".into())));
+    say(format!("Backups:  {}", backups(&data)?));
     Ok(if rules.is_ok() { 0 } else { 1 })
 }

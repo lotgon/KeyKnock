@@ -138,6 +138,11 @@ fn sign_rsa(key: &RsaKeypair, data: &[u8], flags: u32) -> Result<Signature> {
     Signature::new(Algorithm::Rsa { hash: Some(hash) }, signed.to_vec()).map_err(|_| Error::State("the RSA key could not sign".into()))
 }
 
+/// The names of servers that ssh trusts, with their keys.
+pub(crate) fn known_hosts() -> String {
+    std::env::home_dir().and_then(|home| std::fs::read(home.join(".ssh").join("known_hosts")).ok()).map_or(String::new(), |text| String::from_utf8_lossy(&text).into_owned())
+}
+
 /// The names of a server in the text of a known_hosts file. Empty: it has none there, or they are hashed.
 pub(crate) fn names_in(known_hosts: &str, host_key: &[u8]) -> String {
     let wanted = STANDARD.encode(host_key);

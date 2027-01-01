@@ -15,6 +15,7 @@ OpenBao keeps the secrets and checks the rights. KeyKnock makes every access vis
 - **Who really asks:** KeyKnock looks up the process, its parents and its signature (`kk < bash < claude.exe`,
   signed by Anthropic). A name that a program gives itself is shown only as what it says.
 - **A history** of every request, with a filter. No values in it, ever.
+- **An audit log outside the computer:** what happens in KeyKnock is also sent to a Telegram chat, the monitoring server HSM or a web address. Who gets hold of a secret here can not take back the message about it. Off until you switch it on.
 - **One place instead of `.env` files.** A secret belongs to a service of a company (`acme/jira-viewer`),
   not to a project: the Jira that fifteen projects use is stored once. A project commits a
   `keyknock.env` that lists the variables it may use, with names and no values, the same for the whole
@@ -90,7 +91,8 @@ KeyKnock starts `bao.exe` itself, listens on `127.0.0.1` only, and keeps everyth
 ## Privacy
 
 KeyKnock sends nothing to anybody unless you ask it to. It has no telemetry and does not look for updates. It uses the network only for these:
-the servers that you add in the settings, `kk new` (Claude's or ChatGPT's page in your browser, and GitHub when you name a repository), and links that you open.
+the servers that you add in the settings, `kk new` (Claude's or ChatGPT's page in your browser, and GitHub when you name a repository), links that you open,
+and the [audit log](#the-audit-log) when you switch it on.
 Everything else goes through `127.0.0.1`, to the OpenBao on this computer. What a cloud drive does with a backup in its folder is up to that drive.
 
 ## Install
@@ -127,6 +129,8 @@ kk set acme/jira-viewer#password     # asks for the value, hidden; also #url, #u
 kk set acme/gitlab                   # a secret with one value (field "value")
 kk ask add acme/jira-admin           # this one asks you every time, not only the first; patterns work: */prod-*
 kk describe acme/gitlab "GitLab: API token of the bot"   # what it is and what for; or --about with kk set
+kk site acme/gitlab=https://gitlab.example.com      # the site it is for; or --site with kk set
+kk access acme/gitlab="Read and write the code of all projects"      # what it lets a program do: the first line of the question
 kk list                              # records, field names and descriptions, no values
 ```
 
@@ -140,6 +144,18 @@ JIRA_TOKEN=kk:acme/jira-viewer#password
 # Plain settings stay as they are
 REPORT_DAYS=7
 ```
+
+What a record is, what it gives and for which site can stand there too, once for the whole team. Everybody has their own token, and the same words about it:
+
+```ini
+# about: Jira of Acme, read-only account
+# access: Read the issues of all projects
+# site: https://jira.example.com
+JIRA_TOKEN=kk:acme/jira-viewer#password
+```
+
+A new record gets these words with its value. When somebody changes them later, `kk vars` and `kk run` say so, and `kk describe` takes them over after your click.
+An access that begins with "Full", such as "Full control: all projects and users", is shown in red.
 
 ```powershell
 kk vars                                            # every variable: where from, set up here or missing
@@ -164,7 +180,7 @@ kk run --why "weekly report" -- python report.py   # the program gets the variab
 - Adding or changing records, rules and clients needs no password: KeyKnock shows a window with the
   list of changes (names, never values) and makes them after you click Allow. `--why "<text>"` tells
   you there what it is for. No program has the right to write to the store itself.
-- **Secrets** in the tray menu lists all records with their descriptions: who read each one last, how often, and which programs may read it without a question. No values there.
+- **Secrets** in the tray menu lists all records with what they give and their descriptions: who read each one last, how often, and which programs may read it without a question. No values there.
 - There is deliberately no command that prints a secret. You can see values on the OpenBao page (tray
   menu), which opens without a login.
 
@@ -176,10 +192,14 @@ kk run --why "weekly report" -- python report.py   # the program gets the variab
 kk ssh add $HOME\.ssh\id_ed25519 --to acme/web-ssh   # stores the key; one with a passphrase asks for it, hidden
 kk ssh config                                        # once: leads ssh to KeyKnock, with lines at the beginning of ~/.ssh/config
 ssh deploy@web.example.com                           # KeyKnock asks about a login to a server: web.example.com, as the user deploy
+kk ssh name web.example.com="The web shop"           # your name for this server, or click "Give it a name..." in the question
+kk access acme/web-ssh="Servers of the web shop"     # and words for the key
 ```
 
 - Every connection has a challenge, a number that is new each time (in SSH it is the session id, which `ssh` and the server make together). KeyKnock signs it, and the server checks the signature with the public key.
   So `ssh` never gets the private key, and the signature is of no use for another login. "Always" is for this program, this key, this user and this server.
+- Your name for a server belongs to the key that the server proves at every login, and lies in KeyKnock. Any program can write a name into `known_hosts`, but it can not
+  make another server look like "The web shop".
 - When a login has worked, delete the file with the private key and keep the `.pub` file beside it: `IdentityFile` finds the key by it. With `ssh -i`, name the `.pub` file.
 - For a new key take Ed25519 (`ssh-keygen -t ed25519`). RSA keys work too, but the library for them has a known weakness: a program that may sign very often could learn something from the time it takes.
 - Your other keys work on: what KeyKnock has no key for goes to the agent that ssh asked before (the ssh-agent of Windows, `SSH_AUTH_SOCK` elsewhere), without a question in KeyKnock.
@@ -196,6 +216,45 @@ ssh deploy@web.example.com                           # KeyKnock asks about a log
 
 **Moving a project from `.env`, and working as a team:** [docs/from-env-files.md](docs/from-env-files.md).
 **Text for an AI agent's instructions** (`CLAUDE.md`, `AGENTS.md`): [docs/for-ai-agents.md](docs/for-ai-agents.md).
+
+## The audit log
+
+Who gets into your computer can delete the history there. So KeyKnock can send every new line of it to another place at once: that is the audit log. Open **Settings...** in the menu
+of the key icon, then **Audit log**. A first message has to arrive before anything is switched on.
+
+The token of the bot or the access key of HSM is a record of KeyKnock like every other secret: choose it there, or add it on the same page with **Add a new one...**. When you change it later, KeyKnock takes the new one.
+An AI agent can prepare all this for you: `kk settings audit-log hsm acme/hsm`, and `kk settings` shows whether the lines get there. You see in a window what would go where, and nothing changes before you allow it.
+A key can note the site it is for. Then choosing it fills in the address too; when none is noted, KeyKnock notes the address of HSM after the first message has arrived there.
+
+No secret value is ever sent. But the place learns the names of your secrets, programs, servers and folders, and what a program says it needs a secret for.
+
+- **Telegram:** write `/newbot` to [@BotFather](https://t.me/BotFather), it gives you the token of a bot. Open your new bot, press Start, and give KeyKnock the token.
+  It writes only about what you have to look at: refusals, errors, a backup that failed, permissions that last, changed secrets and settings.
+  With a tick you get every line; without it a read that was allowed leaves no trace in the chat. A program that steals the token from your computer could delete the messages of the
+  last two days in the chat, but not the notification you have already seen.
+- **HSM** ([Hierarchical Sensor Monitoring](https://github.com/SoftFx/Hierarchical-Sensor-Monitoring), a server of your own): give KeyKnock its address and an access key of a product that can
+  send data and add sensors, but not read. The folder `KeyKnock/<computer>` gets `History` (every line), `Changes` (only changed secrets, permissions that last, settings and rules), `Backup` (the size of the last one; an error when one failed or none was made for two days,
+  also when KeyKnock does not run) and `Alive` (every five minutes). The rule that warns when `Alive` stops is there, but off: a computer sleeps at night. Whom HSM tells, you set there,
+  and try it once: as of version 3.46.38 HSM sends nothing, and says nothing about it, for a product that is in no folder of HSM.
+- **Web address:** KeyKnock posts every line as JSON, with a header of your choice. Let the place only take lines and never delete them: then this is the stronger one.
+
+  ```json
+  {"type": "history", "computer": "MY-PC", "time": "2027-01-15T10:02:11+01:00", "text": "2027-01-15 10:02:11 read, you allowed it: acme/jira | ...", "event": {"Kind": "Read", "Secret": "acme/jira", "...": "..."}}
+  ```
+
+  `type` is `hello` (the first message), `history`, `heartbeat`, or `alert` (the last backup is too old, or lines of the history disappeared). `event` is the line of `history.jsonl`. Answer with a status from 200 to 299.
+
+  [VictoriaLogs](https://docs.victoriametrics.com/victorialogs/) takes the lines as they are, at the address
+  `https://<server>/insert/jsonline?_msg_field=text&_time_field=time&_stream_fields=computer,type`.
+
+While the place does not answer, programs get their secrets as before, and the lines wait. Then all of them follow in order; now and then one comes twice.
+After three minutes the key icon turns orange.
+
+**The heartbeat.** KeyKnock can not tell you that it does not run any more. Somebody else has to notice its silence: a "dead man's switch". Such services give you an address
+that has to be asked for regularly, and warn you when that stops. Put it into the field "Heartbeat": KeyKnock asks for it every five minutes. Set the service to
+some more, such as 15 minutes, and remember that it also warns when the computer is off. Without an address of its own the heartbeat goes to the web address, and with Telegram there is none. HSM has the sensor `Alive` instead.
+
+A backup does not hold these settings: after a restore switch the audit log on again.
 
 ## Backups
 

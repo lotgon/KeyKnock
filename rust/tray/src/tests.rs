@@ -5,7 +5,8 @@ mod common;
 
 use crate::details::EventWindow;
 use crate::history::HistoryWindow;
-use crate::link::{Link, Menu, Msg};
+use crate::link::{Link, Menu, Msg, ServerToName};
+use crate::name_window::NameWindow;
 use crate::phrase_pages::{PhrasePages, Step};
 use crate::question::{Ask, AskChange, AskToken};
 use crate::secrets::SecretsWindow;
@@ -50,6 +51,10 @@ impl Screen {
 
     fn has(&self, text: &str) -> bool {
         self.0.query_all_by_label_contains(text).next().is_some()
+    }
+
+    fn draws(&self, picture: &str) -> bool {
+        self.0.query_all_by_role_and_label(egui::Role::Image, picture).next().is_some()
     }
 
     #[track_caller]
@@ -129,7 +134,7 @@ fn event(app: &str) -> AccessEvent {
 
 fn ask(app: &str, records: &[&str], every_time: bool, seconds: u64) -> (Screen, Receiver<Answer>) {
     let (reply, answer) = Reply::new();
-    let question = ReadQuestion { event: event(app), records: records.iter().map(|r| r.to_string()).collect(), about: [("acme/jira".to_owned(), "Jira of Acme, read only".to_owned())].into(), on_server: false, every_time, may_remember: !app.is_empty(), waits: Waits::default(), reply };
+    let question = ReadQuestion { event: event(app), records: records.iter().map(|r| r.to_string()).collect(), about: [("acme/jira".to_owned(), "Jira of Acme, read only".to_owned())].into(), sites: [("acme/jira".to_owned(), "https://jira.example.com".to_owned())].into(), access: Default::default(), on_server: false, every_time, may_remember: !app.is_empty(), waits: Waits::default(), reply };
     (Screen::new(Ask::new(question, seconds)), answer)
 }
 
@@ -149,14 +154,14 @@ fn finds_its_icon_in_the_list_of_windows() {
 fn a_question_takes_one_answer() {
     let (mut screen, mut answer) = ask("claude.exe", &["acme/jira"], false, 60);
     assert!(screen.has("claude.exe") && screen.has("claude.exe wants to read a secret") && screen.has("acme/jira") && screen.has("tests") && screen.has("in its own words"));
-    assert!(screen.has("Jira of Acme, read only"));
+    assert!(screen.has("Jira of Acme, read only") && screen.has("jira.example.com") && screen.draws("read"));
     assert!(!screen.has("acme/* for") && !screen.has("Started by"));
     assert!(!screen.has("only its name"));
     let fake = if cfg!(windows) { r"C:\temp\claude.exe (signed by Example)" } else { "/tmp/claude.exe (signed by Example)" };
     assert!(ask(fake, &["acme/jira"], false, 60).0.has("only its name, not a signature"));
     let (reply, _answer) = Reply::new();
     let silent = AccessEvent { why: String::new(), folder: "C:/work/shop".into(), ..event("claude.exe") };
-    let silent = Screen::new(Ask::new(ReadQuestion { event: silent, records: vec!["acme/jira".into()], about: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply }, 0));
+    let silent = Screen::new(Ask::new(ReadQuestion { event: silent, records: vec!["acme/jira".into()], about: Default::default(), sites: Default::default(), access: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply }, 0));
     assert!(silent.has("no reason given") && !silent.has("in its own words") && silent.has("says it works in shop"));
     // it has just come up: the click was meant for what lay under it
     screen.press("Always allow");
@@ -175,6 +180,30 @@ fn a_question_takes_one_answer() {
 }
 
 #[test]
+fn what_a_secret_gives_comes_before_its_name() {
+    let asked = |access: &[(&str, &str)], records: &[&str]| {
+        let (reply, answer) = Reply::new();
+        std::mem::forget(answer);
+        let access = access.iter().map(|(record, text)| (record.to_string(), text.to_string())).collect();
+        let question = ReadQuestion { event: event("claude.exe"), records: records.iter().map(|r| r.to_string()).collect(), about: Default::default(), sites: Default::default(), access, on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply };
+        let mut screen = Screen::new(Ask::new(question, 0));
+        screen.steps();
+        screen
+    };
+    let top = |screen: &Screen, text: &str| screen.0.get_by_label(text).rect().top();
+    let screen = asked(&[("acme/jira", "Full control: all projects")], &["acme/jira"]);
+    assert!(top(&screen, "Full control: all projects") < top(&screen, "acme/jira"));
+    assert!(!asked(&[], &["acme/jira"]).has("Access"));
+    let screen = asked(&[("acme/jira", "Read the issues")], &["acme/jira", "acme/gitlab"]);
+    assert!(top(&screen, "acme/jira") < top(&screen, "Read the issues") && top(&screen, "Read the issues") < top(&screen, "acme/gitlab"));
+    let screen = asked(&[("acme/jira", "Full control")], &["acme/gitlab", "acme/jira"]);
+    assert!(top(&screen, "acme/jira") < top(&screen, "acme/gitlab"));
+    for (text, full) in [("Full control", true), ("full: everything", true), ("FULL", true), ("Fully read only", false), ("Read the full list", false), ("", false)] {
+        assert_eq!(full, texts::is_full(text), "{text}");
+    }
+}
+
+#[test]
 fn a_stray_key_says_no() {
     for key in [Key::Enter, Key::Space, Key::Escape] {
         let (mut screen, mut answer) = ask("claude.exe", &["acme/jira"], false, 60);
@@ -190,39 +219,81 @@ fn a_question_offers_only_what_can_hold() {
     let (screen, _answer) = ask("claude.exe", &["acme/jira", "acme/gitlab"], true, 60);
     assert!(screen.has("wants to read 2 secrets") && screen.has("acme/gitlab") && screen.has("Jira of Acme, read only") && screen.has("For 1 hour") && screen.has("acme/* for 1 hour"));
     assert!(!screen.has("Always allow"));
+    // for whom it holds
+    assert!(screen.has("\"1 hour\" is only for claude.exe, and only for these records. \"acme/*\" is also only for claude.exe, but for every record there."));
+    let (screen, _answer) = ask("claude.exe", &["my corp/jira"], true, 60);
+    assert!(screen.has("\"my corp/*\" is also only for claude.exe"));
+    let (screen, _answer) = ask("claude.exe", &["acme/jira"], false, 60);
+    assert!(screen.has("\"Always\" and \"1 hour\" are only for claude.exe, and only for this record.") && !screen.has("every record there"));
+    let (reply, _answer) = Reply::new();
+    let question = ReadQuestion { event: AccessEvent { go_between: true, ..event("bash.exe") }, records: vec!["acme/jira".into()], about: Default::default(), sites: Default::default(), access: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply };
+    assert!(Screen::new(Ask::new(question, 60)).has("only for what runs through bash.exe"));
     // of a server this would be all there is
     let (reply, _answer) = Reply::new();
-    let question = ReadQuestion { event: event("claude.exe"), records: vec!["acme/jira on the server acme".into()], about: Default::default(), on_server: true, every_time: true, may_remember: true, waits: Waits::default(), reply };
+    let question = ReadQuestion { event: event("claude.exe"), records: vec!["acme/jira on the server acme".into()], about: Default::default(), sites: Default::default(), access: Default::default(), on_server: true, every_time: true, may_remember: true, waits: Waits::default(), reply };
     let screen = Screen::new(Ask::new(question, 60));
     assert!(screen.has("acme/jira on the server acme") && screen.has("For 1 hour") && !screen.has("/* for 1 hour"));
     let (screen, _answer) = ask("claude.exe", &["acme/jira", "web/gitlab"], true, 60);
     assert!(!screen.has("/* for 1 hour"));
     let (screen, _answer) = ask("", &["acme/jira"], false, 60);
-    assert!(screen.has("Allow once") && !screen.has("1 hour") && !screen.has("Always allow") && screen.has("can be allowed only once"));
+    assert!(screen.has("Allow once") && !screen.has("1 hour") && !screen.has("only for") && !screen.has("Always allow") && screen.has("can be allowed only once"));
 }
 
 fn ask_to_sign(signs: Signs) -> Screen {
     let (reply, answer) = Reply::new();
     let event = AccessEvent { signs: Some(signs), secret: "acme/web-ssh".into(), why: String::new(), ..event("claude.exe") };
-    let question = ReadQuestion { records: vec![event.what()], event, about: [("acme/web-ssh".to_owned(), "The web server".to_owned())].into(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply };
+    let question = ReadQuestion { records: vec![event.what()], event, about: [("acme/web-ssh".to_owned(), "The web server".to_owned())].into(), sites: Default::default(), access: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply };
     std::mem::forget(answer); // it still waits
     Screen::new(Ask::new(question, 0))
 }
 
 #[test]
 fn a_login_shows_the_user_and_the_server() {
-    let login = |host_key: &str, host: &str| ask_to_sign(Signs::Login { user: "deploy".into(), host_key: host_key.into(), host: host.into() });
+    let login = |host_key: &str, host: &str| ask_to_sign(Signs::Login { user: "deploy".into(), host_key: host_key.into(), host: host.into(), name: String::new() });
     let mut screen = login("SHA256:made-up", "web.example.com");
-    assert!(screen.has("wants to log in to a server") && screen.has("web.example.com") && screen.has("as the user deploy") && screen.has("acme/web-ssh") && screen.has("The web server") && screen.has("Always allow"));
+    assert!(screen.has("wants to log in to a server") && screen.has("web.example.com") && screen.has("as the user deploy") && screen.has("acme/web-ssh") && screen.draws("log in") && screen.has("The web server") && screen.has("Always allow"));
     assert!(!screen.has("acme/* for 1 hour") && !screen.has("no reason given") && !screen.has("made-up"));
+    assert!(screen.has("\"Always\" and \"1 hour\" are only for claude.exe, and only for the user deploy on web.example.com with this key."));
     screen.press("Details");
     assert!(screen.has("SHA256:made-up") && screen.has("this key, this user and this server only"));
     let screen = login("SHA256:made-up", "");
-    assert!(screen.has("unknown") && screen.has("as the user deploy") && screen.has("Its key is SHA256:made-up") && screen.has("Always allow"));
+    assert!(screen.has("unknown") && screen.has("as the user deploy") && screen.has("Its key is SHA256:made-up") && screen.has("Always allow") && screen.has("for the user deploy on this server"));
     let screen = login("", "");
     assert!(screen.has("did not say to which server") && screen.has("Allow once") && !screen.has("1 hour") && !screen.has("Always allow"));
     assert!(ask_to_sign(Signs::File { namespace: "git".into() }).has("a commit or a tag of git"));
+    assert!(ask_to_sign(Signs::File { namespace: "git".into() }).draws("sign"));
     assert!(ask_to_sign(Signs::File { namespace: "file".into() }).has("something for \"file\""));
+}
+
+#[tokio::test]
+async fn a_server_and_a_key_are_called_as_the_owner_calls_them() {
+    let (link, messages) = Link::new(egui::Context::default(), tokio::runtime::Handle::current());
+    let open = |name: &str, access: &[(String, String)]| {
+        let (reply, answer) = Reply::new();
+        std::mem::forget(answer); // it still waits
+        let signs = Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: "192.0.2.7, web.lan".into(), name: name.into() };
+        let event = AccessEvent { signs: Some(signs), secret: "acme/web-ssh".into(), why: String::new(), ..event("claude.exe") };
+        let about = [("acme/web-ssh".to_owned(), "Key of the robot".to_owned())].into();
+        let question = ReadQuestion { records: vec![event.what()], event, about, sites: Default::default(), access: access.iter().cloned().collect(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply };
+        Screen::new(Ask::new(question, 0).linked(link.clone()))
+    };
+    let mut screen = open("", &[]);
+    assert!(screen.has("192.0.2.7, web.lan") && screen.has("Key of the robot"));
+    screen.0.get_by_label("Give it a name...").click();
+    screen.steps();
+    let Ok(Msg::NameServer(server)) = messages.try_recv() else { panic!("no window for the name") };
+    assert_eq!((&["SHA256:made-up".to_owned()][..], "192.0.2.7, web.lan"), (&*server.ids, &*server.known_as));
+    // the question that is open goes on with it, and one about another server does not
+    for (id, is_it) in [("SHA256:another", false), ("SHA256:made-up", true)] {
+        screen.0.state_mut().0.server_named(&[id.into()], "The web shop");
+        screen.steps();
+        assert_eq!(is_it, screen.0.query_by_label("The web shop").is_some());
+    }
+    assert!(screen.has("192.0.2.7, web.lan") && !screen.has("Give it a name") && screen.has("for the user deploy on The web shop with this key"));
+    // what the key opens comes before the name of its record
+    let screen = open("The web shop", &[("acme/web-ssh".into(), "All servers of the shop".into())]);
+    let top = |text: &str| screen.0.get_by_label(text).rect().top();
+    assert!(top("All servers of the shop") < top("acme/web-ssh") && !screen.has("Key of the robot"));
 }
 
 #[test]
@@ -231,7 +302,7 @@ fn a_warning_is_in_sight_without_the_details() {
         let (reply, answer) = Reply::new();
         std::mem::forget(answer); // nobody has answered yet
         let event = AccessEvent { go_between, ..event("claude.exe") };
-        Screen::new(Ask::new(ReadQuestion { event, records: vec!["acme/jira".into()], about: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply }, 0))
+        Screen::new(Ask::new(ReadQuestion { event, records: vec!["acme/jira".into()], about: Default::default(), sites: Default::default(), access: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply }, 0))
     };
     let screen = question(true);
     assert!(screen.has("can not see which one asks. A permission holds for all of them") && !screen.has("Started by"));
@@ -260,7 +331,7 @@ fn a_change_shows_every_line() {
         let (reply, mut answer) = Reply::new();
         let lines = vec![line("New record", "acme/jira", false), line("Stop asking", "*/prod-*", true)];
         let mut screen = Screen::new(AskChange::new(ChangeQuestion { event: event("kk.exe"), lines, waits: Waits::default(), reply }, 60));
-        assert!(screen.has("kk.exe wants to make 2 changes") && screen.has("tests") && screen.has("in its own words") && screen.has("*/prod-*") && screen.has("The red, bold lines weaken"));
+        assert!(screen.has("kk.exe wants to make 2 changes") && screen.has("tests") && screen.has("in its own words") && screen.has("*/prod-*") && screen.has("The red, bold lines weaken") && screen.draws("change"));
         std::thread::sleep(A_WHILE);
         screen.steps();
         screen.press(button);
@@ -294,7 +365,7 @@ fn ask_token(kind: TokenKind) -> Token {
 #[test]
 fn a_new_token_is_named_by_the_owner_and_never_shown() {
     let Token { mut screen, mut answer, stage, stop } = ask_token(TokenKind::Claude);
-    assert!(screen.has("wants to make a new Claude token") && screen.has("Reviews of pull requests") && screen.has("GitHub secret CLAUDE_TOKEN of acme/shop") && screen.has("in place of the one there"));
+    assert!(screen.draws("new") && screen.has("wants to make a new Claude token") && screen.has("Reviews of pull requests") && screen.has("GitHub secret CLAUDE_TOKEN of acme/shop") && screen.has("in place of the one there"));
     assert!(!screen.has("knows no signature"));
     screen.press("Details");
     assert!(screen.has("Copied by") && screen.has("gh.exe (signed by Example)") && screen.has("Made by"));
@@ -572,6 +643,87 @@ async fn the_settings_do_what_they_say() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_history_goes_to_another_place() {
+    if no_bao() {
+        return;
+    }
+    let store = Store::new(5).await;
+    let host = store.start().await;
+    let mut screen = Screen::new(SettingsWindow::new(link(), store.data.clone(), host.clone(), Wanted::default(), Arc::default()));
+    write(&store.page(&host).await, "acme/hsm", "made-up-key").await;
+    screen.press("Audit log");
+    screen.wait_until(|screen| !screen.0.get_by_role(egui::Role::ComboBox).accesskit_node().is_disabled());
+    screen.open_list();
+    screen.press("Add a new one...");
+    screen.press("Cancel");
+    screen.press("Send a test and switch on");
+    assert!(screen.has("Bot token: choose its record in the list, or add a new one there."));
+    screen.open_list();
+    screen.press("Add a new one...");
+    screen.steps();
+    screen.press("Save");
+    assert!(screen.has("The bot token is missing."));
+    screen.fill("From", "acme");
+    screen.fill("Name", "hsm");
+    screen.fill_hidden("Bot token", "made-up");
+    screen.press("Save");
+    screen.wait_for("There is a record acme/hsm already.");
+    screen.fill("Name", "bot");
+    screen.fill("Description", "Bot of Acme");
+    screen.press("Save");
+    screen.wait_for("Saved in KeyKnock as acme/bot.");
+    let bot = host.overview(&store.root).await.unwrap().records.into_iter().find(|r| r.info.name == "acme/bot").unwrap();
+    assert_eq!(("Bot of Acme", vec!["value".to_owned()]), (&*bot.info.about, bot.info.fields));
+    screen.press("Send a test and switch on");
+    screen.wait_for("This is not the token of a bot");
+    screen.0.get_by_label("Web address").click();
+    screen.steps();
+    assert!(!screen.has("Bot token"));
+    let port = setup::free_port();
+    let heard = impostor(port);
+    screen.fill("Address", &format!("http://127.0.0.1:{port}/hidden-part"));
+    screen.fill_hidden("Header", "Authorization: Bearer made-up-header");
+    screen.press("Send a test and switch on");
+    screen.wait_for("The first message has to be there now");
+    screen.wait_for("Everything was sent.");
+    assert!(screen.has(&format!("On: http://127.0.0.1:{port}")) && !screen.has("hidden-part") && screen.has("Heartbeat every five minutes"));
+    screen.press("Switch off");
+    screen.wait_for("The audit log is off: the history stays on this computer only.");
+    assert!(screen.has("Send a test and switch on") && !screen.has("hidden-part") && host.outside().is_none());
+    screen.0.get_by_label("HSM").click();
+    screen.steps();
+    assert!(!screen.has("Heartbeat")); // it has a sensor for that
+    // the address goes with a new key, and comes back with it
+    let address = |screen: &Screen, name| screen.0.get_by_role_and_label(egui::Role::TextInput, name).value().unwrap_or_default();
+    screen.fill("Address", &format!("http://127.0.0.1:{port}/"));
+    screen.open_list();
+    screen.press("Add a new one...");
+    screen.steps();
+    assert_eq!(format!("http://127.0.0.1:{port}/"), address(&screen, "Site"));
+    screen.fill("Name", "my@hsm");
+    screen.steps();
+    assert!(screen.has("Both are letters"));
+    screen.fill("Name", "hsm-key");
+    screen.fill_hidden("Access key", "made-up-key");
+    screen.press("Save");
+    screen.wait_for("Saved in KeyKnock as hsm-key.");
+    screen.fill("Address", "");
+    for record in ["acme/hsm", "hsm-key"] {
+        assert_eq!("", address(&screen, "Address"));
+        screen.open_list();
+        screen.press(record);
+        screen.steps();
+    }
+    assert_eq!(format!("http://127.0.0.1:{port}"), address(&screen, "Address"));
+    screen.press("Send a test and switch on");
+    screen.wait_for("Everything was sent.");
+    assert!(screen.has(&format!("On: HSM, http://127.0.0.1:{port}")) && !screen.has("made-up-key") && screen.has("Its key is in the record hsm-key."));
+    let heard = heard.lock().unwrap().to_lowercase();
+    assert!(heard.contains("sends its audit log here from now on") && heard.contains("authorization: bearer made-up-header") && heard.contains("the audit log is switched off") && heard.contains("key: made-up-key"));
+    host.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_server_is_added_checked_changed_and_removed() {
     if no_bao() {
         return;
@@ -710,6 +862,25 @@ async fn a_line_of_the_history_tells_all_that_is_known() {
     assert!(!screen.is_open() && matches!(messages.try_recv(), Ok(Msg::TakeBack(e)) if *e == read));
 
     assert!(!open(&read, 1, true).has("can not see which one asks") && open(&AccessEvent { go_between: true, ..read.clone() }, 1, true).has("can not see which one asks"));
+    // a login: the server is what it is about, and the key and the other names stand on their own
+    let server = Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: "web.example.com, web.lan".into(), name: String::new() };
+    let login = AccessEvent { signs: Some(server), secret: "acme/web-ssh".into(), ..read.clone() };
+    let mut screen = open(&login, 1, true);
+    for text in ["logs in, always allowed", "User", "deploy", "SSH key", "acme/web-ssh", "Server", "web.example.com, web.lan", "Server ID", "SHA256:made-up"] {
+        assert!(screen.0.query_by_label(text).is_some(), "{text}");
+    }
+    // the owner's own name for it
+    screen.0.get_by_label("Give it a name...").click();
+    screen.steps();
+    let wanted = ServerToName { ids: vec!["SHA256:made-up".into()], name: String::new(), known_as: "web.example.com, web.lan".into() };
+    assert!(screen.is_open() && matches!(messages.try_recv(), Ok(Msg::NameServer(server)) if server == wanted));
+    screen.0.state_mut().0.server_named(&wanted.ids, "The web shop");
+    screen.steps();
+    for text in ["Server", "Known as", "web.example.com, web.lan", "Change the name..."] {
+        assert!(screen.0.query_by_label(text).is_some(), "{text}");
+    }
+    assert!(screen.has("The web shop") && !screen.has("Give it a name"));
+    assert!(!open(&read, 1, true).has("SSH key") && !open(&read, 1, true).has("name..."));
     let mut screen = open(&AccessEvent { kind: AccessKind::Denied, always: false, ..read }, 1, false);
     assert!(screen.has("DENIED") && !screen.has("times") && !screen.has("did not ask") && !screen.has("Take back"));
     screen.press("Close");
@@ -728,7 +899,7 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     for (record, about) in [("acme/gitlab", "Token of the build machine, reads packages"), ("acme/jira", "Reads the tickets of all projects"), ("web/hosting", ""), ("notes", "")] {
         write(&page, record, "fake-value").await;
         if !about.is_empty() {
-            page.post(&format!("secrets/metadata/{record}"), serde_json::json!({ "custom_metadata": { "description": about } })).await.unwrap();
+            page.post(&format!("secrets/metadata/{record}"), serde_json::json!({ "custom_metadata": { "description": about, "site": format!("https://{}.example.com", record.replace('/', "-")) } })).await.unwrap();
         }
     }
     std::fs::write(store.data.root().join("clients.json"), r#"{"default":["*"],"robot":["acme/git*"]}"#).unwrap();
@@ -758,7 +929,7 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     screen.press("web/hosting");
     assert!(screen.has("never since") && screen.has("No description") && !screen.has("robot"));
     screen.press("acme/jira");
-    assert!(screen.has("once in 7 days, 2 in 30 days") && screen.has(", always"));
+    assert!(screen.has("once in 7 days, 2 in 30 days") && screen.has(", always") && screen.has("https://acme-jira.example.com"));
     assert!(!screen.has("fake-value"));
     screen.press("History");
     assert!(matches!(messages.try_recv(), Ok(Msg::History(filter)) if filter == "acme/jira"));
@@ -786,7 +957,7 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     screen.0.get_by_label("Not read in 30 days").click();
     screen.steps();
 
-    screen.0.set_size(egui::vec2(1100.0, 600.0)); // as it opens: all columns fit beside the details
+    screen.0.set_size(egui::vec2(1200.0, 600.0)); // as it opens: all columns fit beside the details
     screen.steps();
 
     // by a column the companies are gone; the second click turns the order round
@@ -795,7 +966,7 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
         tops.is_sorted()
     };
     assert!(in_order(&screen, &["acme/gitlab", "acme/jira", "web/hosting", "notes"]) && screen.has("Without a company"));
-    for (column, names) in [("What it is", ["acme/jira", "acme/gitlab"]), ("Last read", ["acme/jira", "acme/gitlab"]), ("Reads without asking", ["acme/jira", "acme/gitlab"]), ("Secret", ["acme/gitlab", "acme/jira"])] {
+    for (column, names) in [("Access", ["acme/jira", "acme/gitlab"]), ("Site", ["acme/gitlab", "acme/jira"]), ("Last read", ["acme/jira", "acme/gitlab"]), ("Reads without asking", ["acme/jira", "acme/gitlab"]), ("Secret", ["acme/gitlab", "acme/jira"])] {
         screen.0.get_by_label(column).click();
         screen.steps();
         assert!(in_order(&screen, &names) && screen.has("Without a company") == (column == "Secret"), "{column}");
@@ -816,10 +987,10 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     let public = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIazEu89wgQZ4bqs3d63QSMzYVa0MuJ2e2gKTKqu+UUO";
     page.post("secrets/data/acme/web-ssh", serde_json::json!({ "data": { "ssh-private-key": "fake-value" } })).await.unwrap();
     page.post("secrets/metadata/acme/web-ssh", serde_json::json!({ "custom_metadata": { "description": "Servers of the web shop", "ssh-public-key": public } })).await.unwrap();
-    let signs = Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: "web.example.com".into() };
-    let as_root = Signs::Login { user: "root".into(), host_key: "SHA256:made-up".into(), host: String::new() };
+    let signs = Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: "web.example.com".into(), name: String::new() };
+    let as_root = Signs::Login { user: "root".into(), host_key: "SHA256:made-up".into(), host: String::new(), name: String::new() };
     // the same login again, when known_hosts had another name for the server
-    let older = Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: "192.0.2.1".into() };
+    let older = Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: "192.0.2.1".into(), name: String::new() };
     for (days, signs, app) in [(4, older, "older.exe"), (3, as_root, "as-root.exe")] {
         host.history.add(&AccessEvent { signs: Some(signs), ..ago(days, "acme/web-ssh", app) }).unwrap();
     }
@@ -837,7 +1008,6 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     for (file, text) in [("web", "made up"), ("web.pub", public), ("nas", "made up")] {
         std::fs::write(home.join(".ssh").join(file), text).unwrap();
     }
-    let lines = all_lines(&host).len();
     ssh.0.get_by_label("Keys").click();
     ssh.wait_for("Also still a file"); // what was known before is shown first
     assert!(ssh.has("Servers of the web shop") && ssh.has("deploy@web.example.com") && ssh.has("2 days ago") && ssh.has("nobody"));
@@ -845,6 +1015,31 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     assert!(!ssh.has("web/hosting"));
     ssh.0.get_by_label("Copy the name").click();
     assert_eq!("acme/web-ssh", ssh.copied());
+    // the owner's names for a server, and for the key
+    ssh.0.query_all_by_label("Name...").next().unwrap().click();
+    ssh.steps();
+    let Ok(Msg::NameServer(server)) = ssh_messages.try_recv() else { panic!("no window for the name") };
+    assert_eq!(["SHA256:made-up"], *server.ids);
+    let (link, name_messages) = Link::new(egui::Context::default(), tokio::runtime::Handle::current());
+    let mut name = Screen::new(NameWindow::new(link, host.clone(), server.clone()));
+    assert!(name.has(&server.known_as));
+    name.fill("Name", &"long".repeat(11));
+    name.press("Save");
+    name.wait_for("40 is the most");
+    name.fill("Name", "The web shop");
+    name.press("Save");
+    name.wait_until(|name| !name.is_open());
+    assert!(matches!(name_messages.try_recv(), Ok(Msg::ServerNamed(ids, name)) if ids == server.ids && name == "The web shop"));
+    page.send(reqwest::Method::PATCH, "secrets/metadata/acme/web-ssh", Some(&serde_json::json!({ "custom_metadata": { "access": "All servers of the shop" } }))).await.unwrap();
+    news.fetch_add(1, Ordering::Relaxed);
+    ssh.wait_for("All servers of the shop");
+    assert!(ssh.0.query_all_by_label("The web shop").next().is_some() && ssh.has("deploy@web.example.com") && ssh.0.query_by_label("acme/web-ssh").is_some());
+    // and back, for what follows
+    host.name_server(&server.ids, "").await.unwrap();
+    page.send(reqwest::Method::PATCH, "secrets/metadata/acme/web-ssh", Some(&serde_json::json!({ "custom_metadata": { "access": null } }))).await.unwrap();
+    news.fetch_add(1, Ordering::Relaxed);
+    ssh.wait_until(|ssh| !ssh.has("The web shop") && !ssh.has("All servers of the shop"));
+    let lines = all_lines(&host).len();
     ssh.0.get_by_role(egui::Role::TextInput).focus();
     ssh.0.run_steps(2);
     ssh.0.get_by_role(egui::Role::TextInput).type_text("SHOP");
@@ -854,31 +1049,31 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     // who used them: of one server, and of a key; a secret is not among them
     ssh.0.get_by_label("web").click();
     ssh.steps();
-    assert!(ssh.has("Used for") && ssh.has("Started by") && ssh.has("deploy@web.example.com") && ssh.has("ssh.exe") && ssh.has("bash < claude") && !ssh.has("signatures for git") && !ssh.has("other-key.exe"));
-    assert!(ssh.has("Only acme/web-ssh for web") && ssh.has("older.exe") && !ssh.has("as-root.exe"));
-    ssh.0.get_by_label("deploy@web.example.com").click();
+    assert!(ssh.has("Used for") && ssh.has("Started by") && ssh.has("web.example.com (user deploy)") && ssh.has("ssh.exe") && ssh.has("bash < claude") && !ssh.has("signatures for git") && !ssh.has("other-key.exe"));
+    assert!(ssh.has("Only for web with the key acme/web-ssh") && ssh.has("older.exe") && !ssh.has("as-root.exe"));
+    ssh.0.get_by_label("web.example.com (user deploy)").click();
     ssh.steps();
     assert!(matches!(ssh_messages.try_recv(), Ok(Msg::Details(e, 1)) if e.secret == "acme/web-ssh"));
     ssh.0.get_by_label("Keys").click();
     ssh.steps();
     ssh.0.get_by_label("acme/web-ssh").click();
     ssh.steps();
-    assert!(ssh.has("deploy@web.example.com") && ssh.has("signatures for git") && ssh.has("DENIED") && !ssh.has("acme/jira"));
+    assert!(ssh.has("web.example.com (user deploy)") && ssh.has("signatures for git") && ssh.has("DENIED") && !ssh.has("acme/jira"));
     assert!(!ssh.has("other-key.exe") && !ssh.has("only-asked.exe") && !ssh.has("taken-back.exe"));
     let top = |text| ssh.0.get_by_label(text).rect().top();
-    assert!(top("signatures for git") < top("deploy@web.example.com"), "the newest first");
+    assert!(top("signatures for git") < top("web.example.com (user deploy)"), "the newest first");
     // from the corner window
     *wanted.lock().unwrap() = Some(AccessEvent { signs: Some(Signs::File { namespace: "git".into() }), ..ago(1, "acme/web-ssh", "git.exe") });
     ssh.steps();
-    assert!(ssh.has("Only acme/web-ssh for signatures for git") && ssh.has("DENIED") && !ssh.has("deploy@web.example.com"));
+    assert!(ssh.has("Only for signatures for git with the key acme/web-ssh") && ssh.has("DENIED") && !ssh.has("web.example.com (user deploy)"));
     ssh.0.get_by_label("Show all").click();
     ssh.steps();
-    assert!(ssh.has("deploy@web.example.com") && ssh.has("other-key.exe") && !ssh.has("Only acme"));
+    assert!(ssh.has("web.example.com (user deploy)") && ssh.has("other-key.exe") && !ssh.has("Only for"));
     ssh.0.get_by_role(egui::Role::TextInput).focus();
     ssh.0.run_steps(2);
     ssh.0.get_by_role(egui::Role::TextInput).type_text("no such");
     ssh.steps();
-    assert!(ssh.has("None like that") && !ssh.has("deploy@web.example.com"));
+    assert!(ssh.has("None like that") && !ssh.has("web.example.com (user deploy)"));
 
     // that neither, and a new record comes by itself
     assert_eq!(lines, all_lines(&host).len());
@@ -913,7 +1108,7 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
 fn the_second_click_of_a_double_click_answers_nothing() {
     let ask = || {
         let (reply, answer) = Reply::new();
-        (Ask::new(ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], about: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply }, 60), answer)
+        (Ask::new(ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], about: Default::default(), sites: Default::default(), access: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply }, 60), answer)
     };
     let (below, mut answer) = ask();
     let mut screen = Screen::new(below);
@@ -947,7 +1142,7 @@ async fn a_typed_phrase_does_not_come_back() {
 #[test]
 fn a_game_takes_the_questions_off_the_screen() {
     let (reply, mut answer) = Reply::new();
-    let question = ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], about: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply };
+    let question = ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], about: Default::default(), sites: Default::default(), access: Default::default(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply };
     let mut windows = crate::windows::Windows::default();
     windows.ask("a question", "tool.exe, acme/jira".into(), Box::new(Ask::new(question, 60)));
     assert!(windows.has_questions());
@@ -961,7 +1156,7 @@ fn a_question_waits_and_says_when_its_program_is_gone() {
     let (reply, mut answer) = Reply::new();
     let waits = Waits(vec![Default::default()]);
     let program = waits.0[0].clone();
-    let question = ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], about: Default::default(), on_server: false, every_time: false, may_remember: true, waits: waits.clone(), reply };
+    let question = ReadQuestion { event: event("C:\\tools\\tool.exe"), records: vec!["acme/jira".into()], about: Default::default(), sites: Default::default(), access: Default::default(), on_server: false, every_time: false, may_remember: true, waits: waits.clone(), reply };
     let mut screen = Screen::new(Ask::new(question, 0));
     std::thread::sleep(A_WHILE);
     screen.steps();

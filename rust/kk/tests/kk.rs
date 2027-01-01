@@ -359,7 +359,7 @@ async fn a_program_gets_its_secrets_and_nobody_sees_them() {
     // a record that asks: nothing without the owner's yes, and kk says what it waits for
     let admin = ["--file", "b.env", "--only", "ADMIN"];
     let output = kk.show("ADMIN", &admin).await;
-    has(&output, 5, &["waiting for the owner's answer", "no answer about acme/jira-admin. Nothing was started."]);
+    has(&output, 5, &["waiting for the owner's answer", "no answer about acme/jira-admin. Nothing was started. While it is not to disturb"]);
     owner.say(Answer::Deny);
     let output = kk.show("ADMIN", &admin).await;
     has(&output, 5, &["the owner denied acme/jira-admin"]);
@@ -508,7 +508,7 @@ async fn changes_go_through_the_owner() {
     assert_eq!(vec!["new record: many/one#password", "new record: many/one#user", "new record: many/two#value"], owner.change_question());
 
     // no, and no answer
-    for (answer, text) in [(Some(false), "the owner denied it, nothing was changed"), (None, "no answer from the owner, nothing was changed")] {
+    for (answer, text) in [(Some(false), "the owner denied it, nothing was changed"), (None, "no answer from the owner, nothing was changed. While it is not to disturb")] {
         *owner.change.lock().unwrap() = answer;
         has(&kk.with(&value, &["set", "made/never", "--from-env", "KK_TEST_VALUE"]).await, 5, &[text]);
     }
@@ -578,15 +578,85 @@ async fn changes_go_through_the_owner() {
     has(&kk.run(&["describe", "many/none", ""]).await, 2, &["there is no record many/none"]);
     has(&kk.run(&["describe", "many/none", "x"]).await, 2, &["there is no record many/none", "Nothing was changed."]);
     has(&kk.run(&["describe", "many/one"]).await, 2, &["usage: kk describe"]);
+    owner.changes.lock().unwrap().clear();
+    has(&kk.run(&["site", "many/one=one.example.com", "many/two=http://two.example.com:8080/"]).await, 0, &["noted the site of many/one, many/two\n"]);
+    assert_eq!(vec!["site of many/one: https://one.example.com", "site of many/two: http://two.example.com:8080"], owner.change_question());
+    has(&kk.run(&["list"]).await, 0, &["      The first of many; its user\n      https://one.example.com\n"]);
+    has(&kk.run(&["site", "many/one=https://one.example.com"]).await, 0, &["nothing to do"]);
+    has(&kk.run(&["site", "many/none=one.example.com"]).await, 2, &["there is no record many/none"]);
+    has(&kk.run(&["site", "many/one"]).await, 2, &["usage: kk site"]);
+    has(&kk.run(&["access", "many/one=Full control: all = everything", "many/two=Read the issues"]).await, 0, &["noted the access of many/one, many/two\n"]);
+    assert_eq!(vec!["access of many/one: Full control: all = everything", "access of many/two: Read the issues"], owner.change_question());
+    has(&kk.run(&["list"]).await, 0, &["      access: Full control: all = everything\n      The first of many; its user\n"]);
+    has(&kk.run(&["access", "many/two=Read the issues"]).await, 0, &["nothing to do"]);
+    has(&kk.run(&["access", "many/one"]).await, 2, &["usage: kk access"]);
+    // a project says for everybody what its records are, and says it differently later
+    let project = |access: &str| format!("# about: Second of Acme\n# access: {access}\n# site: two.example.com\nKK_C=kk:many/two\n# about: nobody has it\nKK_D=kk:many/none\nKK_E=kk:many/one#user # a comment\n");
+    kk.file("team.env", &project("Read the issues"));
+    has(&kk.run(&["vars", "--file", "team.env"]).await, 4, &["Read the issues\n", "team.env says something new about many/two. To take it over:  kk describe --file team.env"]);
+    has(&kk.run(&["describe", "--file", "team.env"]).await, 0, &["described many/two\n"]);
+    assert_eq!(vec!["description of many/two: Second of Acme", "no more the site of many/two: http://two.example.com:8080", "site of many/two: https://two.example.com"], owner.change_question());
+    has(&kk.run(&["describe", "--file", "team.env"]).await, 0, &["nothing to do"]);
+    kk.file("team.env", &project("Read and write the issues"));
+    owner.say(Answer::Once);
+    has(&kk.show("KK_C", &["--file", "team.env", "--only", "KK_C"]).await, 7, &["says something new about many/two"]);
+    has(&kk.run(&["describe", "--file", "team.env"]).await, 0, &["described many/two\n"]);
+    assert_eq!(vec!["no more the access of many/two: Read the issues", "access of many/two: Read and write the issues"], owner.change_question());
+    assert!(!kk.show("KK_C", &["--file", "team.env", "--only", "KK_C"]).await.text.contains("something new"));
+    kk.file("team.env", "# site: main office\nKK_C=kk:many/two\n");
+    has(&kk.run(&["vars", "--file", "team.env"]).await, 0, &["team.env, above KK_C: a site is an address"]);
+    has(&kk.run(&["describe", "--file", "team.env"]).await, 2, &["team.env, above KK_C: a site is an address"]);
+    kk.file("team.env", "# access: one\nKK_C=kk:many/two\n# access: other\nKK_D=kk:many/two#user\n");
+    has(&kk.run(&["describe", "--file", "team.env"]).await, 2, &["above KK_D: another \"access:\" for many/two than before"]);
+    for (line, why) in [("# about: old one: API_PASSWORD=fake-old", "\"about:\" looks as if"), ("# access: A_TOKEN = fake-old", "\"access:\" looks as if"), (&format!("# about: {}", "x".repeat(600)), "description is too long")] {
+        kk.file("team.env", &format!("{line}\nKK_C=kk:many/two\n"));
+        let output = kk.run(&["describe", "--file", "team.env"]).await;
+        has(&output, 2, &["team.env, above KK_C: ", why]);
+        assert!(!output.text.contains("fake-old"));
+        // it does not stop a value or a program
+        has(&kk.show("KK_C", &["--file", "team.env"]).await, 7, &["SHOWN KK_C=***"]);
+        has(&kk.with(&[("KK_C", "fake-c")], &["set", "--from-env", "KK_C", "--file", "team.env"]).await, 0, &["left out what the file says about it: team.env, above KK_C", "stored many/two#value"]);
+    }
+    kk.file("team.env", "KK_A=kk:many/one\n# about: First\nKK_A=kk:many/one\n# about: Second, again\nKK_C=kk:many/two\n# about: First\nKK_E=kk:many/one#user\n");
+    has(&kk.run(&["describe", "--file", "team.env"]).await, 0, &["described many/one, many/two\n"]);
+    owner.changes.lock().unwrap().clear();
+    // a new record of the project has its words from the beginning
+    kk.file("keyknock.env", "# access: Read the wiki\n# about: The wiki\nKK_W=kk:team/wiki\nKK_X=kk:team/other # of a test\n");
+    owner.changes.lock().unwrap().clear();
+    has(&kk.with(&value, &["set", "team/wiki", "--from-env", "KK_TEST_VALUE", "--about", "My wiki"]).await, 0, &["stored team/wiki#value"]);
+    assert_eq!(vec!["new record: team/wiki#value", "description of team/wiki: My wiki", "access of team/wiki: Read the wiki"], owner.change_question());
+    // a new value alone does not touch them
+    has(&kk.with(&value, &["set", "team/wiki", "--from-env", "KK_TEST_VALUE"]).await, 0, &["stored team/wiki#value"]);
+    assert_eq!(vec!["replace: team/wiki#value"], owner.change_question());
+    has(&kk.with(&value, &["set", "team/other", "--from-env", "KK_TEST_VALUE"]).await, 0, &["stored team/other#value"]);
+    assert_eq!(vec!["new record: team/other#value", "description of team/other: of a test"], owner.change_question());
+    // an empty text removes, and another line that is wrong does not matter
+    kk.file("keyknock.env", "KK_X=kk:team/other\nKK_Y=kk:Wrong/\n");
+    has(&kk.with(&value, &["set", "team/other", "--from-env", "KK_TEST_VALUE", "--about", ""]).await, 0, &["stored team/other#value"]);
+    assert_eq!(vec!["replace: team/other#value", "no more the description of team/other: of a test"], owner.change_question());
+    // the settings, after the owner's yes
+    owner.changes.lock().unwrap().clear();
+    has(&kk.run(&["settings"]).await, 0, &["Audit log: off\n", "Backups: off\n"]);
+    has(&kk.run(&["settings", "audit-log", "off"]).await, 0, &["nothing to do"]);
+    has(&kk.run(&["settings", "audit-log", "hsm", "many/none", "--address", "https://hsm.example.com"]).await, 2, &["there is no many/none#value"]);
+    has(&kk.run(&["settings", "audit-log", "hsm", "many/two", "--all"]).await, 2, &["--all does not belong here", "usage: kk settings"]);
+    has(&kk.run(&["settings", "audit-log"]).await, 2, &["usage: kk settings"]);
+    assert!(owner.changes.lock().unwrap().is_empty());
+    owner.change.lock().unwrap().replace(false);
+    has(&kk.run(&["settings", "audit-log", "web", "https://log.example.com/keyknock"]).await, 5, &["the owner denied it"]);
+    assert_eq!(vec!["!send the audit log to: https://log.example.com/keyknock"], owner.change_question());
+    owner.change.lock().unwrap().replace(true);
+    has(&kk.run(&["settings"]).await, 0, &["Audit log: off\n"]);
     // a comment that repeats a value is left out, and the values are stored
     owner.changes.lock().unwrap().clear();
     kk.file("keyknock.env", "KK_TEST_VALUE=kk:noted/one#url # see fake-from-env\nKK_TEST_OTHER=kk:noted/two # of a test\n");
     has(&kk.with(&[("KK_TEST_VALUE", "fake-from-env"), ("KK_TEST_OTHER", "fake-other")], &["set", "--from-env", "KK_TEST_VALUE,KK_TEST_OTHER"]).await, 0, &["noted/one", "noted/two"]);
     assert_eq!(vec!["new record: noted/one#url", "new record: noted/two#value", "description of noted/two: of a test"], owner.change_question());
     owner.changes.lock().unwrap().clear();
-    has(&kk.with(&value, &["set", "made/described", "--from-env", "KK_TEST_VALUE", "--about", "Made by a test"]).await, 0, &["stored made/described#value"]);
-    assert_eq!(vec!["new record: made/described#value", "description of made/described: Made by a test"], owner.change_question());
+    has(&kk.with(&value, &["set", "made/described", "--from-env", "KK_TEST_VALUE", "--about", "Made by a test", "--site", "made.example.com", "--access", "Read all"]).await, 0, &["stored made/described#value"]);
+    assert_eq!(vec!["new record: made/described#value", "description of made/described: Made by a test", "site of made/described: https://made.example.com", "access of made/described: Read all"], owner.change_question());
     has(&kk.with(&value, &["set", "--from-env", "KK_TEST_VALUE", "--about", "x"]).await, 2, &["--about describes one record"]);
+    has(&kk.with(&value, &["set", "--from-env", "KK_TEST_VALUE", "--access", "x"]).await, 2, &["--access is about one record"]);
 
     has(&kk.run(&["client", "set", "robot", "--read", "acme/gitlab"]).await, 0, &[]);
     has(&kk.run(&["client", "remove", "robot"]).await, 0, &["client robot removed"]);
@@ -679,10 +749,45 @@ async fn an_ssh_key_is_stored_and_ssh_is_led_to_keyknock() {
     *store.owner.change.lock().unwrap() = Some(false);
     has(&kk.run(&["ssh", "add", "web", "--to", "acme/web-ssh"]).await, 5, &["the owner denied it"]);
     *store.owner.change.lock().unwrap() = Some(true);
-    has(&kk.run(&["ssh", "add", "web", "--to", "acme/web-ssh", "--about", "The web server"]).await, 0, &["stored acme/web-ssh", "keep the .pub file"]);
+    has(&kk.run(&["ssh", "add", "web", "--to", "acme/web-ssh", "--about", "The web server", "--access", "All servers of the shop"]).await, 0, &["stored acme/web-ssh", "keep the .pub file"]);
     assert!(kk.folder.join("web").exists(), "the owner deletes it");
     let fingerprint = key.public_key().fingerprint(Default::default()).to_string();
     has(&kk.run(&["ssh", "list"]).await, 0, &["acme/web-ssh", &fingerprint, key.public_key().to_openssh().unwrap().trim()]);
+    has(&kk.run(&["ssh", "list"]).await, 0, &["access: All servers of the shop"]);
+
+    // the owner's name for a server: after a login there, and never for two without a warning
+    let login = |id: &str, name: &str| {
+        let signs = Signs::Login { user: "deploy".into(), host_key: id.into(), host: name.into(), name: String::new() };
+        host.history.add(&AccessEvent { signs: Some(signs), ..AccessEvent::new(AccessKind::Read, "default", "acme/web-ssh") }).unwrap();
+    };
+    has(&kk.run(&["ssh", "name"]).await, 2, &["kk ssh name <server>="]);
+    has(&kk.run(&["ssh", "name", "web.example.com"]).await, 2, &["usage: kk ssh name"]);
+    has(&kk.run(&["ssh", "name", "web.example.com=The web shop"]).await, 2, &["nobody has logged in to a server web.example.com"]);
+    login("SHA256:one", "web.example.com, 192.0.2.7");
+    login("SHA256:two", "192.0.2.7");
+    login("SHA256:other", "db.example.com");
+    store.owner.changes.lock().unwrap().clear();
+    has(&kk.run(&["ssh", "name", "192.0.2.7=The web shop"]).await, 0, &["noted the name of 192.0.2.7"]);
+    let lines = store.owner.change_question();
+    assert_eq!([r#"call this server "The web shop": web.example.com, 192.0.2.7, SHA256:one"#, r#"call this server "The web shop": 192.0.2.7, SHA256:two"#], *lines);
+    has(&kk.run(&["ssh", "name", "192.0.2.7=The web shop"]).await, 0, &["nothing to do"]);
+    has(&kk.run(&["ssh", "name", "db.example.com=the WEB shop"]).await, 0, &["noted"]);
+    assert_eq!([r#"!ANOTHER server is called "the WEB shop" too: db.example.com, SHA256:other"#], *store.owner.change_question());
+    // a key that nobody has logged in to says nothing to the owner
+    has(&kk.run(&["ssh", "name", "SHA256:three=The office"]).await, 2, &["nobody has logged in to a server SHA256:three"]);
+    for id in ["SHA256:three", "SHA256:four", "SHA256:five"] {
+        login(id, "");
+    }
+    // also when both come at once, and when it is the address of another one
+    has(&kk.run(&["ssh", "name", "SHA256:three=The office", "SHA256:four=The office", "SHA256:five=DB.example.com"]).await, 0, &["noted"]);
+    assert_eq!([r#"!ANOTHER server is called "The office" too: SHA256:four"#, r#"!ANOTHER server is called "DB.example.com" too: SHA256:five"#, r#"call this server "The office": SHA256:three"#], *store.owner.change_question());
+    // by its new name, and away again
+    has(&kk.run(&["ssh", "name", "SHA256:other="]).await, 0, &["noted"]);
+    assert_eq!([r#"no more called "the WEB shop": db.example.com, SHA256:other"#], *store.owner.change_question());
+    *store.owner.change.lock().unwrap() = Some(false);
+    has(&kk.run(&["ssh", "name", "the web shop=Evil"]).await, 5, &["the owner denied it"]);
+    *store.owner.change.lock().unwrap() = Some(true);
+    store.owner.changes.lock().unwrap().clear();
     kk.file("keyknock.env", "KEY=kk:acme/web-ssh#ssh-private-key\n");
     has(&kk.show("KEY", &[]).await, 2, &["which no program gets"]);
 

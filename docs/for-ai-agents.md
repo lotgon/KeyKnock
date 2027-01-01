@@ -118,10 +118,20 @@ ever seeing them.
   command waits for the answer. Make related changes with one command, not with many windows.
 - Say what a record is: `--about "<service, account, what it may do>"` with `kk set` and `kk new`, or `kk describe <record> "<text>"`. `kk describe` alone
   takes the comments of `keyknock.env` for the records that have none. Never write a secret value there.
+  When it is for one address, note that too: `--site https://jira.example.com` with `kk set`, or `kk site <record>=<address> ...` for several with one question.
+- Say what a secret lets a program do, in a few words: `--access "Read the issues of all projects"` with `kk set`, or `kk access <record>="<text>" ...` for several with
+  one question. The user decides by it. One that gives everything begins with "Full": `"Full control: all projects and users"`. Write what the service itself shows for this
+  token, and ask the user when you can not see it; do not guess.
+- In a project of several people write these three into `keyknock.env`, above the variable: `# about: ...`, `# access: ...`, `# site: ...`. When `kk vars` or `kk run` says that
+  the file has something new about a record, run `kk describe`: the user allows it in a window.
+- The settings of KeyKnock can be prepared for the user too: `kk settings` shows them, `kk settings audit-log hsm <record>` sends the audit log to HSM,
+  `kk settings backups <folder>` chooses the folder of the backups. Only when the user asked for it. The recovery phrase is never needed for that.
 - A new token: `kk new claude-token <record> [--github owner/repository]`, only when the user asked for a new one. Never let
   the user paste a token into the chat.
 - `ssh`, `git` and `scp` may log in with a key that lies in KeyKnock: the owner is asked for a login, and a server waits about two minutes for it. After "Permission denied"
   or "agent refused operation" tell the user that a KeyKnock window may have waited; do not repeat it at once and do not look for other keys. `kk ssh list` shows the names.
+  The user reads your questions better with their own words: `kk access <record>="Servers of the web shop"` for a key, and `kk ssh name web.example.com="The web shop"` for a
+  server where somebody has logged in through KeyKnock. Ask the user how they call it.
 - `kk:acme/jira` is in the place this user has chosen, usually this computer; `kk:work@acme/jira` is on the server `work`. When
   kk says that a record is in another place, ask the user which one is meant; do not change `keyknock.env` on your own.
 - When kk says a variable is missing, that the owner denied it or did not answer, or that the account

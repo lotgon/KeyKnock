@@ -41,6 +41,10 @@ pub struct ReadQuestion {
     pub records: Vec<String>,
     /// The descriptions of those that have one.
     pub about: BTreeMap<String, String>,
+    /// The sites that these are for, where one is noted.
+    pub sites: BTreeMap<String, String>,
+    /// What a program can do with these, where it is noted.
+    pub access: BTreeMap<String, String>,
     /// Some are on a server of others. All records of its name would be the whole server, so that is not offered.
     pub on_server: bool,
     /// An ask rule matches: these are asked about on every read, so there is no "always".
@@ -105,6 +109,8 @@ pub(crate) struct Questions {
     waiting: Mutex<Waiting>,
     /// Changed only while `Host::saved` is held.
     permissions: Mutex<Vec<Permission>>,
+    /// What the owner calls servers, by their keys. Changed only while `Host::saved` is held.
+    server_names: Mutex<BTreeMap<String, String>>,
 }
 
 /// What OpenBao has of the permissions.
@@ -125,8 +131,34 @@ impl Host {
     pub fn permissions(&self) -> Vec<Permission> {
         let mut now = self.questions.permissions.lock().unwrap().clone();
         now.retain(|p| !is_over(p));
+        let names = self.ssh_server_names();
+        now.iter_mut().filter_map(|p| p.signs.as_mut()).for_each(|signs| signs.call(&names));
         now.sort_by(|a, b| (&a.app, &a.record).cmp(&(&b.app, &b.record)));
         now
+    }
+
+    /// What the owner calls servers, by their keys ("SHA256:...").
+    pub(crate) fn ssh_server_names(&self) -> BTreeMap<String, String> {
+        self.questions.server_names.lock().unwrap().clone()
+    }
+
+    /// The name belongs to the key of the server, which the server proves at every login: the files of ssh, where every program can
+    /// write, can not give it to another one. An empty name takes it away.
+    pub(crate) async fn write_server_name(&self, e: &AccessEvent, id: &str, name: &str) -> Result<()> {
+        let mut saved = self.saved.lock().await;
+        if !self.may_remember() {
+            return Err(crate::Error::State("this store does not let KeyKnock keep names".into()));
+        }
+        self.reload_permissions(&mut saved).await?; // the whole record is written
+        let mut names = self.ssh_server_names();
+        if name.is_empty() {
+            names.remove(id);
+        } else {
+            names.insert(id.into(), name.into());
+        }
+        self.save_permissions(e, &self.permissions(), &names, &mut saved).await?;
+        *self.questions.server_names.lock().unwrap() = names;
+        self.record(AccessEvent { secret: "keyknock/names of servers".into(), ..e.clone().now(AccessKind::Write) }).map(drop)
     }
 
     pub(crate) fn is_always(&self, e: &AccessEvent) -> bool {
@@ -225,13 +257,15 @@ impl Host {
     }
 
     /// Only a help for the owner: without them the question comes all the same, and soon.
-    async fn descriptions(&self, records: &BTreeSet<String>) -> BTreeMap<String, String> {
+    async fn notes(&self, records: &BTreeSet<String>) -> [BTreeMap<String, String>; 3] {
         let read = self.tray(|bao| async move {
-            let mut found = BTreeMap::new();
+            let mut found = [const { BTreeMap::new() }; 3];
             for record in records {
-                let about = setup::look(&bao, record).await?.about;
-                if !about.is_empty() {
-                    found.insert(record.clone(), about);
+                let look = setup::look(&bao, record).await?;
+                for (found, text) in found.iter_mut().zip([look.about, look.site, look.access]) {
+                    if !text.is_empty() {
+                        found.insert(record.clone(), text);
+                    }
                 }
             }
             Ok(found)
@@ -240,9 +274,9 @@ impl Host {
             Ok(Ok(found)) => found,
             Ok(Err(x)) => {
                 log::error("Could not read the descriptions for a question", &x);
-                BTreeMap::new()
+                Default::default()
             }
-            Err(_) => BTreeMap::new(),
+            Err(_) => Default::default(),
         }
     }
 
@@ -267,7 +301,7 @@ impl Host {
         records.sort();
         records.dedup();
         let here: BTreeSet<_> = reads.iter().filter(|r| r.server.is_empty()).map(|r| r.secret.clone()).collect();
-        let about = if self.is_settled(&batch) { BTreeMap::new() } else { self.descriptions(&here).await };
+        let [about, sites, access] = if self.is_settled(&batch) { Default::default() } else { self.notes(&here).await };
         // the answer to another question may have come while this one was collected, or nobody waits for it any more
         if !self.is_settled(&batch) && !batch.settled.is_cancelled() {
             let (reply, replied) = Reply::new();
@@ -275,7 +309,7 @@ impl Host {
             let accounts: BTreeSet<_> = reads.iter().map(|r| &*r.who).collect();
             let event = AccessEvent { who: accounts.into_iter().collect::<Vec<_>>().join(", "), ..first.clone() };
             let on_server = reads.iter().any(|r| !r.server.is_empty());
-            self.ui.ask(ReadQuestion { event, records, about, on_server, every_time: batch.every_time, may_remember: known && self.may_remember(), waits, reply });
+            self.ui.ask(ReadQuestion { event, records, about, sites, access, on_server, every_time: batch.every_time, may_remember: known && self.may_remember(), waits, reply });
             tokio::select! {
                 replied = replied => answer = replied.unwrap_or(Answer::NoAnswer),
                 _ = self.time_is_up() => {}
@@ -327,7 +361,7 @@ impl Host {
                 next.push(new);
             }
             if always {
-                self.save_permissions(e, &next, &mut saved).await?;
+                self.save_permissions(e, &next, &self.ssh_server_names(), &mut saved).await?;
             }
             *self.questions.permissions.lock().unwrap() = next;
         }
@@ -353,7 +387,7 @@ impl Host {
             saved.taken_back.push(permission.clone());
         }
         self.record(e.clone())?;
-        if permission.until.is_none() { self.save_permissions(&e, &next, &mut saved).await } else { Ok(()) }
+        if permission.until.is_none() { self.save_permissions(&e, &next, &self.ssh_server_names(), &mut saved).await } else { Ok(()) }
     }
 
     /// Whether a read like this one passes without a question because of a permission.
@@ -370,9 +404,9 @@ impl Host {
         result
     }
 
-    async fn save_permissions(&self, e: &AccessEvent, all: &[Permission], saved: &mut Saved) -> Result<()> {
+    async fn save_permissions(&self, e: &AccessEvent, all: &[Permission], server_names: &BTreeMap<String, String>, saved: &mut Saved) -> Result<()> {
         let (bao, run) = self.begin_own(e, [PERMISSIONS_PATH.into()]).await?;
-        let written = setup::write_permissions(&bao, all).await;
+        let written = setup::write_permissions(&bao, all, server_names).await;
         run.end(bao).await;
         written?;
         saved.taken_back.clear();
@@ -384,12 +418,14 @@ impl Host {
         if !self.may_remember() {
             return Ok(());
         }
-        let mut lasting = self.tray(|bao| async move { setup::read_permissions(&bao).await }).await?;
+        let (mut lasting, names) = self.tray(|bao| async move { Ok((setup::read_permissions(&bao).await?, setup::read_server_names(&bao).await?)) }).await?;
+        lasting.iter_mut().filter_map(|p| p.signs.as_mut()).for_each(|signs| signs.call(&names));
+        *self.questions.server_names.lock().unwrap() = names.clone();
         let count = lasting.len();
         lasting.retain(|p| !saved.taken_back.iter().any(|t| t.is_same(p)));
         if lasting.len() == count {
             saved.taken_back.clear();
-        } else if let Err(x) = self.save_permissions(&AccessEvent::new(AccessKind::TakenBack, "permissions", ""), &lasting, saved).await {
+        } else if let Err(x) = self.save_permissions(&AccessEvent::new(AccessKind::TakenBack, "permissions", ""), &lasting, &names, saved).await {
             log::error("A permission that was taken back is still in OpenBao; KeyKnock does not go by it and tries again", &x);
         }
         let before = {

@@ -14,11 +14,13 @@ mod env_file;
 mod gate;
 mod history;
 mod host;
+mod hsm;
 mod keepass_file;
 mod locks;
 pub mod log;
 mod new_token;
 mod output_mask;
+mod outside;
 mod overview;
 mod permission;
 mod questions;
@@ -33,6 +35,7 @@ mod ssh_agent;
 mod ssh_servers;
 mod system;
 mod terminal;
+pub mod texts;
 
 pub use access_event::{AccessEvent, AccessKind, Reported, one_line};
 pub use backup_file::{BackupContent, BackupFile};
@@ -40,10 +43,10 @@ pub use backups::BackupState;
 pub use bao_client::BaoClient;
 pub use bao_server::BaoServer;
 pub use caller::Caller;
-pub use changes::{Change, ChangeLine, ChangeOutcome, ChangeQuestion};
+pub use changes::{Change, AuditLogTo, ChangeLine, ChangeOutcome, ChangeQuestion};
 pub use data_folder::{DataFolder, Settings};
 pub use door::{Door, Order, ReadOutcome, RecordInfo, ServerRecords, VarCheck, VarState};
-pub use env_file::{EnvLine, changes_what_runs, description_from, looks_secret, parse_env, parse_env_line, rewrite_env, unclear_env_lines};
+pub use env_file::{EnvLine, Notes, changes_what_runs, description_from, has_secret_line, looks_secret, parse_env, parse_env_line, rewrite_env, unclear_env_lines};
 pub use gate::{Verdict, judge};
 pub use history::History;
 pub use host::{Host, Reply, Ui};
@@ -51,6 +54,7 @@ pub use keepass_file::{Entry as KeePassEntry, read as read_keepass_file, write a
 pub use locks::{KeyLock, StoreKey, StoreLocks, phrase};
 pub use new_token::{GitHubSecret, NewToken, Stage, TokenAnswer, TokenKind, TokenOutcome, TokenQuestion};
 pub use output_mask::OutputMask;
+pub use outside::{Failure, Outside, Place as OutsidePlace};
 pub use overview::{Overview, RecordUse, RecordView};
 pub use permission::{Permission, Signs, company};
 pub use questions::{Answer, ReadQuestion, Waits};
@@ -60,6 +64,7 @@ pub use recovery::RECOVERY_PHRASE;
 pub use servers::{ServerCheck, ServerInfo};
 pub use ssh_agent::old_config as old_ssh_config;
 pub use ssh_servers::{SshKeyView, SshServer};
+pub use system::{AppIcon, app_icon};
 
 /// The messages are for the owner and hold no secret value.
 #[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]

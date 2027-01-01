@@ -83,7 +83,7 @@ fn variables_that_change_what_runs() {
 }
 
 fn line(key: &str, value: &str, comment: &str) -> EnvLine {
-    EnvLine { key: key.into(), value: value.into(), comment: comment.into() }
+    EnvLine { key: key.into(), value: value.into(), comment: comment.into(), notes: Notes::default() }
 }
 
 #[test]
@@ -304,9 +304,9 @@ fn same_fields(expected: &[(&str, &str)], actual: &KeePassEntry) {
 #[test]
 fn records_become_entries() {
     let two = [("user", "me"), ("password", "p"), ("value", "v"), ("url", "u"), ("Password", "capital"), ("Notes", "n"), ("key", "k")];
-    let entries = ReadableCopy::entries(&BTreeMap::from([("b/x/two".into(), fields(&two)), ("a/one".into(), fields(&[("value", "")]))]), &BTreeMap::from([("a/one".into(), "First <one>".into())]));
+    let entries = ReadableCopy::entries(&BTreeMap::from([("b/x/two".into(), fields(&two)), ("a/one".into(), fields(&[("value", "")]))]), &BTreeMap::from([("a/one".into(), "First <one>".into())]), &BTreeMap::from([("a/one".into(), "https://one.example.com".into()), ("b/x/two".into(), "https://two.example.com".into())]));
     assert_eq!(vec![vec!["a"], vec!["b", "x"]], entries.iter().map(|e| e.groups.iter().map(|g| &**g).collect::<Vec<_>>()).collect::<Vec<_>>());
-    same_fields(&[("Title", "one"), ("Password", ""), ("Notes", "First <one>\n\nKeyKnock: a/one\nPassword: field value")], &entries[0]);
+    same_fields(&[("Title", "one"), ("Password", ""), ("URL", "https://one.example.com"), ("Notes", "First <one>\n\nKeyKnock: a/one\nPassword: field value\nURL: the site of the record")], &entries[0]);
     let notes = "KeyKnock: b/x/two\nUserName: field user\nPassword: field password\nURL: field url";
     let others = [("field Password", "capital"), ("field Notes", "n"), ("key", "k"), ("value", "v"), ("Notes", notes)];
     same_fields(&[&[("Title", "two"), ("UserName", "me"), ("Password", "p"), ("URL", "u")][..], &others].concat(), &entries[1]);
@@ -373,6 +373,11 @@ fn a_keepass_file_gives_back_what_it_got() {
 fn comments_become_a_description() {
     let lines = parse_env("# about the file\n\n# ---- Jira ----\n# Jira of Acme\nA=kk:acme/jira#user\n# === x ===\nB=kk:acme/jira  # read only\n");
     assert_eq!(vec!["Jira of Acme", "read only"], lines.iter().map(|l| &*l.comment).collect::<Vec<_>>());
+    // what is said for everybody is no comment
+    let lines = parse_env("# about: Jira  of Acme\n# access:Read the issues\n# for the report\nA=kk:acme/jira#user # site: jira.example.com\n# about the wiki: old\nB=kk:acme/wiki\n# Site: main office\n# access:\nC=1\n");
+    assert_eq!(Notes { about: "Jira of Acme".into(), site: "jira.example.com".into(), access: "Read the issues".into() }, lines[0].notes);
+    assert_eq!(vec!["for the report", "about the wiki: old", "Site: main office"], lines.iter().map(|l| &*l.comment).collect::<Vec<_>>());
+    assert!(lines[1].notes.is_empty() && lines[2].notes.is_empty());
     assert_eq!("Jira of Acme; read only", description_from(&["Jira of Acme", "", "read only", " Jira of Acme "]));
     assert_eq!("", description_from(&["", " "]));
     // a line that somebody has switched off, with a secret in it
@@ -380,6 +385,7 @@ fn comments_become_a_description() {
         assert_eq!("", description_from(&["Jira", old]), "{old}");
     }
     assert_eq!("like X_TOKEN=kk:acme/jira, URL=x", description_from(&["like X_TOKEN=kk:acme/jira, URL=x"]));
+    assert!(has_secret_line("old one: API_PASSWORD = fake-1") && !has_secret_line("A_TOKEN=kk:acme/jira, URL=x, KEY="));
     let long = description_from(&[&"é".repeat(300)]);
     assert!(long.len() <= setup::LONGEST_DESCRIPTION && long.ends_with("é..."), "{}", long.len());
 }

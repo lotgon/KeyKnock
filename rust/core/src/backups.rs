@@ -129,7 +129,7 @@ impl Host {
         if let Some(last) = self.backup().and_then(|b| b.last.max(b.restored)) {
             self.history.each(|e| {
                 if e.time > last && e.server.is_empty() && matches!(e.kind, AccessKind::Write | AccessKind::Delete) && !e.secret.starts_with("keyknock/") {
-                    let name = [" (description)", " (metadata)"].iter().find_map(|about| e.secret.strip_suffix(about));
+                    let name = [" (description)", " (site)", " (access)", " (metadata)"].iter().find_map(|about| e.secret.strip_suffix(about));
                     changed.insert(name.unwrap_or(&e.secret).to_owned());
                 }
             })?;
@@ -140,7 +140,8 @@ impl Host {
     pub(crate) fn set_backup(&self, state: BackupState) -> Result<()> {
         state.save(&self.data)?;
         *self.backup.lock().unwrap() = Some(state);
-        self.ui.backup_changed();
+        self.outgoing.has_backup_news();
+        self.ui.state_changed();
         Ok(())
     }
 
@@ -151,13 +152,18 @@ impl Host {
     /// Makes the first backup, restores it for a check, and only then switches the nightly backups to this folder.
     pub async fn switch_on_backups(&self, folder: &Path) -> Result<()> {
         let folder = std::path::absolute(folder)?;
-        check_target(&folder)?;
-        if folder.canonicalize()?.starts_with(self.data.root().canonicalize()?) {
-            return Err(Error::BadInput("Choose a folder outside KeyKnock's own data folder.".into()));
-        }
+        self.check_backup_folder(&folder)?;
         let _backing = self.backing.lock().await;
         self.first(&folder, self.backup().and_then(|b| b.readable)).await?;
         self.record_backup(AccessKind::Admin, &format!("backups are on: {}", folder.display()))
+    }
+
+    pub(crate) fn check_backup_folder(&self, folder: &Path) -> Result<()> {
+        check_target(folder)?;
+        if folder.canonicalize()?.starts_with(self.data.root().canonicalize()?) {
+            return Err(Error::BadInput("Choose a folder outside KeyKnock's own data folder.".into()));
+        }
+        Ok(())
     }
 
     /// Everything a backup does, before anything is switched on. When it fails, all stays as it was.
@@ -250,7 +256,7 @@ impl Host {
                 // a task of its own: when KeyKnock stops, `stop` waits for its end, so that nothing stays half made
                 let _ = tokio::spawn(async move { host.backup_now(false).await }).await; // a failure is shown already
             }
-            self.ui.backup_changed(); // "today" becomes "yesterday", and a backup becomes too old
+            self.ui.state_changed(); // "today" becomes "yesterday", and a backup becomes too old
         }
     }
 
@@ -374,19 +380,22 @@ impl Host {
         let mark = new_password();
         bao.change = mark.to_string();
         self.copy.lock().unwrap().read = Some(mark);
-        let (mut records, mut about) = (BTreeMap::new(), BTreeMap::new());
+        let (mut records, mut about, mut sites) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
         for name in &restored {
             let (record, field) = name.split_once('#').unwrap_or((name, ""));
             if !records.contains_key(record) {
                 let values = setup::read_secret(&bao, record).await?.unwrap_or_default();
                 records.insert(record.to_owned(), values);
-                about.insert(record.to_owned(), setup::look(&bao, record).await?.about);
+                let look = setup::look(&bao, record).await?;
+                let access = if look.access.is_empty() { look.access } else { format!("Access: {}", look.access) };
+                about.insert(record.to_owned(), [access, look.about].into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n"));
+                sites.insert(record.to_owned(), look.site);
             }
             if !records[record].contains_key(field) {
                 return Err(Error::State(format!("The restored backup has no value for {name}.")));
             }
         }
-        Ok(ReadableCopy::entries(&records, &about))
+        Ok(ReadableCopy::entries(&records, &about, &sites))
     }
 
     async fn names(&self) -> Result<BTreeSet<String>> {

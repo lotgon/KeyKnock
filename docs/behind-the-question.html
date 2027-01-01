@@ -57,6 +57,7 @@
   #ask dd b, #ask dd small, #ask q { display: block; }
   #ask dd b { font-weight: 600; }
   #ask dd .big { font-size: 24px; line-height: 1.2; }
+  #ask dd .no { color: #b22222; }
   #ask small { color: #5b636c; font-size: 15px; }
   #ask q { margin-bottom: 2px; padding: 1px 10px; border-left: 3px solid #a9aeb4; font-size: 17px; quotes: none; }
   #ask footer { display: flex; gap: 10px; margin-top: 10px; padding-top: 14px; border-top: 1px solid #c9ced3; }
@@ -66,7 +67,7 @@
   #ask footer .pressed { box-shadow: 0 0 0 3px #1f2328; }
 
   #note { position: absolute; left: 192px; top: 696px; width: 320px; box-sizing: border-box; padding: 10px 14px; font-size: 17px; background: #2f353d; border: 1px solid #59626d; border-radius: 6px; color: #fff; }
-  #note.wide { left: 142px; width: 370px; }
+  #note.high { top: 671px; }
   #note b { display: block; }
   #note .yes { color: #8cc88c; }
   #note .no { color: #f5786e; }
@@ -102,7 +103,7 @@ const LOCAL = [
   {
     from: 0, to: 43.5, title: "1. You say yes: the script gets the token",
     typed: "Show my open Jira issues", why: "list open Jira issues", script: "jira.mjs",
-    record: "acme/jira", about: "Jira of Acme: token that may only read", answer: "Allow once",
+    record: "acme/jira", access: "Read the issues of the shop", about: "Jira of Acme", answer: "Allow once",
     ask: 12.8, press: 18, note: [31.2, "yes", "claude.exe read, you allowed it"],
     output: [39.4, ["soft", "  Logged in to Jira with token ***"], ["", "  SHOP-41  Login page is slow"], ["", "  SHOP-57  Wrong currency in the cart"]],
     history: [[12.4, "", "asked"], [20.4, "yes", "allowed"], [30.6, "yes", "read"]],
@@ -121,7 +122,7 @@ const LOCAL = [
   {
     from: 43.5, to: 70.5, title: "2. You say no: nobody even reads the password",
     typed: "Delete the old test data", why: "delete old test data", script: "cleanup.mjs",
-    record: "acme/prod-db", about: "Live database of the shop, with all orders", answer: "Deny",
+    record: "acme/prod-db", access: "Full access to all orders", about: "Live database of the shop", answer: "Deny",
     ask: 11.8, press: 16, note: [18.8, "no", "claude.exe DENIED"],
     output: [22.6, ["no", "  kk: the owner denied acme/prod-db. Nothing was started."]],
     history: [[11.4, "", "asked"], [18.4, "no", "denied"]],
@@ -183,7 +184,7 @@ const SSH = [
   {
     from: 0, to: 44.5, title: "1. You say yes: KeyKnock signs, and only the signature goes out",
     typed: "Put the new version online", command: "ssh deploy@web.example.com ./deploy.sh",
-    record: "acme/web-ssh", about: "The web server of the shop", user: "deploy", server: "web.example.com", answer: "Allow once",
+    record: "acme/web-ssh", access: "Servers of the web shop", name: "The web shop", user: "deploy", server: "web.example.com", answer: "Allow once",
     ask: 14.2, press: 19.4, note: [30.2, "yes", "claude.exe signed, you allowed it"],
     output: [40, ["", "  Version 2.4 of the shop is online"]],
     history: [[13.8, "", "asked"], [21.8, "yes", "allowed"], [24.9, "yes", "signed"]],
@@ -201,7 +202,7 @@ const SSH = [
   {
     from: 44.5, to: 73, title: "2. You say no: nothing is signed, and nobody logs in",
     typed: "Delete the old orders", command: "ssh root@db.example.com ./delete-orders.sh",
-    record: "acme/db-ssh", about: "The database server, with all orders", user: "root", server: "db.example.com", answer: "Deny",
+    record: "acme/db-ssh", access: "Database servers, as root", name: "Orders database", user: "root", server: "db.example.com", answer: "Deny",
     ask: 12.8, press: 17, note: [19.8, "no", "claude.exe DENIED"],
     output: [23.6, ["no", "  sign_and_send_pubkey: signing failed for ED25519 \"acme/db-ssh\" from agent: agent refused operation"], ["no", "  root@db.example.com: Permission denied (publickey)."]],
     history: [[12.4, "", "asked"], [19.4, "no", "denied"]],
@@ -348,6 +349,8 @@ function picture(p, t) {
 /** A name at the left, and beside it what belongs to it: small lines below. */
 const field = (name, first, ...small) => `<dt>${name}</dt><dd>${first}${small.map(line => line ? `<small>${line}</small>` : "").join("")}</dd>`;
 const WHO = field("Who", "<b>claude.exe</b>", "signed by Anthropic, PBC", isSsh ? "" : "says it works in web-shop");
+/** What the secret gives comes first, and its name below. Without such words the name is the biggest. */
+const secret = p => p.access ? field("Access", `<b class="big${p.access.startsWith("Full") ? " no" : ""}">${p.access}</b>`) + field("Secret", p.record, p.about) : field("Secret", `<b class="big">${p.record}${isRemote ? " on the server work" : ""}</b>`, p.about);
 const why = reason => field("Why", `<q>${reason}</q>`, "in its own words, KeyKnock can not check it");
 
 function draw(now) {
@@ -365,9 +368,9 @@ function draw(now) {
   if (!isSsh && t >= p.ask + 1.5) add("soft", "  kk: waiting for the owner's answer in a KeyKnock window..."); // a second and a half after the question, as in the program
   if (t >= p.output[0]) { lines.push("<div>&nbsp;</div>"); p.output.slice(1).forEach(([kind, words]) => add(kind, words)); }
   $("lines").innerHTML = lines.join("");
-  $("note").classList.toggle("wide", isSsh);
+  $("note").classList.toggle("high", isSsh);
   $("note").hidden = t < p.note[0];
-  $("note").innerHTML = `<b>${p.record}${isRemote ? " on the server work" : isSsh ? `, ${p.user}@${p.server}` : ""}</b><span class="${p.note[1]}">${p.note[2]}</span>`;
+  $("note").innerHTML = `<b>${isSsh ? p.name : p.record}${isRemote ? " on the server work" : ""}</b>${isSsh ? `<div>user ${p.user}</div>` : ""}<span class="${p.note[1]}">${p.note[2]}</span>`;
 
   // what happens
   $("picture").innerHTML = picture(p, t);
@@ -383,8 +386,8 @@ function draw(now) {
     $("asker").innerHTML = arrow(WAYS.toYou[0], true) + number(320, 3, done.length, true) + you(true) + (isSsh ? keyknock(true) + put(349, 113, ICONS.challenge) : keyknock(true, "waits for you"));
     const button = (name, kind = "") => `<span class="${kind} ${isPressed && name === p.answer ? "pressed" : ""}" data-name="${name}">${name}</span>`;
     $("ask").innerHTML = `<header>KeyKnock asks you</header><main><div class="soft">claude.exe wants to ${isSsh ? "log in to a server" : "read a secret"}</div>
-      <dl>${isSsh ? field("Server", `<b class="big">${p.server}</b>`, `as the user ${p.user}`) + field("Key", p.record, p.about) + WHO // ssh tells no folder and no reason
-        : field("Secret", `<b class="big">${p.record}${isRemote ? " on the server work" : ""}</b>`, p.about) + WHO + why(p.why)}</dl><div class="soft">\u25b8 Details</div>
+      <dl>${isSsh ? field("Server", `<b class="big">${p.name}</b>`, p.server, `as the user ${p.user}`) + field("Key", `<b>${p.access}</b>`, p.record) + WHO // ssh tells no folder and no reason
+        : secret(p) + WHO + why(p.why)}</dl><div class="soft">\u25b8 Details</div>
       <footer>${button("Always allow")}${button("For 1 hour")}<span class="gap"></span>${button("Deny")}${button("Allow once", "main")}</footer></main>`;
     $("ask").style.top = `${330 + 450 * (1 - open)}px`;
   }

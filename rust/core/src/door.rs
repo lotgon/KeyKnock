@@ -13,7 +13,7 @@ use crate::record::on_server;
 use crate::server::{Answered, Problem, Session};
 use crate::setup::{self, DEFAULT_CLIENT, Fields, Look, client_secret};
 use crate::ssh::SSH_FIELD;
-use crate::{AccessEvent, AccessKind, BaoClient, Caller, Change, ChangeOutcome, DataFolder, Error, Host, NewToken, Result, SecretRef, ServerInfo, TokenOutcome, log, one_line};
+use crate::{AccessEvent, AccessKind, BaoClient, Caller, Change, ChangeOutcome, DataFolder, Error, Host, NewToken, Outside, Result, SecretRef, ServerInfo, TokenOutcome, log, one_line};
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::{Next, from_fn_with_state};
@@ -92,6 +92,12 @@ pub struct VarCheck {
     /// The description of the record, or empty.
     #[serde(default)]
     pub about: String,
+    /// The site of the record, or empty.
+    #[serde(default)]
+    pub site: String,
+    /// What a program can do with it, or empty.
+    #[serde(default)]
+    pub access: String,
     /// The server that this is about, or empty for this computer.
     #[serde(default)]
     pub server: String,
@@ -126,6 +132,12 @@ pub struct RecordInfo {
     /// Its description, or empty.
     #[serde(default)]
     pub about: String,
+    /// The site its secret is for, or empty.
+    #[serde(default)]
+    pub site: String,
+    /// What a program can do with its secret, or empty.
+    #[serde(default)]
+    pub access: String,
     /// The public part of an SSH key ("ssh-ed25519 AAAA..."), or empty.
     #[serde(default)]
     pub ssh_key: String,
@@ -164,6 +176,7 @@ pub(crate) fn routes(data: &DataFolder) -> Result<Router<Arc<Host>>> {
         .route("/change", post(change))
         .route("/new", post(new_token))
         .route("/backup", post(backup))
+        .route("/outside", post(async |State(host): State<Arc<Host>>| Json(host.outside())))
         .route_layer(from_fn_with_state(key.clone(), only_with_key))
         .route("/hello", post(async move |question: String| proof(&key, &question))))
 }
@@ -434,7 +447,7 @@ impl Host {
             let asks = self.asks_every_time(&record).await;
             let check = if let Some(at) = on_server(&record) {
                 // the rights of a restricted account say nothing about a server
-                let nothing = VarCheck { state: VarState::NotAllowed, asks, about: String::new(), server: String::new(), problem: String::new(), elsewhere: vec![] };
+                let nothing = VarCheck { state: VarState::NotAllowed, asks, about: String::new(), site: String::new(), access: String::new(), server: String::new(), problem: String::new(), elsewhere: vec![] };
                 if client == DEFAULT_CLIENT {
                     let (state, problem) = self.check_there(there, at, &secret.field).await;
                     VarCheck { state, server: at.0.into(), problem, ..nothing }
@@ -445,14 +458,14 @@ impl Host {
                 if !known.contains_key(&record) {
                     known.insert(record.clone(), setup::look(bao, &record).await?);
                 }
-                let Look { fields, about, .. } = &known[&record];
+                let Look { fields, about, site, access, .. } = &known[&record];
                 let state = match fields {
                     Fields::NotAllowed => VarState::NotAllowed,
                     Fields::Missing => VarState::MissingRecord,
                     Fields::Names(names) if names.contains(&secret.field) => VarState::Present,
                     Fields::Names(_) => VarState::MissingField,
                 };
-                VarCheck { state, asks, about: about.clone(), server: String::new(), problem: String::new(), elsewhere: vec![] }
+                VarCheck { state, asks, about: about.clone(), site: site.clone(), access: access.clone(), server: String::new(), problem: String::new(), elsewhere: vec![] }
             };
             if check.state == VarState::MissingRecord {
                 missing.push((result.len(), record));
@@ -480,10 +493,10 @@ impl Host {
         let mut result = vec![];
         for name in setup::list_secrets(bao).await? {
             // the owner can make any name on the OpenBao page, and an odd one would be a path to something else
-            let Look { fields, about, ssh_key } = if name.parse::<SecretRef>().is_ok() { setup::look(bao, &name).await? } else { Look::nothing(Fields::Missing) };
+            let Look { fields, about, site, access, ssh_key } = if name.parse::<SecretRef>().is_ok() { setup::look(bao, &name).await? } else { Look::nothing(Fields::Missing) };
             let fields = if let Fields::Names(fields) = fields { fields } else { vec![] };
             let ssh_key = if fields.iter().any(|f| f == SSH_FIELD) { ssh_key } else { String::new() };
-            result.push(RecordInfo { asks: self.asks_every_time(&name).await, name, fields, about, ssh_key });
+            result.push(RecordInfo { asks: self.asks_every_time(&name).await, name, fields, about, site, access, ssh_key });
         }
         Ok(result)
     }
@@ -762,6 +775,11 @@ impl Door {
     /// Waits for the owner's answer.
     pub async fn change(&self, order: &Order, changes: &[Change]) -> Result<ChangeOutcome> {
         self.call("change", &ChangeRequest { order: order.clone(), changes: changes.into() }).await
+    }
+
+    /// Where the audit log goes, or `None`.
+    pub async fn outside(&self) -> Result<Option<Outside>> {
+        self.call("outside", &()).await
     }
 
     /// Makes a backup now. Returns its file.

@@ -8,7 +8,7 @@ use crate::gate::{RULES_MOUNT, SERVERS_DATA, SERVERS_META, TRAY_USER};
 use crate::{BaoClient, DataFolder, Error, Host, KeyLock, Permission, Result, SecretRef, Settings, StoreKey, StoreLocks, Ui, crypto, log, phrase, ssh};
 use chrono::DateTime;
 use regex::Regex;
-use reqwest::Method;
+use reqwest::{Method, Url};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::net::{Ipv4Addr, TcpListener};
@@ -357,8 +357,27 @@ const ON_SERVERS: &str = "server_permissions";
 /// Permissions to sign with an SSH key. A list of its own for the same reason: they let nobody read the record.
 const SSH: &str = "ssh_permissions";
 
-/// Replaces the lasting permissions; those for an hour are left out.
-pub async fn write_permissions(bao: &BaoClient, all: &[Permission]) -> Result<()> {
+/// What the owner calls servers, by their keys ("SHA256:..."). In the same record, because KeyKnock's own account may write it in every store.
+const SERVER_NAMES: &str = "ssh_server_names";
+const LONGEST_SERVER_NAME: usize = 40;
+
+/// The owner's name for a server: one line, or empty.
+pub(crate) fn check_server_name(name: &str) -> Result<String> {
+    let name = all_in_one_line(name);
+    match name.chars().count() {
+        ..=LONGEST_SERVER_NAME => Ok(name),
+        n => Err(Error::BadInput(format!("the name is too long: {n} letters, and {LONGEST_SERVER_NAME} is the most"))),
+    }
+}
+
+pub async fn read_server_names(bao: &BaoClient) -> Result<BTreeMap<String, String>> {
+    let saved = own_record(bao, PERMISSIONS_PATH).await?;
+    let names = saved[SERVER_NAMES].as_object().into_iter().flatten();
+    Ok(names.filter_map(|(id, name)| Some((id.clone(), check_server_name(name.as_str()?).ok().filter(|name| !name.is_empty())?))).collect())
+}
+
+/// Replaces the lasting permissions and the names of servers; permissions for an hour are left out.
+pub async fn write_permissions(bao: &BaoClient, all: &[Permission], server_names: &BTreeMap<String, String>) -> Result<()> {
     let entry = |p: &Permission| json!({ "account": p.who, "program": p.app, "record": p.record, "since": p.since.to_rfc3339() });
     let (ssh, others): (Vec<_>, Vec<_>) = all.iter().filter(|p| p.until.is_none()).partition(|p| p.signs.is_some());
     let (here, there): (Vec<_>, Vec<_>) = others.into_iter().partition(|p| p.server.is_empty());
@@ -369,10 +388,13 @@ pub async fn write_permissions(bao: &BaoClient, all: &[Permission]) -> Result<()
     });
     let ssh = ssh.into_iter().map(|p| {
         let mut entry = entry(p);
-        entry["signs"] = json!(p.signs);
+        // the name of the server has its own place, here it would be the old one after a change
+        let mut signs = p.signs.clone();
+        signs.iter_mut().for_each(|signs| signs.call(&BTreeMap::new()));
+        entry["signs"] = json!(signs);
         entry
     });
-    let data = json!({ "permissions": here.into_iter().map(entry).collect::<Vec<_>>(), ON_SERVERS: there.collect::<Vec<_>>(), SSH: ssh.collect::<Vec<_>>() });
+    let data = json!({ "permissions": here.into_iter().map(entry).collect::<Vec<_>>(), ON_SERVERS: there.collect::<Vec<_>>(), SSH: ssh.collect::<Vec<_>>(), SERVER_NAMES: server_names });
     bao.post(PERMISSIONS_PATH, json!({ "data": data })).await.map(drop)
 }
 
@@ -417,13 +439,17 @@ pub(crate) struct Look {
     pub fields: Fields,
     /// Its description, or empty.
     pub about: String,
+    /// The site its secret is for, or empty.
+    pub site: String,
+    /// What a program can do with its secret, or empty.
+    pub access: String,
     /// The public part of an SSH key, or empty. It stays when the key itself is deleted.
     pub ssh_key: String,
 }
 
 impl Look {
     pub(crate) fn nothing(fields: Fields) -> Look {
-        Look { fields, about: String::new(), ssh_key: String::new() }
+        Look { fields, about: String::new(), site: String::new(), access: String::new(), ssh_key: String::new() }
     }
 }
 
@@ -436,18 +462,53 @@ pub(crate) async fn look(bao: &BaoClient, record: &str) -> Result<Look> {
         300.. => Err(Error::Bao { status, message: format!("fields of {record}: {status}") }),
         _ => {
             let names = body["data"]["subkeys"].as_object().map(|f| f.keys().cloned().collect()).unwrap_or_default();
-            let about = all_in_one_line(metadata[DESCRIPTION].as_str().unwrap_or_default());
-            Ok(Look { fields: Fields::Names(names), about, ssh_key: ssh::from_metadata(metadata) })
+            let about = all_in_one_line(metadata[Note::About.key()].as_str().unwrap_or_default());
+            // the owner can write anything there on the OpenBao page
+            let site = check_site(metadata[Note::Site.key()].as_str().unwrap_or_default()).unwrap_or_default();
+            let access = check_access(metadata[Note::Access.key()].as_str().unwrap_or_default()).unwrap_or_default();
+            Ok(Look { fields: Fields::Names(names), about, site, access, ssh_key: ssh::from_metadata(metadata) })
         }
     }
 }
 
-/// Where a record keeps its description: OpenBao's page shows it under "Metadata". It is no secret and stays when the value changes.
-const DESCRIPTION: &str = "description";
+/// What is noted at a record, beside its values: OpenBao's page shows it under "Metadata". It is no secret and stays when the value changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Note {
+    About,
+    Site,
+    Access,
+}
+
+impl Note {
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Note::About => "description",
+            Note::Site => "site",
+            Note::Access => "access",
+        }
+    }
+
+    pub(crate) fn check(self, text: &str) -> Result<String> {
+        match self {
+            Note::About => check_description(text),
+            Note::Site => check_site(text),
+            Note::Access => check_access(text),
+        }
+    }
+
+    pub(crate) fn of(self, look: &Look) -> &str {
+        match self {
+            Note::About => &look.about,
+            Note::Site => &look.site,
+            Note::Access => &look.access,
+        }
+    }
+}
+
 /// OpenBao takes no more, in bytes.
 pub const LONGEST_DESCRIPTION: usize = 512;
 
-pub(crate) fn check_description(text: &str) -> Result<String> {
+pub fn check_description(text: &str) -> Result<String> {
     let text = all_in_one_line(text);
     if text.len() > LONGEST_DESCRIPTION {
         return Err(Error::BadInput(format!("the description is too long: {} bytes, and {LONGEST_DESCRIPTION} is the most (about 250 letters that are not Latin)", text.len())));
@@ -455,10 +516,35 @@ pub(crate) fn check_description(text: &str) -> Result<String> {
     Ok(text)
 }
 
+/// The site a secret is for: "https://jira.example.com", "https" when nothing is before it. Everybody sees it, so it keeps only the
+/// server and the port: what comes after them can hold a secret. A mistake is not repeated in the message.
+pub fn check_site(text: &str) -> Result<String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(String::new());
+    }
+    let url = Url::parse(&if text.contains("://") { text.to_owned() } else { format!("https://{text}") }).ok();
+    let is_plain = |url: &Url| matches!(url.scheme(), "http" | "https") && url.has_host() && url.username().is_empty() && url.password().is_none() && url.query().is_none() && url.fragment().is_none();
+    let site = url.filter(is_plain).map(|url| url.origin().ascii_serialization()).filter(|site| site.len() <= LONGEST_DESCRIPTION);
+    site.ok_or_else(|| Error::BadInput("a site is an address such as https://jira.example.com, without a login, \"?\" and \"#\"".into()))
+}
+
+/// The first line of a question, so it has to be short. In letters.
+const LONGEST_ACCESS: usize = 100;
+
+/// What a program can do with a secret: "Read the issues of all projects".
+pub fn check_access(text: &str) -> Result<String> {
+    let text = all_in_one_line(text);
+    match text.chars().count() {
+        ..=LONGEST_ACCESS => Ok(text),
+        n => Err(Error::BadInput(format!("the access is too long: {n} letters, and {LONGEST_ACCESS} is the most. The rest belongs into the description"))),
+    }
+}
+
 /// Of a record that is there. An empty text removes it. What else somebody noted there stays.
-pub(crate) async fn write_description(bao: &BaoClient, record: &str, text: &str) -> Result<()> {
+pub(crate) async fn write_note(bao: &BaoClient, record: &str, note: Note, text: &str) -> Result<()> {
     let text = if text.is_empty() { Value::Null } else { text.into() };
-    bao.must(Method::PATCH, &format!("secrets/metadata/{record}"), Some(&json!({ "custom_metadata": { DESCRIPTION: text } }))).await.map(drop)
+    bao.must(Method::PATCH, &format!("secrets/metadata/{record}"), Some(&json!({ "custom_metadata": { note.key(): text } }))).await.map(drop)
 }
 
 /// The public part of an SSH key, beside the record with the private one.
@@ -515,7 +601,12 @@ fn is_free(port: u16) -> bool {
 
 /// KeyKnock must never talk to an OpenBao it did not start.
 pub fn check_ports(settings: &Settings) -> Result<()> {
-    match [settings.port, settings.port + 1, settings.hook_port].into_iter().find(|&p| !is_free(p)) {
+    // On Linux a program that is just being started holds every open port of ours for a moment, also one that was only tried.
+    let is_taken = |port: &u16| (0..5).all(|n| {
+        std::thread::sleep(std::time::Duration::from_millis(if n == 0 { 0 } else { 100 }));
+        !is_free(*port)
+    });
+    match [settings.port, settings.port + 1, settings.hook_port].into_iter().find(is_taken) {
         Some(port) => Err(Error::State(format!("Port {port} is in use: KeyKnock or another OpenBao is running. Nothing was changed."))),
         None => Ok(()),
     }

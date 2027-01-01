@@ -9,8 +9,10 @@ type Time = DateTime<FixedOffset>;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SshServer {
-    /// Its names in the settings of ssh. When it is not there, those in known_hosts, or the fingerprint of its key.
+    /// What the owner calls it, or its names in the settings of ssh. When it has none of them, those in known_hosts, or the fingerprint of its key.
     pub name: String,
+    /// Its other names, when the owner has given it one.
+    pub known_as: String,
     /// "git@ssh.example.com".
     pub login: String,
     /// The settings of ssh name this server together with this key.
@@ -26,6 +28,8 @@ pub struct SshKeyView {
     /// `None`: a key that is only a file.
     pub record: Option<String>,
     pub about: String,
+    /// Where the key logs in, in a few words.
+    pub access: String,
     /// "SHA256:...", or empty: there is no public file, so it may also be a stored key.
     pub fingerprint: String,
     /// The files of its private part.
@@ -87,7 +91,7 @@ pub(crate) fn in_home(home: &Path, records: &[RecordInfo], signed: Vec<Signed>) 
 /// The stored keys first. `public`: the fingerprint of a key by the file of its private part.
 fn keys(records: &[RecordInfo], signed: Vec<Signed>, places: &[Place], public: impl Fn(&Path) -> String) -> Vec<SshKeyView> {
     let stored = records.iter().filter(|r| !r.ssh_key.is_empty());
-    let mut keys: Vec<_> = stored.map(|r| SshKeyView { record: Some(r.name.clone()), about: r.about.clone(), fingerprint: ssh::fingerprint(&r.ssh_key), ..Default::default() }).collect();
+    let mut keys: Vec<_> = stored.map(|r| SshKeyView { record: Some(r.name.clone()), about: r.about.clone(), access: r.access.clone(), fingerprint: ssh::fingerprint(&r.ssh_key), ..Default::default() }).collect();
     for place in places {
         for file in &place.files {
             let fingerprint = public(file);
@@ -109,20 +113,31 @@ fn keys(records: &[RecordInfo], signed: Vec<Signed>, places: &[Place], public: i
     }
     for Signed { record, signs, time } in signed {
         let Some(key) = keys.iter_mut().find(|k| k.record.as_ref() == Some(&record)) else { continue }; // deleted since then
-        let Signs::Login { user, host_key, host } = &signs else {
+        let Signs::Login { user, host_key, host, name: own_name } = &signs else {
             key.last_signature = key.last_signature.max(Some(time));
             continue;
         };
+        let call = |server: &mut SshServer| {
+            if !own_name.is_empty() && server.name != *own_name {
+                let before = std::mem::replace(&mut server.name, own_name.clone());
+                if server.known_as.is_empty() {
+                    server.known_as = before; // not the name of another key of it
+                }
+            }
+        };
         let known: Vec<_> = places.iter().filter(|p| p.is(user, host)).map(|p| (p.names.join(", "), p.login())).collect();
         let mut is_known = false;
-        for server in key.servers.iter_mut().filter(|s| s.in_settings && known.iter().any(|(name, login)| *name == s.name && *login == s.login)) {
+        for server in key.servers.iter_mut().filter(|s| s.in_settings && known.iter().any(|(name, login)| [&s.name, &s.known_as].contains(&name) && *login == s.login)) {
             is_known = true;
+            call(server);
             server.last_login = server.last_login.max(Some(time));
             server.logins.push(signs.clone());
         }
         if !is_known {
             let name = [host, host_key].into_iter().find(|name| !name.is_empty()).map_or("unknown server", String::as_str);
-            key.servers.push(SshServer { name: name.into(), login: user.clone(), in_settings: false, last_login: Some(time), logins: vec![signs.clone()] });
+            let mut server = SshServer { name: name.into(), login: user.clone(), last_login: Some(time), logins: vec![signs.clone()], ..Default::default() };
+            call(&mut server);
+            key.servers.push(server);
         }
     }
     keys
@@ -236,7 +251,7 @@ mod tests {
         }
         write("no-public", "made up");
         write("moved.pub", &public()); // the private file is gone
-        let record = RecordInfo { name: "acme/web-ssh".into(), fields: vec![], asks: false, about: String::new(), ssh_key: stored };
+        let record = RecordInfo { name: "acme/web-ssh".into(), fields: vec![], asks: false, about: String::new(), site: String::new(), access: String::new(), ssh_key: stored };
         let keys = in_home(&home, &[record], vec![]);
         std::fs::remove_dir_all(&home).unwrap();
         let names: Vec<_> = keys.iter().map(|k| (k.record.is_some(), k.fingerprint.is_empty(), k.servers.len(), k.files.iter().map(|f| f.file_name().unwrap().to_str().unwrap()).collect::<Vec<_>>())).collect();
@@ -251,7 +266,7 @@ mod tests {
         let (main, other) = (public(0), public(1));
         let places = places(CONFIG, home);
         let look = |signed| {
-            let record = |name: &str, key: &str| RecordInfo { name: name.into(), fields: vec![], asks: false, about: String::new(), ssh_key: key.into() };
+            let record = |name: &str, key: &str| RecordInfo { name: name.into(), fields: vec![], asks: false, about: String::new(), site: String::new(), access: String::new(), ssh_key: key.into() };
             // "main" and "copy" are the same key
             let public = |file: &Path| if file == ssh.join("lost") { String::new() } else { ssh::fingerprint(&main) };
             keys(&[record("acme/jira", ""), record("acme/main", &main), record("acme/unused", &other)], signed, &places, public)
@@ -266,7 +281,7 @@ mod tests {
         assert_eq!((vec!["old old".to_owned()], vec![ssh.join("lost")], ""), (names(&all[2]), all[2].files.clone(), &*all[2].fingerprint));
 
         let now = Local::now().fixed_offset();
-        let login = |user: &str, host_key: &str, host: &str| Signs::Login { user: user.into(), host_key: host_key.into(), host: host.into() };
+        let login = |user: &str, host_key: &str, host: &str| Signs::Login { user: user.into(), host_key: host_key.into(), host: host.into(), name: String::new() };
         let signed = |signs: Signs| Signed { record: "acme/main".into(), signs, time: now };
         let all = look(vec![
             signed(login("git", "SHA256:1", "git.example.com, 192.0.2.1")),

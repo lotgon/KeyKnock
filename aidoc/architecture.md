@@ -107,6 +107,21 @@ an `Order` (account, reason, program, folder) and the changes with their values 
 
 - `kk describe` and `--about` are such changes too: KeyKnock's account may only `patch` `secrets/metadata/*`, and the window shows the old and the
   new text; a text that changed while the window was open is not overwritten. `kk new --about` fills only an empty description, because its window does not show the old one. A description that holds a value of the same order is refused, and one from a comment is left out without a word, so that the values get stored; other secrets in it KeyKnock can not know.
+- **Site**: the address a secret is for, in the same place as the description (`custom_metadata`, key `site`, `setup::check_site`): `http` or `https`, only
+  the server and the port, because everybody sees it and the rest can hold a secret. `kk site <record>=<address> ...` (one question for many), `--site` of `kk set`. It is shown in `kk list`, the
+  question, the secrets window, and is the URL in the KeePass copy when the record has no field `url`. A text on the OpenBao page that is no such address
+  counts as none. It is a note, not a protection: KeyKnock can not see where a program sends a secret.
+- **Access**: what a program can do with the secret, up to 100 letters, in the same place (key `access`, `setup::check_access`). `kk access <record>="<text>" ...`,
+  `--access` of `kk set`. It is the first and biggest line of a question, before the name; one that begins with the word "Full" is red (`texts::is_full`). Changing a "Full" one into
+  another is a red line in the window for changes: later questions would look harmless. KeyKnock does not know whether it is true.
+- **Words for a whole team**: the lines `# about:`, `# access:` and `# site:` above a variable in `keyknock.env` (`env_file::Notes`). `kk` compares them with the records
+  (`Door::check`, no line in the history) and asks for the difference: `kk describe` for records that are there, `kk set` for a new one. `kk vars` and `kk run` only say
+  that there is something new. A line that is too long, says two things about one record or looks like `API_TOKEN=...` with a value is refused by `kk describe`; storing a value and
+  starting a program go on without it. An ordinary comment still fills only an empty description.
+- **Settings** (`kk settings`): the audit log on and off and the folder of the backups are changes too (`Change::AuditLogOn`, `AuditLogOff`, `BackupsTo`), with red
+  lines in the window. The order names the record of a token or key, never a value, and a key whose site is known is sent nowhere else
+  (`Host::key_for`): a program could name a server of its own. The recovery phrase, the readable copy, an address with a password and servers stay in KeyKnock's own
+  windows. The folder of the backups does not hold `writing`: closing KeyKnock takes `backing` first, and a backup wants that one too. What the owner changed in the settings while the question was open is not overwritten.
 - The window shows what KeyKnock will do, not what a program claims. One order is one window, orders wait for
   each other, a permission is used once.
 - The account `keyknock` may write records, the ask rules, `client-*` policies and users other than `owner` and
@@ -141,7 +156,14 @@ written, by hand: list, sign, and the extension `session-bind@openssh.com`.
 - **Listing asks nobody** and has no line in the history: ssh does it at every login. The list is kept in memory until the next write to OpenBao.
 - **What is signed.** A login, or a file in the format `SSHSIG` (commits and tags of git). With a key of KeyKnock anything else is refused, also RSA with SHA-1.
 - **Which server.** ssh hands over the host key with a signature of the server over this session, and KeyKnock checks it. The question shows the name that `~/.ssh/known_hosts` has
-  for that key, else the fingerprint. The name is only shown: a permission is for program, key, user and host key. Without that proof only "once" is offered.
+  for that key, else the fingerprint. What the owner calls it himself comes before both. A name is only shown: a permission is for program, key, user and host key. Without that proof only "once" is offered.
+- **The owner's name for a server** (0.3.17): `ssh_server_names` in the record of the permissions, by the fingerprint of the host key, up to 40 letters. That record, because
+  KeyKnock's own account may write it in every store already. It is not taken from `known_hosts` or `~/.ssh/config`: every program can write there, so there a foreign server could
+  get the name of a trusted one. Set in `name_window.rs` (from the question, the details and the SSH keys window; nobody is asked), or with `kk ssh name` after the owner's yes. `kk`
+  finds a server by a name only among the logins that the owner has allowed (`Host::servers_seen`), and a name that another server has already is a red line in that question.
+  A server with several host keys gets the name for each one that has been seen. `Signs::Login` carries the name, so the history keeps the one of that time; the SSH keys window and the
+  permissions show the one of now. An older KeyKnock loses the names when it writes a permission.
+- **Words for a key**: the access of its record (`kk access`, `kk ssh add --access`). In the question and in the SSH keys window it stands before the name of the record.
 - **A forwarded agent** (`ssh -A`) gets no keys of KeyKnock and no signature with them: somebody on another computer would ask. Only OpenSSH 8.9 or newer tells it (`session-bind`). With an older one a
   forwarded request looks like a login to an unknown server: only "once", with a warning in the window. Other agents can not tell them apart either.
 - A host certificate is taken for the key in it.
@@ -207,6 +229,27 @@ The page "Backups" of the settings: a folder.
   replaces it, a restore on another computer does not bring it back. When only this copy fails, the backup itself counts, and the icon turns orange.
 - **Restore** (`kk restore`, or the button in the setup window): only where there is no store, or a lost one (see `is_lost`): what is left of it goes into `lost-<time>/` and comes back when the restore fails, the history stays; takes the phrase (also typed with a keyboard that is switched to Russian or Ukrainian), and the same ports as before. `kk restore` refuses while KeyKnock runs.
 
+## The audit log: the history outside the computer (`outside.rs`, issue 6)
+
+Off until the owner switches it on, on the page "Audit log" of the settings. One place: a chat of a Telegram bot, an HSM server, or a web address that gets JSON.
+
+- **The history is the queue.** `outside.json` holds how far `history.jsonl` was sent (a position in the file, and the time of the last line). `Host::record` wakes the sender, which never holds up a read.
+  So lines survive a dead network and an end of KeyKnock, arrive in order, and one can come twice (sent, and killed before the note).
+- **A shorter history** than what was sent, or a missing `outside.json`: an `alert`, then the file is read from its beginning, without the lines up to the last time that was sent (without the note: only those of the last 7 days). A history that was cut and is already longer again is not noticed.
+- Nothing is saved before a first message arrived (`switch_on_outside`). Switching off writes a line and tries for 15 seconds to send it; the page says when it did not get there.
+- **Telegram:** lines are put together into one message, at most one in three seconds; `Ask` and an answer that a read follows are left out (`is_repeated`). Without `all` (the default, the owner's wish: a chat full of reads is of no use) reads, missing secrets and good backups are left out too (`is_routine`), so an allowed read leaves no trace there; HSM and a web address get every line. With sound only what is `Tone::Bad` or `Admin` (`is_loud`).
+  An empty chat is found with `getUpdates`, only when exactly one has written to the bot. The bot can delete its messages for 48 hours, so can a thief of the token: the page says so.
+- **HSM** (`hsm.rs`): four sensors in `KeyKnock/<computer>`. `History` (string) gets every line, always with the status Ok: a line is no state. `Changes` (string) gets those of them that change something (`is_change`), so that they are not lost among the reads and a warning can be set on them. `Backup` (double, bytes) is sent when the state of the
+  backups changes and when the copy starts, with the time of the backup itself; Error when the last try failed or it stays too old, and a TTL of two days for a KeyKnock that does not run. `Alive` (bool) is the
+  heartbeat; its TTL alert is registered switched off. The sensors are registered only when the copy is switched on, so later changes by the owner there stay. The alert about an old backup is not sent as a line.
+- **Heartbeat** every 5 minutes: a GET to an address of its own, or a POST to the web address. The same loop warns once a day when a backup stays too old (`OldBackup`): after days with the computer off KeyKnock makes one within a minute, and that is no alarm.
+- A failure is tried again after 2 seconds, then ever later, up to 5 minutes. After 3 minutes (`PATIENCE`) the icon turns orange. A place that refuses a line gets the same line again: nothing is left out silently.
+- Every text is cut at 1000 letters (`cut`): a program chooses the name it asks for, and a line that the place refuses as too long would stop the copy for good.
+- **The token or the key out of a record** (`filled`): the place then holds `kk:my@acme/hsm` in place of the value, and `outside.bin` has no key in it. KeyKnock reads the record without a question (the owner chose it in KeyKnock's own window),
+  once after a start and once after each change of the record, and keeps the value in memory: a read for every message would be a line in the history, which is a message again. Only records of this computer. The page offers no field for the value itself: "Add a new one..." opens a form that saves a new record (`Host::add_record`, without a question, never over one that is there) and chooses it. The address is no secret: a chosen key brings its site along, a new one gets the typed address as its site, and a key without a site gets the address of HSM after the first message has arrived (`Host::note_site`, without a question, and not while a question about another change is open). The header of a web address is still typed.
+- https only, except to 127.0.0.1. No redirects. The address can be a secret, so windows, history and errors show only its host.
+- **No wall against a program of the owner's account.** It can read `outside.bin`, put the name of any record in it with an address of its own and restart KeyKnock (it could read the store itself just as well, see "past the questions" above), or end KeyKnock, change `outside.json` or `outside.bin` and start it again: then the copy is silently off. The heartbeat shows only a KeyKnock that stays ended, not a quick restart.
+
 ## Data folder
 
 `%USERPROFILE%\.keyknock`, or the folder in `KEYKNOCK_DATA`. Access rights: the user,
@@ -219,6 +262,7 @@ Administrators, SYSTEM.
 | `clients.json` | client name → list of records it may read (`default` → `*`) |
 | `keys\lock.bin`, `keys\tray.bin`, `keys\client-<name>.bin`, `keys\open.bin` | the locks of the store (see above), password of the tray user, password of each client; encrypted with DPAPI for the Windows user. `door.bin`: the key of the door, new at every start |
 | `backup.json` | backup folder, last backup, last check, last error. No key |
+| `keys\outside.bin`, `outside.json` | where the audit log goes (token or key, or the record that holds it, address, header; under DPAPI); how far it was sent. Not in a backup |
 | `history.jsonl` | one JSON line per event: Time, Kind, Who (account), Secret (the record), App and Chain (seen by KeyKnock), Program, Why, Folder (what the client says), RequestId, Until, Always, Signs (an SSH signature: user, fingerprint and names of the server, or what a file is for). Never a value. Lines before 2026-12-23 have no App: their Program may be either |
 | `ssh/agent.sock`, `ssh/git<U+F07C>bash.conf` | the way in for the ssh of Git Bash, new at every start; the settings that lead it there |
 | `openbao.hcl`, the raft data folder, `openbao-server.log` | OpenBao's own files. The config has no keys in it. When `vault.db` is gone from a store that was set up (`DataFolder::is_lost`), KeyKnock does not start OpenBao, which would begin an empty store, and offers the restore |
@@ -280,6 +324,8 @@ A copy with `unins000.exe` beside it is an installed one: it starts with Windows
 | `recovery.rs` | gives up the owner password, a new phrase, the link to the OpenBao page |
 | `backup_file.rs`, `backups.rs` | the backup file; schedule, writing, check, thinning out, restore |
 | `readable_copy.rs`, `keepass_file.rs` | which record becomes which KeePass entry; writes a KeePass file (KDBX 4.0), and reads its own back as a check |
+| `outside.rs`, `hsm.rs` | the audit log in Telegram, in HSM or at a web address, heartbeat, alerts |
+| `texts.rs` | words for programs and events, for the windows and for the copy outside |
 | `overview.rs` | the records with what the history knows about each, for the secrets window; no values |
 | `ssh_servers.rs` | which servers each SSH key is for, from `~/.ssh/config` and the history |
 | `access_event.rs`, `history.rs`, `log.rs` | audit record → `AccessEvent` and its `AccessKind`; `history.jsonl`; `keyknock.log` |
@@ -288,9 +334,9 @@ A copy with `unins000.exe` beside it is an installed one: it starts with Windows
 | **`rust/kk/src/`** | `main.rs` the commands, `child.rs` the program that gets the secrets, `import.rs`, `typed.rs` hidden input |
 | **`rust/tray/src/`** | the program `KeyKnock.exe` |
 | `main.rs`, `windows.rs`, `link.rs` | the program and its menu; the open windows; the way between windows and background |
-| `question.rs`, `corner.rs`, `details.rs`, `history.rs`, `secrets.rs`, `ssh_window.rs` | the questions (`Ask`, `AskChange`, `AskToken`); the corner window; all about one line of it; the history; the list of secrets; the SSH keys |
-| `setup.rs`, `settings.rs`, `servers_page.rs`, `phrase_pages.rs` | the first setup and a store that does not open; the settings and their pages |
-| `quiet.rs`, `system.rs`, `icon.rs`, `look.rs`, `texts.rs` | do not disturb; calls of the desktop (autostart, taskbar, full screen); the icon; the look; words for programs and events |
+| `question.rs`, `corner.rs`, `details.rs`, `name_window.rs`, `history.rs`, `secrets.rs`, `ssh_window.rs` | the questions (`Ask`, `AskChange`, `AskToken`); the corner window; all about one line of it; the name of a server; the history; the list of secrets; the SSH keys |
+| `setup.rs`, `settings.rs`, `servers_page.rs`, `outside_page.rs`, `phrase_pages.rs` | the first setup and a store that does not open; the settings and their pages |
+| `quiet.rs`, `system.rs`, `icon.rs`, `look.rs` | do not disturb; calls of the desktop (autostart, taskbar, full screen); the icon; the look |
 | `rust/*/tests`, `rust/tray/src/tests.rs` | tests; those that need a real OpenBao use `KEYKNOCK_BAO` |
 
 ## `kk` commands
@@ -299,7 +345,7 @@ In a project folder: `run [--why <text>] [--only <NAMES>] [--as <client>] [--fil
 `vars [--as <client>] [--file <file>]`.
 Owner: `set <company/service[#field]> [--from-env NAME]` (hidden input, a pipe, or an environment variable), `new claude-token|codex-token|token <record>
 [--github <owner/repository> [--github-secret NAME]]` (see `rust.md`), `list`, `import <.env> --to <company> [--out <file>]`,
-`ssh add <file> --to <company/service> [--about <text>]`, `ssh config [--file <~/.ssh/config>]`, `ssh list`,
+`ssh add <file> --to <company/service> [--access <text>] [--about <text>]`, `ssh config [--file <~/.ssh/config>]`, `ssh list`, `ssh name <server>=<name>`,
 `ask [add|remove <pattern>]`, `client set <name> --read <records>`, `client list`, `client remove <name>`,
 `setup [--bao <path>] [--port <n>]`, `status`.
 
@@ -325,8 +371,11 @@ The details and why they are so: [rust.md](rust.md), "Tray and windows".
 
 - **Corner window**: bottom right, on top, never takes the focus, up to 5 rows, hides after 10 seconds. A row: the record, then account, what happened, program and
   the last part of the folder, and why nobody was asked. Colours: green read or allowed, amber ask or change, red denied or refused.
-- **Question window**: lower right, on top, without the focus; waits until it is answered. One line says which program wants what, and named fields tell the rest (owner, 2026-12-28): "Secret" or "Server" and "Key" (or "What" for a signature of git), "Who" (signer or folder, and the folder it says it works in), "Why" (in its own words). Then the warnings, Deny and Allow, the rest behind "Details". Changes and new tokens have the same fields.
-- **Secrets window** (issue 7): the records by company with description, last read and how many programs read without asking; a filter, "Not read in 30 days". Beside
+  A login with an SSH key has the server in the first line, "user ..." in the second, and the program in the third; the key is in the details (owner, 2026-12-29: which server matters most, and key and server were mixed up in one line). There, and for a long name, the buttons stand in the second line, so that the name is not cut off.
+  Everywhere else it is "server (user name), key record"; the details have a field for each. There a link opens the window for the owner's own name of this server (until 0.3.16 it opened `known_hosts` in an editor). In the question this link stands only while the server has no such name.
+- **Question window**: lower right, on top, without the focus; waits until it is answered. First the icon out of the file of the program (`app_icon`, Windows only), so that the owner sees at once who asks. Only for a file with a valid signature: any file can carry the icon of another program, and an icon is believed sooner than a path. No icon means: none in the file (git, gh), or not signed. A picture (`look::Picture`: an eye for a read, a pencil for changes, an arrow into a door for a login, a signature, a plus for a new token) stands before the first line and on the main button (owner, 2026-12-29).
+  The first line says which program wants what, and named fields tell the rest (owner, 2026-12-28): "Access" (when it is noted, before the name: owner, 2026-12-31), "Secret" or "Server" and "Key" (or "What" for a signature of git), "Who" (signer or folder, and the folder it says it works in), "Why" (in its own words). Then the warnings, the rest behind "Details", a line that says for which program and what "Always" and "1 hour" hold (owner, 2026-12-29: the buttons did not tell), Deny and Allow. Changes and new tokens have the same fields.
+- **Secrets window** (issue 7): the records by company with access (or the description, when none is noted), site, last read and how many programs read without asking; a filter, "Not read in 30 days". Beside
   the chosen one: fields, who read it last and how often, the last change of the value, who may read it without a question, restricted accounts. It asks OpenBao for names
   and descriptions only (`overview.rs`), so opening it adds no line to the history; the values stay on the OpenBao page. Records on servers of others are not in it.
   SSH keys are not in it. A click on a column sorts by it, without the companies, and a second one turns the order round. The name of a record is copied with the right mouse

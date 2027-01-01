@@ -9,11 +9,18 @@ mod unix;
 
 use std::path::PathBuf;
 
-pub use this::{identity, listens, pid_of_connection, process};
+pub use this::{app_icon, identity, listens, pid_of_connection, process};
 #[cfg(unix)]
 pub use unix::{Leash, create_private_folder, protect, unprotect};
 #[cfg(windows)]
 pub use this::{Leash, agent_pipe, create_private_folder, pid_of_pipe, protect, unprotect};
+
+/// The picture in the file of a program: a square, four bytes a point (red, green, blue, alpha).
+#[derive(Debug, PartialEq)]
+pub struct AppIcon {
+    pub side: usize,
+    pub rgba: Vec<u8>,
+}
 
 /// A process as the system describes it.
 #[derive(Debug)]

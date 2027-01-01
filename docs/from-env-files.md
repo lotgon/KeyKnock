@@ -135,7 +135,20 @@ own credentials under the same record names.
 2. **Commit `keyknock.env`** with a comment above each variable: what it is for and which account to
    ask for. It is the one place where the project's variables are listed: the README, the docs and
    the AI instructions of the project point to it instead of listing variables of their own.
-3. A new team member clones the project and runs `kk vars` (or just `kk run`): it lists what is
+3. **Say what each record is** in the same file, so that people and agents read the same words everywhere:
+
+   ```ini
+   # about: Jira of Acme, read-only account
+   # access: Read the issues of all projects
+   # site: https://jira.example.com
+   JIRA_TOKEN=kk:acme/jira-viewer#password
+   ```
+
+   `kk set` writes them beside the new record. After a change in the file, `kk vars` and `kk run` say that there is something new, and
+   `kk describe` takes it over: each person sees the old and the new words in a KeyKnock window and allows it. Two projects that say different
+   things about one record would change it back and forth, so agree on the words like on the names. Everybody sees these words: `kk` does not take over
+   a line with something like `API_TOKEN=...` and a value in it.
+4. A new team member clones the project and runs `kk vars` (or just `kk run`): it lists what is
    missing on their computer and the `kk set` command for each.
 
 ## Programs that read `.env` themselves

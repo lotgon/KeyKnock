@@ -1,13 +1,20 @@
 use crate::{AccessEvent, matches, record::on_server};
 use serde::{Deserialize, Serialize};
 use chrono::{DateTime, FixedOffset, Local};
+use std::collections::BTreeMap;
 
 /// What a program wants an SSH key to sign.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Signs {
     /// `host_key`: "SHA256:...", which the server has proven; empty: the program did not tell. `host`: the names of this key in known_hosts,
-    /// only for the owner, or empty.
-    Login { user: String, host_key: String, host: String },
+    /// only for the owner, or empty. `name`: what the owner calls the server with this key, or empty.
+    Login {
+        user: String,
+        host_key: String,
+        host: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        name: String,
+    },
     /// A file, or with the namespace "git" a commit or a tag.
     File { namespace: String },
 }
@@ -24,12 +31,19 @@ impl PartialEq for Signs {
 }
 
 impl Signs {
-    /// "deploy@web.example.com".
+    /// "web.example.com (user deploy)": the server is what the owner looks for (his wish, 2026-12-29).
     pub fn what(&self) -> String {
         match self {
-            Signs::Login { user, host_key, .. } if host_key.is_empty() => format!("{user}@unknown server"),
-            Signs::Login { user, host_key, host } => format!("{user}@{}", if host.is_empty() { host_key } else { host }),
+            Signs::Login { user, host_key, .. } if host_key.is_empty() => format!("unknown server (user {user})"),
+            Signs::Login { user, host_key, host, name } => format!("{} (user {user})", [name, host, host_key].into_iter().find(|text| !text.is_empty()).unwrap_or(host_key)),
             Signs::File { namespace } => format!("signatures for {namespace}"),
+        }
+    }
+
+    /// `names`: what the owner calls the servers now, by their keys.
+    pub(crate) fn call(&mut self, names: &BTreeMap<String, String>) {
+        if let Signs::Login { host_key, name, .. } = self {
+            *name = names.get(host_key).cloned().unwrap_or_default();
         }
     }
 }
@@ -72,10 +86,10 @@ impl Permission {
     }
 }
 
-/// "acme/jira", or "acme/jira on the server work": behind the same name here is another secret. Or "acme/web-ssh, deploy@web.example.com".
+/// "acme/jira", or "acme/jira on the server work": behind the same name here is another secret. Or "web.example.com (user deploy), key acme/web-ssh".
 pub(crate) fn what(record: &str, server: &str, signs: Option<&Signs>) -> String {
     if let Some(signs) = signs {
-        return format!("{record}, {}", signs.what());
+        return format!("{}, key {record}", signs.what());
     }
     match on_server(record) {
         Some((place, name)) if !server.is_empty() => format!("{name} on the server {place}"),

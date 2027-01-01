@@ -30,12 +30,14 @@ impl ReadableCopy {
 
     /// The entries of the file. "acme/jira-viewer" is the entry "jira-viewer" in the group "acme"; user, password and url go
     /// where every KeePass app shows them, the other fields keep their names. `about`: the descriptions, in the notes.
-    pub fn entries(records: &BTreeMap<String, BTreeMap<String, Zeroizing<String>>>, about: &BTreeMap<String, String>) -> Vec<KeePassEntry> {
-        records.iter().map(|(record, fields)| entry(record, fields, about.get(record).map_or("", String::as_str))).collect()
+    /// `sites`: they are the URL of a record that has none of its own.
+    pub fn entries(records: &BTreeMap<String, BTreeMap<String, Zeroizing<String>>>, about: &BTreeMap<String, String>, sites: &BTreeMap<String, String>) -> Vec<KeePassEntry> {
+        let of = |notes: &BTreeMap<String, String>, record| notes.get(record).cloned().unwrap_or_default();
+        records.iter().map(|(record, fields)| entry(record, fields, &of(about, record), &of(sites, record))).collect()
     }
 }
 
-fn entry(record: &str, fields: &BTreeMap<String, Zeroizing<String>>, about: &str) -> KeePassEntry {
+fn entry(record: &str, fields: &BTreeMap<String, Zeroizing<String>>, about: &str, site: &str) -> KeePassEntry {
     let mut groups: Vec<_> = record.split('/').filter(|p| !p.is_empty()).map(str::to_owned).collect();
     let title = groups.pop().unwrap_or(record.into());
     let mut result = BTreeMap::from([("Title".to_owned(), Zeroizing::new(title))]);
@@ -48,6 +50,10 @@ fn entry(record: &str, fields: &BTreeMap<String, Zeroizing<String>>, about: &str
             notes += &format!("\n{standard}: field {name}");
             placed.push(*name);
         }
+    }
+    if !site.is_empty() && !result.contains_key("URL") {
+        result.insert("URL".into(), Zeroizing::new(site.into()));
+        notes += "\nURL: the site of the record";
     }
     for (field, value) in fields.iter().filter(|(field, _)| !placed.contains(&field.as_str())) {
         // a field called "Title" or "Notes" must not replace the one of KeePass

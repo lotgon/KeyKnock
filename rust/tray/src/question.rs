@@ -1,8 +1,9 @@
 //! The questions to the owner. Closing one, or waiting too long, gives nothing and changes nothing.
 
+use crate::link::{self, Link, Msg, ServerToName};
 use crate::texts::{self, Tone};
-use crate::{look, windows::Window};
-use eframe::egui::{self, Button, Grid, Key, RichText, ScrollArea, Ui, ViewportCommand};
+use crate::{look::{self, Picture}, windows::Window};
+use eframe::egui::{self, Button, Key, RichText, ScrollArea, Ui, ViewportCommand};
 use keyknock_core::{AccessEvent, Answer, ChangeQuestion, ReadQuestion, SecretRef, Signs, Stage, TokenAnswer, TokenKind, TokenQuestion, Waits, company};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -60,7 +61,7 @@ fn until(ui: &mut Ui, left: Option<u64>) {
 
 /// The buttons at the bottom: what goes further at the left, "Deny" and the main button at the right. "Deny" has the focus,
 /// so that a stray Enter or Space allows nothing, and Esc presses it too.
-fn choices<T>(ui: &mut Ui, no: T, yes: (&str, T), more: Vec<(String, T)>, calm: Duration) -> Option<T> {
+fn choices<T>(ui: &mut Ui, no: T, picture: Picture, yes: (&str, T), more: Vec<(String, T)>, calm: Duration) -> Option<T> {
     const HIGH: f32 = 34.0;
     let mut chosen = None;
     ui.add_space(4.0);
@@ -82,7 +83,7 @@ fn choices<T>(ui: &mut Ui, no: T, yes: (&str, T), more: Vec<(String, T)>, calm: 
     ui.horizontal(|ui| {
         row(ui, beside, &mut chosen);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let main = ui.add_enabled_ui(may, |ui| look::main_button(ui, Button::new(look::bold(yes.0)).min_size(egui::vec2(100.0, HIGH))));
+            let main = ui.add_enabled_ui(may, |ui| look::main_button(ui, Button::new((picture.in_button(), look::bold(yes.0))).min_size(egui::vec2(100.0, HIGH))));
             if main.inner.clicked() {
                 chosen = Some(yes.1);
             }
@@ -100,8 +101,12 @@ fn choices<T>(ui: &mut Ui, no: T, yes: (&str, T), more: Vec<(String, T)>, calm: 
 }
 
 /// The first line: which program wants what. The fields below tell the rest.
-fn head(ui: &mut Ui, e: &AccessEvent, wants: &str) {
-    ui.add(egui::Label::new(RichText::new(format!("{} wants to {wants}", texts::head(&e.app).name)).weak()).wrap());
+fn head(ui: &mut Ui, picture: Picture, e: &AccessEvent, wants: &str) {
+    ui.horizontal(|ui| {
+        look::app_picture(ui, &e.app);
+        picture.show(ui);
+        ui.add(egui::Label::new(RichText::new(format!("{} wants to {wants}", texts::head(&e.app).name)).weak()).wrap());
+    });
     ui.add_space(4.0);
 }
 
@@ -201,10 +206,32 @@ pub struct Ask {
     choices: Vec<(String, Answer)>,
     details: Details,
     clock: Clock,
+    /// `None`: the window for the name of a server can not be opened from here.
+    link: Option<Link>,
 }
 
 fn these(records: &[String]) -> &'static str {
     if records.len() == 1 { "this record" } else { "these records" }
+}
+
+/// For whom the answers beside "Allow once" hold: the buttons do not tell, and the owner took "always" for "for every program".
+fn kept_for(e: &AccessEvent, records: &[String], choices: &[(String, Answer)]) -> Option<String> {
+    let has = |wanted: Answer| choices.iter().any(|(_, answer)| *answer == wanted);
+    if !has(Answer::SecretForAnHour) {
+        return None;
+    }
+    let answers = if has(Answer::Always) { "\"Always\" and \"1 hour\" are" } else { "\"1 hour\" is" };
+    // what runs behind a shell can not be told apart
+    let app = if e.go_between { format!("what runs through {}", texts::head(&e.app).name) } else { texts::head(&e.app).name };
+    let what = match &e.signs {
+        Some(Signs::Login { user, host, name, .. }) if host.is_empty() && name.is_empty() => format!("for the user {user} on this server with this key"),
+        Some(Signs::Login { user, .. }) => format!("for the user {user} on {} with this key", texts::subject(e)),
+        Some(signs) => format!("for {} with this key", signs.what()),
+        None => format!("for {}", these(records)),
+    };
+    let company = choices.iter().find(|(_, answer)| *answer == Answer::CompanyForAnHour).and_then(|(text, _)| text.strip_suffix(" for 1 hour"));
+    let company = company.map(|all| format!(" \"{all}\" is also only for {app}, but for every record there.")).unwrap_or_default();
+    Some(format!("{answers} only for {app}, and only {what}.{company}"))
 }
 
 impl Ask {
@@ -225,7 +252,11 @@ impl Ask {
                 choices.push((format!("{one} for 1 hour"), Answer::CompanyForAnHour));
             }
         }
-        Ask { question: Some(question), choices, details: Details::default(), clock: Clock::new(seconds) }
+        Ask { question: Some(question), choices, details: Details::default(), clock: Clock::new(seconds), link: None }
+    }
+
+    pub fn linked(self, link: Link) -> Ask {
+        Ask { link: Some(link), ..self }
     }
 
     pub fn title(question: &ReadQuestion) -> String {
@@ -242,6 +273,10 @@ impl Window for Ask {
         self.question.as_ref().is_none_or(|q| q.reply.is_closed())
     }
 
+    fn server_named(&mut self, ids: &[String], name: &str) {
+        link::rename(self.question.as_mut().and_then(|q| q.event.signs.as_mut()), ids, name);
+    }
+
     fn show(&mut self, ui: &mut Ui) -> bool {
         look::let_copy(ui);
         let (calm, left) = self.clock.tick(ui, self.question.as_ref().map(|q| &q.waits));
@@ -256,34 +291,84 @@ impl Window for Ask {
                 look::hint(ui, about);
             }
         };
+        let site = |record: &str| question.sites.get(record);
+        let picture = match &e.signs {
+            None => Picture::Read,
+            Some(Signs::Login { .. }) => Picture::LogIn,
+            Some(Signs::File { .. }) => Picture::Sign,
+        };
         let mut note = None;
         if let Some(signs) = &e.signs {
             let asked = texts::asks_to_sign(signs);
-            head(ui, e, asked.wants);
+            head(ui, picture, e, asked.wants);
             field(ui, asked.name, |ui| {
                 big(ui, &asked.what);
+                if !asked.known_as.is_empty() {
+                    look::hint(ui, &asked.known_as);
+                }
                 if let Signs::Login { user, .. } = signs {
                     look::hint(ui, format!("as the user {user}"));
                 }
+                if let (Some(link), Some(server)) = (&self.link, ServerToName::of(Some(signs)))
+                    && server.name.is_empty()
+                    && ui.link(RichText::new("Give it a name...").small()).clicked()
+                {
+                    link.send(Msg::NameServer(server));
+                }
             });
-            field(ui, "Key", |ui| {
-                ui.label(&e.secret);
-                about(ui, &e.secret);
+            field(ui, "Key", |ui| match question.access.get(&e.secret) {
+                Some(access) => {
+                    ui.add(egui::Label::new(look::access(ui, access).family(look::bold_family())).wrap());
+                    look::hint(ui, &e.secret);
+                }
+                None => {
+                    ui.label(&e.secret);
+                    about(ui, &e.secret);
+                }
             });
             note = asked.note;
         } else if let [record] = &records[..] {
-            head(ui, e, "read a secret");
-            field(ui, "Secret", |ui| {
-                big(ui, record);
-                about(ui, record);
-            });
+            head(ui, picture, e, "read a secret");
+            // what the secret gives matters more than its name
+            let access = question.access.get(record);
+            if let Some(access) = access {
+                field(ui, "Access", |ui| _ = ui.add(egui::Label::new(look::access(ui, access).heading()).wrap()));
+            }
+            let secret = |ui: &mut Ui| {
+                field(ui, "Secret", |ui| {
+                    if access.is_some() {
+                        ui.label(record);
+                    } else {
+                        big(ui, record);
+                    }
+                    about(ui, record);
+                });
+            };
+            if access.is_none() {
+                secret(ui);
+            }
+            if let Some(site) = site(record) {
+                field(ui, "Site", |ui| _ = look::one_line(ui, texts::site(site)).on_hover_text(site));
+            }
+            if access.is_some() {
+                secret(ui);
+            }
         } else {
-            head(ui, e, &format!("read {} secrets", records.len()));
+            head(ui, picture, e, &format!("read {} secrets", records.len()));
             field(ui, "Secrets", |ui| {
                 // every name can be reached: the list scrolls when it is long
                 ScrollArea::vertical().max_height(130.0).auto_shrink([false, true]).show(ui, |ui| {
-                    for record in records {
+                    // what gives everything must not hide at the end
+                    let mut sorted: Vec<_> = records.iter().collect();
+                    sorted.sort_by_key(|record| !question.access.get(*record).is_some_and(|access| texts::is_full(access)));
+                    for record in sorted {
                         ui.label(look::bold(record));
+                        if let Some(access) = question.access.get(record) {
+                            ui.add(egui::Label::new(look::access(ui, access)).wrap());
+                        }
+                        if let Some(site) = site(record) {
+                            look::hint(ui, format!("for {}", texts::site(site)));
+                        }
                         about(ui, record);
                         ui.add_space(3.0);
                     }
@@ -320,7 +405,11 @@ impl Window for Ask {
         };
         self.details.show(ui, e, &[], &note);
         until(ui, left);
-        let chosen = choices(ui, Answer::Deny, ("Allow once", Answer::Once), self.choices.clone(), calm);
+        if let Some(text) = kept_for(e, records, &self.choices) {
+            ui.add_space(2.0);
+            look::hint(ui, text);
+        }
+        let chosen = choices(ui, Answer::Deny, picture, ("Allow once", Answer::Once), self.choices.clone(), calm);
         match chosen {
             None => true,
             Some(answer) => {
@@ -361,19 +450,18 @@ impl Window for AskChange {
             return false;
         }
         let lines = &question.lines;
-        head(ui, &question.event, &if lines.len() == 1 { "make a change".into() } else { format!("make {} changes", lines.len()) });
+        head(ui, Picture::Change, &question.event, &if lines.len() == 1 { "make a change".into() } else { format!("make {} changes", lines.len()) });
         field(ui, if lines.len() == 1 { "Change" } else { "Changes" }, |ui| {
             ScrollArea::vertical().max_height(230.0).auto_shrink([false, true]).show(ui, |ui| {
-                Grid::new("lines").num_columns(2).min_col_width(110.0).spacing([14.0, 6.0]).show(ui, |ui| {
-                    for line in lines {
-                        for text in [&line.action, &line.what] {
-                            let text = if line.weakens { look::bold(text).color(look::color(ui, Tone::Bad)) } else { RichText::new(text) };
-                            // not cut off: the owner has to see all of it
-                            ui.add(egui::Label::new(text).wrap());
-                        }
-                        ui.end_row();
-                    }
-                });
+                for line in lines {
+                    let bad = look::color(ui, Tone::Bad);
+                    let (action, what) = (RichText::new(&line.action), RichText::new(&line.what));
+                    let (action, what) = if line.weakens { (look::bold(&line.action).color(bad), look::bold(&line.what).color(bad)) } else { (action.small().weak(), what) };
+                    // not cut off: the owner has to see all of it
+                    ui.add(egui::Label::new(action).wrap());
+                    ui.add(egui::Label::new(what).wrap());
+                    ui.add_space(5.0);
+                }
             });
         });
         if lines.iter().any(|l| l.weakens) {
@@ -387,7 +475,7 @@ impl Window for AskChange {
         self.details.show(ui, &question.event, &[], "KeyKnock does exactly this, once. Values are not shown. Closing the window means no.");
         until(ui, left);
         let allow = if lines.len() == 1 { "Allow" } else { "Allow all" };
-        let chosen = choices(ui, false, (allow, true), vec![], calm);
+        let chosen = choices(ui, false, Picture::Change, (allow, true), vec![], calm);
         match chosen {
             None => true,
             Some(answer) => {
@@ -450,7 +538,7 @@ impl AskToken {
         }
         let q = &self.question;
         let (kind, name) = (q.wanted.kind, token_name(q.wanted.kind));
-        head(ui, &q.event, &if kind.is_pasted() { format!("save a new {name}") } else { format!("make a new {name}") });
+        head(ui, Picture::New, &q.event, &if kind.is_pasted() { format!("save a new {name}") } else { format!("make a new {name}") });
         who(ui, &q.event);
         why(ui, &q.event);
         // Enter in a field takes the focus away, and the next one would be for "Deny"
@@ -519,7 +607,7 @@ impl AskToken {
         }
         self.details.show(ui, &q.event, &tools, "Closing the window means no.");
         until(ui, left);
-        let chosen = choices(ui, false, (if kind.is_pasted() { "Save" } else { "Create" }, true), vec![], calm);
+        let chosen = choices(ui, false, Picture::New, (if kind.is_pasted() { "Save" } else { "Create" }, true), vec![], calm);
         match chosen {
             None => return true,
             Some(true) if record.is_none() => return true,

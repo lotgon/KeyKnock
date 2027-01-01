@@ -54,7 +54,17 @@ pub fn set_up(ctx: &egui::Context) {
 }
 
 pub fn bold(text: impl Into<String>) -> RichText {
-    RichText::new(text).family(FontFamily::Name(BOLD.into()))
+    RichText::new(text).family(bold_family())
+}
+
+pub fn bold_family() -> FontFamily {
+    FontFamily::Name(BOLD.into())
+}
+
+/// What a secret gives. Everything is in red.
+pub fn access(ui: &Ui, text: &str) -> RichText {
+    let shown = RichText::new(text);
+    if crate::texts::is_full(text) { shown.color(color(ui, Tone::Bad)) } else { shown }
 }
 
 /// Colours that can be read on the light and on the dark background.
@@ -139,6 +149,94 @@ pub fn key(ui: &mut Ui, meaning: &str) {
     response.on_hover_text(meaning);
 }
 
+/// What a question is about. Drawn, because the fonts have no such letters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Picture {
+    /// An eye.
+    Read,
+    /// A pencil.
+    Change,
+    /// An arrow through a door.
+    LogIn,
+    /// A signature on its line.
+    Sign,
+    /// A plus.
+    New,
+}
+
+impl Picture {
+    /// In the text of a button, in its colour.
+    pub fn in_button(self) -> egui::Atom<'static> {
+        egui::Atom::paint(egui::vec2(16.0, 16.0), move |ui, args| self.draw(ui, args.rect, args.fallback_text_color))
+    }
+
+    pub fn show(self, ui: &mut Ui) {
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
+        self.draw(ui, rect, ui.visuals().text_color());
+        let meaning = match self {
+            Picture::Read => "read",
+            Picture::Change => "change",
+            Picture::LogIn => "log in",
+            Picture::Sign => "sign",
+            Picture::New => "new",
+        };
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, meaning));
+    }
+
+    /// On a field of 16 x 16.
+    fn draw(self, ui: &Ui, rect: egui::Rect, color: Color32) {
+        use egui::epaint::{CubicBezierShape, QuadraticBezierShape};
+        let scale = rect.width() / 16.0;
+        let at = |(x, y): (f32, f32)| rect.min + egui::vec2(x, y) * scale;
+        let stroke = egui::Stroke::new(1.5 * scale, color);
+        let lines = |points: &[(f32, f32)]| _ = ui.painter().line(points.iter().copied().map(at).collect(), stroke);
+        match self {
+            Picture::Read => {
+                for lid in [1.5, 14.5] {
+                    ui.painter().add(QuadraticBezierShape::from_points_stroke([(1.0, 8.0), (8.0, lid), (15.0, 8.0)].map(at), false, Color32::TRANSPARENT, stroke));
+                }
+                ui.painter().circle_filled(at((8.0, 8.0)), 2.2 * scale, color);
+            }
+            Picture::Change => {
+                lines(&[(2.0, 14.0), (3.0, 10.2), (10.9, 2.3), (13.7, 5.1), (5.8, 13.0), (2.0, 14.0)]);
+                lines(&[(8.8, 4.4), (11.6, 7.2)]);
+            }
+            Picture::LogIn => {
+                lines(&[(8.5, 2.0), (14.0, 2.0), (14.0, 14.0), (8.5, 14.0)]);
+                lines(&[(1.5, 8.0), (10.0, 8.0)]);
+                lines(&[(7.0, 5.0), (10.0, 8.0), (7.0, 11.0)]);
+            }
+            Picture::Sign => {
+                for part in [[(1.5, 10.5), (5.0, -1.0), (9.0, 1.0), (6.0, 9.0)], [(6.0, 9.0), (5.0, 12.5), (9.0, 4.5), (9.8, 7.5)], [(9.8, 7.5), (10.4, 10.0), (12.5, 9.0), (14.5, 7.0)]] {
+                    ui.painter().add(CubicBezierShape::from_points_stroke(part.map(at), false, Color32::TRANSPARENT, stroke));
+                }
+                lines(&[(1.5, 14.0), (14.5, 14.0)]);
+            }
+            Picture::New => {
+                lines(&[(8.0, 2.5), (8.0, 13.5)]);
+                lines(&[(2.5, 8.0), (13.5, 8.0)]);
+            }
+        }
+    }
+}
+
+/// The picture of a program, where one is known. `false`: none.
+pub fn app_picture(ui: &mut Ui, app: &str) -> bool {
+    let id = egui::Id::unique(("the picture of a program", app));
+    let known = ui.data(|d| d.get_temp::<egui::TextureHandle>(id));
+    let texture = known.or_else(|| {
+        let icon = keyknock_core::app_icon(app)?;
+        let image = egui::ColorImage::from_rgba_unmultiplied([icon.side, icon.side], &icon.rgba);
+        let texture = ui.ctx().load_texture("program", image, egui::TextureOptions::LINEAR);
+        ui.data_mut(|d| d.insert_temp(id, texture.clone()));
+        Some(texture)
+    });
+    let Some(texture) = texture else { return false };
+    let picture = ui.add(egui::Image::new((texture.id(), egui::vec2(32.0, 32.0))));
+    picture.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "the program"));
+    true
+}
+
 /// A name in front of a text field. `true`: Enter was pressed in it.
 pub fn field(ui: &mut Ui, name: &str, text: &mut String, width: f32) -> (Response, bool) {
     any_field(ui, name, TextEdit::singleline(text), width)
@@ -160,11 +258,26 @@ pub fn hidden_field(ui: &mut Ui, name: &str, text: &mut String, width: f32) -> (
 }
 
 fn any_field(ui: &mut Ui, name: &str, edit: TextEdit, width: f32) -> (Response, bool) {
-    let label = ui.allocate_ui_with_layout(egui::vec2(110.0, 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+    let label = name_of_field(ui, name);
+    finish(ui, label, edit, width)
+}
+
+/// A name in front of a list to choose from.
+pub fn list(ui: &mut Ui, name: &str, chosen: &str, width: f32, entries: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        let label = name_of_field(ui, name);
+        let list = egui::ComboBox::from_id_salt(name).width(width).selected_text(chosen).show_ui(ui, entries);
+        list.response.labelled_by(label.id);
+    });
+}
+
+fn name_of_field(ui: &mut Ui, name: &str) -> Response {
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    ui.allocate_ui_with_layout(egui::vec2(110.0, 30.0), layout, |ui| {
         ui.set_min_width(110.0);
         ui.label(name)
-    });
-    finish(ui, label.inner, edit, width)
+    })
+    .inner
 }
 
 fn finish(ui: &mut Ui, label: Response, edit: TextEdit, width: f32) -> (Response, bool) {

@@ -174,7 +174,7 @@ impl Reported {
             let is_about = area == "metadata";
             // the form of the OpenBao page sends all settings, whatever was changed there
             let only = |of: &Value, name| of.as_object().is_some_and(|of| of.len() == 1 && of.contains_key(name));
-            let describes = only(&request["data"], "custom_metadata") && only(&request["data"]["custom_metadata"], "description");
+            let notes = |name| only(&request["data"], "custom_metadata") && only(&request["data"]["custom_metadata"], name);
             let names_only = matches!(operation, "list" | "help") || area != "data" && operation == "read";
             let response = &audit["response"];
             let kind = match operation {
@@ -189,7 +189,9 @@ impl Reported {
             };
             // the value stays when only these change
             let what = match kind {
-                AccessKind::Write if is_about && describes => format!("{record} (description)"),
+                AccessKind::Write if is_about && notes("description") => format!("{record} (description)"),
+                AccessKind::Write if is_about && notes("site") => format!("{record} (site)"),
+                AccessKind::Write if is_about && notes("access") => format!("{record} (access)"),
                 AccessKind::Write if is_about => format!("{record} (metadata)"),
                 _ => record,
             };

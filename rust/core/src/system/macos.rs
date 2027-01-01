@@ -59,3 +59,8 @@ pub fn process(pid: u32) -> Option<Process> {
 pub fn identity(path: &Path) -> String {
     path.display().to_string()
 }
+
+/// Nothing here proves who made a program, see the one for Windows.
+pub fn app_icon(_: &str) -> Option<std::sync::Arc<super::AppIcon>> {
+    None
+}

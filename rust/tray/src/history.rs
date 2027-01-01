@@ -12,7 +12,7 @@ const COLUMNS: [(&str, f32); 9] = [
     ("Time", 140.0),
     ("Account", 80.0),
     ("What", 180.0),
-    ("Record", 200.0),
+    ("Record or server", 200.0),
     ("Program", 200.0),
     ("Started", 180.0),
     ("It says", 90.0),
