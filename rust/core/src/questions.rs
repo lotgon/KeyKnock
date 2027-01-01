@@ -144,13 +144,17 @@ impl Host {
 
     /// The name belongs to the key of the server, which the server proves at every login: the files of ssh, where every program can
     /// write, can not give it to another one. An empty name takes it away.
-    pub(crate) async fn write_server_name(&self, e: &AccessEvent, id: &str, name: &str) -> Result<()> {
+    /// `before`: the name there was when the owner decided.
+    pub(crate) async fn write_server_name(&self, e: &AccessEvent, id: &str, name: &str, before: &str) -> Result<()> {
         let mut saved = self.saved.lock().await;
         if !self.may_remember() {
             return Err(crate::Error::State("this store does not let KeyKnock keep names".into()));
         }
         self.reload_permissions(&mut saved).await?; // the whole record is written
         let mut names = self.ssh_server_names();
+        if names.get(id).map_or("", String::as_str) != before {
+            return Err(crate::Error::State("somebody changed the name of this server meanwhile, so it was not written".into()));
+        }
         if name.is_empty() {
             names.remove(id);
         } else {

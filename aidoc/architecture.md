@@ -34,7 +34,7 @@ and OpenBao refuses a request when no audit device accepted the record. So:
 Details that matter (`host.rs`):
 
 - `bao.exe` is started again when it ends, and also when it hangs: every 5 seconds KeyKnock asks `sys/seal-status`, and after three times
-  10 seconds without an answer it ends the process (about 35 seconds). That path is not audited, so a question that waits for the owner does not
+  10 seconds without an answer it ends the process (about 35 seconds). Once a minute it also tries a login of an account that does not exist (`hang.rs`): for that OpenBao has to look into its database, and there was a hang in which only that got no answer. The names begin with a random text of this run, and the history leaves them out. That path is not audited, so a question that waits for the owner does not
   look like a hang. Not during the setup or a restore, which block OpenBao for a while.
 - **A password goes only to KeyKnock's own OpenBao.** While `bao.exe` is down, any program can take its port. So before every login KeyKnock checks that the
   process it started, and no other one, listens at 127.0.0.1 with this port (`BaoServer::check`; somebody at 0.0.0.0 does not matter, the system prefers the exact address). `kk` has no login: it goes through the door, see [rust.md](rust.md).
@@ -160,7 +160,7 @@ written, by hand: list, sign, and the extension `session-bind@openssh.com`.
 - **The owner's name for a server** (0.3.17): `ssh_server_names` in the record of the permissions, by the fingerprint of the host key, up to 40 letters. That record, because
   KeyKnock's own account may write it in every store already. It is not taken from `known_hosts` or `~/.ssh/config`: every program can write there, so there a foreign server could
   get the name of a trusted one. Set in `name_window.rs` (from the question, the details and the SSH keys window; nobody is asked), or with `kk ssh name` after the owner's yes. `kk`
-  finds a server by a name only among the logins that the owner has allowed (`Host::servers_seen`), and a name that another server has already is a red line in that question.
+  finds a server by a name only among the logins that the owner has allowed (`Host::servers_seen`), and a name that another server has already, or one that looks the same (`setup::as_it_looks`), is a red line in that question. In the window of the owner such a name needs a second press on Save: it can be the same server with a new key.
   A server with several host keys gets the name for each one that has been seen. `Signs::Login` carries the name, so the history keeps the one of that time; the SSH keys window and the
   permissions show the one of now. An older KeyKnock loses the names when it writes a permission.
 - **Words for a key**: the access of its record (`kk access`, `kk ssh add --access`). In the question and in the SSH keys window it stands before the name of the record.
@@ -313,6 +313,7 @@ A copy with `unins000.exe` beside it is an installed one: it starts with Windows
 | `bao_server.rs`, `bao_client.rs` | writes `openbao.hcl`, runs `bao.exe`; the HTTP client for our own OpenBao |
 | `host.rs` | starts everything, the audit hook, watches OpenBao; the trait `Ui`, through which the core asks the owner |
 | `door.rs` | what `kk` can ask for: read, check, list, change, new token, backup |
+| `hang.rs` | notices that OpenBao hangs |
 | `gate.rs` | which requests pass, which are reads of values, and that everything else is for the owner only |
 | `caller.rs` | the process, its parents, and which of them is the program that asks |
 | `questions.rs`, `permission.rs` | questions about reads, what they were answered, lasting permissions in OpenBao |

@@ -154,7 +154,8 @@ impl Reported {
         let request = &audit["request"];
         let (path, operation) = (text(&request["path"]), text(&request["operation"]));
         let error = text(&audit["error"]);
-        let failed = !error.is_empty();
+        // a wrong password, a policy that can not be read: OpenBao says such a mistake in its answer, as a hash, and not as an error
+        let failed = !error.is_empty() || audit["response"]["data"]["error"].is_string();
         // a mistake of OpenBao or of the request is no refusal
         let failure = if ["permission denied", "invalid token", "bad token"].iter().any(|no| error.contains(no)) { AccessKind::Refused } else { AccessKind::Failed };
         let who = account(text(&audit["auth"]["display_name"]));
