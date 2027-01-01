@@ -419,6 +419,7 @@ impl Host {
             return Ok(());
         }
         let (mut lasting, names) = self.tray(|bao| async move { Ok((setup::read_permissions(&bao).await?, setup::read_server_names(&bao).await?)) }).await?;
+        lasting.iter_mut().filter_map(|p| p.signs.as_mut()).for_each(|signs| signs.call(&names));
         *self.questions.server_names.lock().unwrap() = names.clone();
         let count = lasting.len();
         lasting.retain(|p| !saved.taken_back.iter().any(|t| t.is_same(p)));

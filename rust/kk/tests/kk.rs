@@ -773,6 +773,11 @@ async fn an_ssh_key_is_stored_and_ssh_is_led_to_keyknock() {
     has(&kk.run(&["ssh", "name", "192.0.2.7=The web shop"]).await, 0, &["nothing to do"]);
     has(&kk.run(&["ssh", "name", "db.example.com=the WEB shop"]).await, 0, &["noted"]);
     assert_eq!([r#"!ANOTHER server is called "the WEB shop" too: db.example.com, SHA256:other"#], *store.owner.change_question());
+    // a key that nobody has logged in to says nothing to the owner
+    has(&kk.run(&["ssh", "name", "SHA256:three=The office"]).await, 2, &["nobody has logged in to a server SHA256:three"]);
+    for id in ["SHA256:three", "SHA256:four", "SHA256:five"] {
+        login(id, "");
+    }
     // also when both come at once, and when it is the address of another one
     has(&kk.run(&["ssh", "name", "SHA256:three=The office", "SHA256:four=The office", "SHA256:five=DB.example.com"]).await, 0, &["noted"]);
     assert_eq!([r#"!ANOTHER server is called "The office" too: SHA256:four"#, r#"!ANOTHER server is called "DB.example.com" too: SHA256:five"#, r#"call this server "The office": SHA256:three"#], *store.owner.change_question());

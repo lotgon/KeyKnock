@@ -119,7 +119,10 @@ fn keys(records: &[RecordInfo], signed: Vec<Signed>, places: &[Place], public: i
         };
         let call = |server: &mut SshServer| {
             if !own_name.is_empty() && server.name != *own_name {
-                server.known_as = std::mem::replace(&mut server.name, own_name.clone());
+                let before = std::mem::replace(&mut server.name, own_name.clone());
+                if server.known_as.is_empty() {
+                    server.known_as = before; // not the name of another key of it
+                }
             }
         };
         let known: Vec<_> = places.iter().filter(|p| p.is(user, host)).map(|p| (p.names.join(", "), p.login())).collect();

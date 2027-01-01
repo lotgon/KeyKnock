@@ -388,7 +388,10 @@ pub async fn write_permissions(bao: &BaoClient, all: &[Permission], server_names
     });
     let ssh = ssh.into_iter().map(|p| {
         let mut entry = entry(p);
-        entry["signs"] = json!(p.signs);
+        // the name of the server has its own place, here it would be the old one after a change
+        let mut signs = p.signs.clone();
+        signs.iter_mut().for_each(|signs| signs.call(&BTreeMap::new()));
+        entry["signs"] = json!(signs);
         entry
     });
     let data = json!({ "permissions": here.into_iter().map(entry).collect::<Vec<_>>(), ON_SERVERS: there.collect::<Vec<_>>(), SSH: ssh.collect::<Vec<_>>(), SERVER_NAMES: server_names });

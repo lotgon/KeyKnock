@@ -164,6 +164,8 @@ async fn ssh_logs_in_with_a_key_that_no_program_gets() {
     assert!(ssh.sign(&data, public).await.is_some());
     assert_eq!(named, host.history.last(1).unwrap()[0].what());
     assert!(host.name_server(&[fingerprint(&web)], &"x".repeat(41)).await.is_err());
+    let saved = store.page(&host).await.get("keyknock/data/permissions").await.unwrap()["data"]["data"].to_string();
+    assert_eq!(1, saved.matches("The web shop").count(), "only in the place of the names: {saved}");
 
     // always is for this user and this server, and not for reading
     owner.say(Answer::Deny);

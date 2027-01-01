@@ -241,7 +241,7 @@ impl Host {
     pub async fn name_server(&self, ids: &[String], name: &str) -> Result<()> {
         // the owner sits before this window, and another question may wait for hours
         let _changing = tokio::time::timeout(Duration::from_secs(3), self.changing.lock()).await.map_err(|_| Error::State("Another change waits for your answer in a window of KeyKnock. Answer it first, then save this one.".into()))?;
-        let steps = self.plan_server_names(ids.iter().map(|id| Ok((id.clone(), setup::check_server_name(name)?))).collect::<Result<_>>()?)?;
+        let steps = self.plan_server_names(ids.iter().map(|id| Ok((id.clone(), setup::check_server_name(name)?))).collect::<Result<_>>()?, true)?;
         if steps.is_empty() {
             return Ok(());
         }
@@ -479,7 +479,7 @@ impl Host {
         for (record, note, text, only_new) in notes {
             steps.extend(self.plan_note(record, note, text, only_new, &made).await?);
         }
-        steps.extend(self.plan_server_names(servers)?);
+        steps.extend(self.plan_server_names(servers, false)?);
         steps.extend(self.plan_rules(rules).await?);
         for (name, read) in clients {
             steps.push(self.plan_client(name, read).await?);
@@ -513,17 +513,19 @@ impl Host {
         Ok(Some(Step { lines, paths: vec![format!("secrets/metadata/{record}")], name: record.clone(), act: Act::Note { record, note, text, before, only_new } }))
     }
 
-    fn plan_server_names(&self, wanted: Vec<(String, String)>) -> Result<Vec<Step>> {
+    /// `by_owner`: in a window of KeyKnock, where the server of an open question has no login yet.
+    fn plan_server_names(&self, wanted: Vec<(String, String)>, by_owner: bool) -> Result<Vec<Step>> {
         if wanted.is_empty() {
             return Ok(vec![]);
         }
         let (names, seen) = (self.ssh_server_names(), self.servers_seen()?);
         let mut steps: Vec<Step> = vec![];
         for (server, name) in wanted {
+            // only where somebody has logged in with the owner's yes: a name in the files of ssh can be anybody's, and a key says nothing to him
             let mut ids: Vec<_> = if server.starts_with("SHA256:") {
-                vec![server.clone()]
+                let is_known = by_owner || names.contains_key(&server) || seen.iter().any(|(id, _)| *id == server);
+                if is_known { vec![server.clone()] } else { vec![] }
             } else {
-                // only where somebody has logged in with the owner's yes: a name in the files of ssh can be anybody's
                 let is_it = |(id, hosts): &&(String, String)| hosts.split(", ").chain(names.get(id).map(String::as_str)).any(|known| known.eq_ignore_ascii_case(&server));
                 seen.iter().filter(is_it).map(|(id, _)| id.clone()).collect()
             };
