@@ -617,6 +617,17 @@ async fn changes_go_through_the_owner() {
         has(&kk.show("KK_C", &["--file", "team.env"]).await, 7, &["SHOWN KK_C=***"]);
         has(&kk.with(&[("KK_C", "fake-c")], &["set", "--from-env", "KK_C", "--file", "team.env"]).await, 0, &["left out what the file says about it: team.env, above KK_C", "stored many/two#value"]);
     }
+    // nor the words about the other records, also with two new ones at once
+    let two = "# about: old one: API_PASSWORD=fake-old\nKK_G=kk:many/seven\n# access: Read the wiki\nKK_H=kk:many/eight\n";
+    kk.file("team.env", two);
+    owner.changes.lock().unwrap().clear();
+    has(&kk.with(&[("KK_G", "fake-g"), ("KK_H", "fake-h")], &["set", "--from-env", "KK_G,KK_H", "--file", "team.env"]).await, 0, &["left out what the file says about it: team.env, above KK_G", "stored many/eight#value"]);
+    assert_eq!(vec!["new record: many/seven#value", "new record: many/eight#value", "access of many/eight: Read the wiki"], owner.change_question());
+    kk.file("team.env", &two.replace("the wiki", "and write the wiki"));
+    has(&kk.run(&["vars", "--file", "team.env"]).await, 0, &["team.env, above KK_G: ", "says something new about many/eight."]);
+    has(&kk.show("KK_H", &["--file", "team.env"]).await, 7, &["SHOWN KK_H=***", "says something new about many/eight."]);
+    kk.file("keyknock.env", "# site: main office\nKK_G=kk:many/nine\n");
+    has(&kk.with(&[("KK_G", "fake-g")], &["set", "many/nine", "--from-env", "KK_G"]).await, 0, &["left out what the file says about it: keyknock.env, above KK_G", "stored many/nine#value"]);
     kk.file("team.env", "KK_A=kk:many/one\n# about: First\nKK_A=kk:many/one\n# about: Second, again\nKK_C=kk:many/two\n# about: First\nKK_E=kk:many/one#user\n");
     has(&kk.run(&["describe", "--file", "team.env"]).await, 0, &["described many/one, many/two\n"]);
     owner.changes.lock().unwrap().clear();

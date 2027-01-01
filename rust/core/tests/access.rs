@@ -40,6 +40,9 @@ fn kinds() {
         ("keyknock/data/ask", "create", json!({}), "", Write),
         ("keyknock/data/ask", "read", json!({}), "permission denied", Refused),
         ("auth/userpass/login/owner", "update", json!({}), "invalid username or password", LoginFailed),
+        ("auth/userpass/login/owner", "update", json!({ "data": { "error": "hmac-sha256:made-up" } }), "", LoginFailed),
+        ("sys/policies/acl/x", "update", json!({ "data": { "error": "hmac-sha256:made-up" } }), "", Failed),
+        ("secrets/data/a/b", "read", json!({ "data": { "data": { "error": "hmac-sha256:a field of this name" } } }), "", Read),
     ] {
         assert_eq!(Some(kind), shown(path, operation, "userpass-proj", error, response).map(|e| e.kind), "{operation} {path}");
     }

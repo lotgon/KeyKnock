@@ -370,6 +370,19 @@ pub(crate) fn check_server_name(name: &str) -> Result<String> {
     }
 }
 
+/// Two names that look the same to a person give the same: small and big letters, signs between them, and the Cyrillic and Greek letters
+/// and the digits that are drawn like Latin ones.
+pub(crate) fn as_it_looks(name: &str) -> String {
+    let latin = |c| match c {
+        'а' | 'α' => 'a', 'в' | 'β' => 'b', 'с' | 'ϲ' => 'c', 'ԁ' => 'd', 'е' | 'ё' | 'ε' => 'e', 'н' => 'h', 'і' | 'ї' | 'ι' | 'l' | '1' | '|' => 'i', 'ј' => 'j',
+        'к' | 'κ' => 'k', 'м' => 'm', 'о' | 'ο' | '0' => 'o', 'р' | 'ρ' => 'p', 'ѕ' => 's', 'т' | 'τ' => 't', 'υ' | 'у' | 'γ' => 'y', 'ν' => 'v', 'х' | 'χ' => 'x',
+        c => c,
+    };
+    let name = name.to_lowercase();
+    let looks: String = name.chars().map(latin).filter(|c| c.is_alphanumeric()).collect();
+    if looks.is_empty() { name } else { looks }
+}
+
 pub async fn read_server_names(bao: &BaoClient) -> Result<BTreeMap<String, String>> {
     let saved = own_record(bao, PERMISSIONS_PATH).await?;
     let names = saved[SERVER_NAMES].as_object().into_iter().flatten();
