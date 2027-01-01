@@ -155,6 +155,18 @@ async fn ssh_logs_in_with_a_key_that_no_program_gets() {
     assert_eq!((AccessKind::Read, of_deploy.clone(), true), (line.kind, line.what(), line.asked));
     assert_eq!([of_deploy], *host.permissions().iter().map(Permission::what).collect::<Vec<_>>());
 
+    // the owner's own name for this server: in the questions, the history and the permissions, without a question to the owner
+    let named = "The web shop (user deploy), key acme/web-ssh";
+    host.name_server(&[fingerprint(&web)], " The web\nshop ").await.unwrap();
+    owner.no_question();
+    assert_eq!([(AccessKind::Write, "keyknock/names of servers")], host.history.last(1).unwrap().iter().map(|e| (e.kind, &*e.secret)).collect::<Vec<_>>()[..]);
+    assert_eq!([named], *host.permissions().iter().map(Permission::what).collect::<Vec<_>>());
+    assert!(ssh.sign(&data, public).await.is_some());
+    assert_eq!(named, host.history.last(1).unwrap()[0].what());
+    assert!(host.name_server(&[fingerprint(&web)], &"x".repeat(41)).await.is_err());
+    let saved = store.page(&host).await.get("keyknock/data/permissions").await.unwrap()["data"]["data"].to_string();
+    assert_eq!(1, saved.matches("The web shop").count(), "only in the place of the names: {saved}");
+
     // always is for this user and this server, and not for reading
     owner.say(Answer::Deny);
     assert!(ssh.sign(&data, public).await.is_some());
@@ -241,9 +253,14 @@ async fn ssh_logs_in_with_a_key_that_no_program_gets() {
     ssh.bind("one", &web, false).await;
     assert!(ssh.sign(&data, public).await.is_some());
     owner.no_question();
+    // the name too, and it stays when the permissions are written
+    assert_eq!(named, host.permissions()[0].what());
     host.take_back(&host.permissions()[0]).await.unwrap();
     assert!(ssh.sign(&data, public).await.is_none());
-    owner.question();
+    assert_eq!([named], *owner.question().records);
+    host.reload_rules().await.unwrap();
+    assert!(ssh.sign(&data, public).await.is_none());
+    assert_eq!([named], *owner.question().records);
 
     // SHA-1: nobody is asked, and no line says that it was signed
     let old = PrivateKey::random(&mut OsRng, Algorithm::Rsa { hash: None }).unwrap();

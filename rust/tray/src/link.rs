@@ -2,7 +2,7 @@
 
 use crate::texts;
 use eframe::egui::{Context, Ui, ViewportId};
-use keyknock_core::{AccessEvent, ChangeQuestion, Error, Host, ReadQuestion, Result, TokenQuestion, log};
+use keyknock_core::{AccessEvent, ChangeQuestion, Error, Host, ReadQuestion, Result, Signs, TokenQuestion, log};
 use std::sync::{Arc, mpsc};
 use tokio::runtime::Handle;
 
@@ -24,12 +24,44 @@ pub enum Msg {
     SshUses(Box<AccessEvent>),
     /// All about one line of the history, and how often it came.
     Details(Box<AccessEvent>, u32),
-    /// The owner wants to change the names of a server.
-    EditKnownHosts,
+    /// The owner wants to give a server of SSH logins a name.
+    NameServer(ServerToName),
+    /// Servers with these keys are called so now.
+    ServerNamed(Vec<String>, String),
     /// The next read like this one asks again.
     TakeBack(Box<AccessEvent>),
     /// OpenBao has ended, KeyKnock may end too.
     Stopped,
+}
+
+/// A server of SSH logins.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerToName {
+    /// Its keys, "SHA256:...".
+    pub ids: Vec<String>,
+    /// What the owner calls it now, or empty.
+    pub name: String,
+    /// Its names in the files of ssh, or empty.
+    pub known_as: String,
+}
+
+impl ServerToName {
+    /// `None`: no login, or the program did not tell the server.
+    pub fn of(signs: Option<&Signs>) -> Option<ServerToName> {
+        match signs? {
+            Signs::Login { host_key, host, name, .. } if !host_key.is_empty() => Some(ServerToName { ids: vec![host_key.clone()], name: name.clone(), known_as: host.clone() }),
+            _ => None,
+        }
+    }
+}
+
+/// An open window goes on with the new name.
+pub fn rename(signs: Option<&mut Signs>, ids: &[String], new: &str) {
+    if let Some(Signs::Login { host_key, name, .. }) = signs
+        && ids.contains(host_key)
+    {
+        *name = new.into();
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

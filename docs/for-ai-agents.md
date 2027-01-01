@@ -130,6 +130,8 @@ ever seeing them.
   the user paste a token into the chat.
 - `ssh`, `git` and `scp` may log in with a key that lies in KeyKnock: the owner is asked for a login, and a server waits about two minutes for it. After "Permission denied"
   or "agent refused operation" tell the user that a KeyKnock window may have waited; do not repeat it at once and do not look for other keys. `kk ssh list` shows the names.
+  The user reads your questions better with their own words: `kk access <record>="Servers of the web shop"` for a key, and `kk ssh name web.example.com="The web shop"` for a
+  server where somebody has logged in through KeyKnock. Ask the user how they call it.
 - `kk:acme/jira` is in the place this user has chosen, usually this computer; `kk:work@acme/jira` is on the server `work`. When
   kk says that a record is in another place, ask the user which one is meant; do not change `keyknock.env` on your own.
 - When kk says a variable is missing, that the owner denied it or did not answer, or that the account

@@ -74,12 +74,15 @@ Records (every change waits for the owner's click in a KeyKnock window; --why "<
 
 SSH keys: ssh, git, scp and sftp log in with a key that lies in KeyKnock, and no program gets it. KeyKnock is an SSH agent: it signs the
 login itself, after the owner's rules, and the question shows the user and the server.
-  kk ssh add <file of a private key> --to <company/service> [--about "<text>"] [--why "<text>"]
+  kk ssh add <file of a private key> --to <company/service> [--access "<text>"] [--about "<text>"] [--why "<text>"]
          Stores the key, also one with a passphrase (typed hidden). The file stays: the owner deletes it when a login has worked without it.
-         Its .pub file has to stay, ssh finds the key by it.
+         Its .pub file has to stay, ssh finds the key by it. --access: what the owner reads for the key, "Servers of the web shop"; see 'kk access'.
   kk ssh config                         Leads ssh to KeyKnock, with lines at the beginning of ~/.ssh/config. Once is enough.
          Keys that are only in the agent ssh asked before (ssh-agent of Windows, SSH_AUTH_SOCK) work on, without a question here.
   kk ssh list                           The keys with their public parts.
+  kk ssh name <server>="<name>" [<server>="<name>"...]
+         What the owner calls a server: web.example.com="The web shop". Shown in the questions and the history instead of the address. <server>: a name or an
+         address that it had at a login through KeyKnock, or its key, SHA256:... The name belongs to that key. Up to 40 letters, an empty one removes it.
 
 Settings of KeyKnock (every change waits for the owner's click too; --why "<text>" is shown there):
   kk settings                           Where the audit log and the backups go, and whether they get there.
@@ -216,7 +219,7 @@ async fn command(mut args: Vec<OsString>) -> Result<i32> {
         "access" => access(options(&["--why", "--as"])?).await,
         "describe" => describe(options(&["--file", "--why", "--as"])?).await,
         "list" => list(options(&["--as"])?).await,
-        "ssh" => ssh_keys(options(&["--to", "--file", "--about", "--why", "--as"])?).await,
+        "ssh" => ssh_keys(options(&["--to", "--file", "--about", "--access", "--why", "--as"])?).await,
         "ask" => ask(options(&["--why", "--as"])?).await,
         "client" => client(options(&["--read", "--why", "--as"])?).await,
         "setup" => first_setup(options(&["--bao", "--port"])?).await,
@@ -815,6 +818,9 @@ async fn ssh_keys(o: Options) -> Result<i32> {
             if let Some(about) = o.get("--about") {
                 changes.push(Change::Describe { record: record.clone(), text: about.into(), only_new: false });
             }
+            if let Some(access) = o.get("--access") {
+                changes.push(Change::Access { record: record.clone(), access: access.into() });
+            }
             change(&o, "kk ssh add", &changes).await?;
             say(format!("stored {record}\nThe file {file} is still there. Delete it when a login has worked without it, and keep the .pub file: ssh finds the key by it.\nIf an ssh-agent has this key too, take it out there: every program can use it there without a question.  ssh-add -d \"{file}.pub\""));
         }
@@ -826,7 +832,18 @@ async fn ssh_keys(o: Options) -> Result<i32> {
             }
             for key in keys {
                 say(format!("  {here}{}   {}\n      {} {}", key.name, ssh::fingerprint(&key.ssh_key), key.ssh_key, key.name));
+                if !key.access.is_empty() {
+                    say(format!("      access: {}", key.access));
+                }
             }
+        }
+        (["name", servers @ ..], None) if !servers.is_empty() => {
+            let one = |text: &&str| {
+                let (server, name) = text.split_once('=').ok_or_else(|| usage("usage: kk ssh name <server>=\"<name>\" [<server>=\"<name>\"...]"))?;
+                Ok(Change::ServerName { server: server.into(), name: name.into() })
+            };
+            let done = change(&o, "kk ssh name", &servers.iter().map(one).collect::<Result<Vec<_>>>()?).await?;
+            say(if done.is_empty() { "nothing to do: the servers are called so already".into() } else { format!("noted {}", done.join(", ")) });
         }
         (["config"], None) => {
             let usual = || std::env::home_dir().map(|home| home.join(".ssh").join("config"));
@@ -851,7 +868,7 @@ async fn ssh_keys(o: Options) -> Result<i32> {
                 None => "ssh asks no other agent now: a key that is only in another one has to be stored in KeyKnock too.".into(),
             });
         }
-        _ => return Err(usage("usage: kk ssh add <file of a private key> --to <company/service> [--about \"<text>\"] | kk ssh config [--file <~/.ssh/config>] | kk ssh list")),
+        _ => return Err(usage("usage: kk ssh add <file of a private key> --to <company/service> [--access \"<text>\"] [--about \"<text>\"] | kk ssh config [--file <~/.ssh/config>] | kk ssh list | kk ssh name <server>=\"<name>\"")),
     }
     Ok(0)
 }

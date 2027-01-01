@@ -69,6 +69,7 @@ Do not reopen these without a new fact. When a decision changes, edit the line a
 | `kk ssh config` writes `~/.ssh/config` itself, without a question window | Owner, 2026-12-28: he and any of his programs can edit that file anyway, so the window protected nothing, and it was hard to understand. What protects a key is the question at the login. 0.3.0 and 0.3.1 still ask |
 | SSH keys and secrets have windows of their own; both stay in the same OpenBao mount | Owner, 2026-12-28: they are different things, shown differently, and more will differ. A program gets a secret, but never a key. Storing them apart can come when there is a reason |
 | A question is shown as named fields: what, who, why | Owner, 2026-12-28: in sentences it was hard to see who asks, for what and where. What the program says itself is marked as that |
+| SSH keys and servers have names for people, kept in KeyKnock and not in the files of ssh | Owner, 2027-01-01: the name has to be one that a person understands, and it belongs into KeyKnock like everything else. It hangs on the host key, which a server proves, so no program can give it to another server |
 
 ## Changed on 2026-12-21 (done in issue 12)
 

@@ -31,6 +31,8 @@ pub enum Change {
     Site { record: String, site: String, only_new: bool },
     /// What a program can do with its secret, in a few words. An empty text removes it.
     Access { record: String, access: String },
+    /// What KeyKnock calls a server of SSH logins. `server`: its key ("SHA256:..."), or a name it had at a login through KeyKnock. An empty name removes it.
+    ServerName { server: String, name: String },
     AskAdd(String),
     AskRemove(String),
     ClientSet { name: String, read: Vec<String> },
@@ -61,6 +63,7 @@ impl fmt::Debug for Change {
             Change::Describe { record, .. } => write!(f, "Describe {record}"),
             Change::Site { record, .. } => write!(f, "Site {record}"),
             Change::Access { record, .. } => write!(f, "Access {record}"),
+            Change::ServerName { server, .. } => write!(f, "ServerName {server}"),
             Change::AskAdd(pattern) => write!(f, "AskAdd {pattern}"),
             Change::AskRemove(pattern) => write!(f, "AskRemove {pattern}"),
             Change::ClientSet { name, .. } => write!(f, "ClientSet {name}"),
@@ -124,6 +127,8 @@ enum Act {
     Fields { record: String, fields: BTreeMap<String, Zeroizing<String>>, known: Option<Vec<String>>, ssh_key: Option<String> },
     /// `before`: the text there was when the owner was asked.
     Note { record: String, note: Note, text: String, before: String, only_new: bool },
+    /// `before`: the name there was when the owner was asked.
+    ServerName { id: String, name: String, before: String },
     /// `true`: add. Not the whole list: the owner may change it on the OpenBao page while the question is open.
     Rules(Vec<(bool, String)>),
     SetClient { name: String, read: Vec<String> },
@@ -232,6 +237,17 @@ impl Host {
         Ok(secret)
     }
 
+    /// The owner calls servers with these keys so, in a window of KeyKnock: nobody is asked.
+    pub async fn name_server(&self, ids: &[String], name: &str) -> Result<()> {
+        // the owner sits before this window, and another question may wait for hours
+        let _changing = tokio::time::timeout(Duration::from_secs(3), self.changing.lock()).await.map_err(|_| Error::State("Another change waits for your answer in a window of KeyKnock. Answer it first, then save this one.".into()))?;
+        let steps = self.plan_server_names(ids.iter().map(|id| Ok((id.clone(), setup::check_server_name(name)?))).collect::<Result<_>>()?, true)?;
+        if steps.is_empty() {
+            return Ok(());
+        }
+        self.carry(&own_change(""), steps).await.map(drop)
+    }
+
     /// Notes the site of a record on this computer when none is noted. Nobody is asked: the owner has just used the two together
     /// in KeyKnock's own window.
     /// Only a help, so it does not wait while the owner is asked about another change.
@@ -253,7 +269,7 @@ impl Host {
         let (bao, run) = self.begin_own(e, paths).await?;
         let mut failed = None;
         for step in steps {
-            match self.act(&bao, &step.act).await {
+            match self.act(e, &bao, &step.act).await {
                 Ok(true) => done.push(step.name),
                 Ok(false) => {}
                 Err(x) => {
@@ -272,7 +288,7 @@ impl Host {
     }
 
     /// `false`: it is not needed any more.
-    async fn act(&self, bao: &BaoClient, act: &Act) -> Result<bool> {
+    async fn act(&self, e: &AccessEvent, bao: &BaoClient, act: &Act) -> Result<bool> {
         match act {
             Act::Fields { record, fields, known, ssh_key } => {
                 // what the window called new must not replace anything
@@ -299,6 +315,12 @@ impl Host {
                     return Err(Error::State(format!("somebody changed the {} of {record} meanwhile, so it was not written", note.key())));
                 }
                 setup::write_note(bao, record, *note, text).await?;
+            }
+            Act::ServerName { id, name, before } => {
+                if self.ssh_server_names().get(id).cloned().unwrap_or_default() != *before {
+                    return Err(Error::State("somebody changed the name of this server meanwhile, so it was not written".into()));
+                }
+                self.write_server_name(e, id, name).await?;
             }
             Act::Rules(wanted) => {
                 let mut rules = setup::read_ask_rules(bao).await?;
@@ -351,6 +373,7 @@ impl Host {
         let mut records: Vec<(String, BTreeMap<String, Zeroizing<String>>)> = vec![];
         let mut ssh_keys = BTreeMap::new();
         let mut notes: Vec<(String, Note, String, bool)> = vec![];
+        let mut servers = vec![];
         let mut rules = vec![];
         let mut clients = vec![];
         let mut settings = vec![];
@@ -401,6 +424,7 @@ impl Host {
                     }
                     notes.push((record, note, note.check(&text)?, only_new));
                 }
+                Change::ServerName { server, name } => servers.push((server.trim().to_owned(), setup::check_server_name(&name)?)),
                 Change::AskAdd(pattern) => rules.push((true, pattern)),
                 Change::AskRemove(pattern) => rules.push((false, pattern)),
                 Change::ClientSet { name, read } => clients.push((name, Some(setup::check_reads(&read)?))),
@@ -455,6 +479,7 @@ impl Host {
         for (record, note, text, only_new) in notes {
             steps.extend(self.plan_note(record, note, text, only_new, &made).await?);
         }
+        steps.extend(self.plan_server_names(servers, false)?);
         steps.extend(self.plan_rules(rules).await?);
         for (name, read) in clients {
             steps.push(self.plan_client(name, read).await?);
@@ -486,6 +511,56 @@ impl Host {
             lines.push(line(format!("{} of {record}", note.key()), &text));
         }
         Ok(Some(Step { lines, paths: vec![format!("secrets/metadata/{record}")], name: record.clone(), act: Act::Note { record, note, text, before, only_new } }))
+    }
+
+    /// `by_owner`: in a window of KeyKnock, where the server of an open question has no login yet.
+    fn plan_server_names(&self, wanted: Vec<(String, String)>, by_owner: bool) -> Result<Vec<Step>> {
+        if wanted.is_empty() {
+            return Ok(vec![]);
+        }
+        let (names, seen) = (self.ssh_server_names(), self.servers_seen()?);
+        let mut steps: Vec<Step> = vec![];
+        for (server, name) in wanted {
+            // only where somebody has logged in with the owner's yes: a name in the files of ssh can be anybody's, and a key says nothing to him
+            let mut ids: Vec<_> = if server.starts_with("SHA256:") {
+                let is_known = by_owner || names.contains_key(&server) || seen.iter().any(|(id, _)| *id == server);
+                if is_known { vec![server.clone()] } else { vec![] }
+            } else {
+                let is_it = |(id, hosts): &&(String, String)| hosts.split(", ").chain(names.get(id).map(String::as_str)).any(|known| known.eq_ignore_ascii_case(&server));
+                seen.iter().filter(is_it).map(|(id, _)| id.clone()).collect()
+            };
+            ids.sort();
+            ids.dedup();
+            if ids.is_empty() {
+                return Err(Error::BadInput(format!("nobody has logged in to a server {server} through KeyKnock yet. Log in there first: a name belongs to the key that the server shows then")));
+            }
+            for id in &ids {
+                if steps.iter().any(|s| matches!(&s.act, Act::ServerName { id: other, .. } if other == id)) {
+                    return Err(Error::BadInput(format!("two names for {server}")));
+                }
+                let before = names.get(id).cloned().unwrap_or_default();
+                if before == name {
+                    continue;
+                }
+                let hosts = seen.iter().find(|(one, hosts)| one == id && !hosts.is_empty()).map(|(_, hosts)| format!("{hosts}, "));
+                let what = format!("{}{id}", hosts.unwrap_or_default());
+                let mut lines = vec![];
+                if !before.is_empty() {
+                    lines.push(line(format!("no more called \"{before}\""), &what));
+                }
+                if !name.is_empty() {
+                    // later questions would show the name of a server that the owner trusts
+                    let is_other = |other: &String, known: &str| !ids.contains(other) && known.to_lowercase() == name.to_lowercase();
+                    let is_taken = names.iter().any(|(other, known)| is_other(other, known))
+                        || seen.iter().any(|(other, hosts)| hosts.split(", ").any(|known| is_other(other, known)))
+                        || steps.iter().any(|s| matches!(&s.act, Act::ServerName { id: other, name: known, .. } if is_other(other, known)));
+                    let action = if is_taken { format!("ANOTHER server is called \"{name}\" too") } else { format!("call this server \"{name}\"") };
+                    lines.push(ChangeLine { weakens: is_taken, ..line(action, &what) });
+                }
+                steps.push(Step { name: format!("the name of {server}"), lines, paths: vec![], act: Act::ServerName { id: id.clone(), name: name.clone(), before } });
+            }
+        }
+        Ok(steps)
     }
 
     async fn plan_setting(&self, change: Change) -> Result<Vec<Step>> {

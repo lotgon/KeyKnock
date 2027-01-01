@@ -1,6 +1,6 @@
 //! Everything that is known about one line of the history: opened with a click in the corner window or in the history. No value.
 
-use crate::link::{Link, Msg};
+use crate::link::{self, Link, Msg, ServerToName};
 use crate::{look, texts, windows::Window};
 use eframe::egui::{Label, RichText, Ui};
 use keyknock_core::{AccessEvent, AccessKind};
@@ -12,27 +12,11 @@ pub struct EventWindow {
     count: u32,
     /// A permission lets it pass without a question, now.
     is_covered: bool,
-    /// Where the names of the server stand in known_hosts, now.
-    lines: Vec<usize>,
 }
 
 impl EventWindow {
-    pub fn new(link: Link, event: AccessEvent, count: u32, is_covered: bool, lines: Vec<usize>) -> EventWindow {
-        EventWindow { link, event, count, is_covered, lines }
-    }
-}
-
-const ABOUT_NAMES: &str = "The names come from the file known_hosts: ssh writes one there for every name you have used for this server.\n\
-    To remove a name, delete it: the whole line, or only the name when the line has more of them. ssh then asks about the server again when you use that name.\n\
-    To choose what KeyKnock shows large, write that name before all others in the upper line, with a comma after it.\n\
-    It holds for new logins, not for this one.";
-
-fn edit_names(lines: &[usize]) -> String {
-    let all: Vec<_> = lines.iter().map(usize::to_string).collect();
-    match all.split_last() {
-        None => "Open known_hosts".into(),
-        Some((one, [])) => format!("Change the name (known_hosts, line {one})"),
-        Some((last, others)) => format!("Change the names (known_hosts, lines {} and {last})", others.join(", ")),
+    pub fn new(link: Link, event: AccessEvent, count: u32, is_covered: bool) -> EventWindow {
+        EventWindow { link, event, count, is_covered }
     }
 }
 
@@ -47,6 +31,10 @@ fn explained(e: &AccessEvent) -> Option<&'static str> {
 }
 
 impl Window for EventWindow {
+    fn server_named(&mut self, ids: &[String], name: &str) {
+        link::rename(self.event.signs.as_mut(), ids, name);
+    }
+
     fn show(&mut self, ui: &mut Ui) -> bool {
         let e = &self.event;
         look::let_copy(ui);
@@ -60,7 +48,9 @@ impl Window for EventWindow {
         }
         ui.add_space(4.0);
         let time = e.time.format("%Y-%m-%d %H:%M:%S").to_string();
-        let of_ssh = [("Server", texts::server_names(e)), ("User", texts::login_as(e).unwrap_or_default().to_owned()), ("SSH key", texts::ssh_key(e).unwrap_or_default().into())];
+        let (own, known) = (texts::own_server_name(e), texts::server_names(e));
+        let (server, known_as) = if own.is_empty() { (known, String::new()) } else { (own.into(), known) };
+        let of_ssh = [("Server", server), ("Known as", known_as), ("User", texts::login_as(e).unwrap_or_default().to_owned()), ("SSH key", texts::ssh_key(e).unwrap_or_default().into())];
         let rows = of_ssh.into_iter().chain([(if self.count > 1 { "Last time" } else { "Time" }, time)]).chain(texts::who_asks(e)).chain([("It says: why", e.why.clone())]);
         for (name, text) in rows.filter(|(_, text)| !text.is_empty()) {
             ui.horizontal_top(|ui| {
@@ -69,8 +59,11 @@ impl Window for EventWindow {
                 ui.add_space((start + 100.0 - ui.cursor().left()).max(0.0));
                 ui.vertical(|ui| {
                     ui.add(Label::new(text).wrap());
-                    if name == "Server" && ui.link(edit_names(&self.lines)).on_hover_text(ABOUT_NAMES).clicked() {
-                        self.link.send(Msg::EditKnownHosts);
+                    if name == "Server"
+                        && let Some(server) = ServerToName::of(e.signs.as_ref())
+                        && ui.link(if own.is_empty() { "Give it a name..." } else { "Change the name..." }).clicked()
+                    {
+                        self.link.send(Msg::NameServer(server));
                     }
                 });
             });

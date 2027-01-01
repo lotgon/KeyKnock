@@ -1,6 +1,6 @@
 //! The SSH keys apart from the secrets: a program never gets one, KeyKnock signs with it. Which servers each is for, and who used it when.
 
-use crate::link::{Link, Msg};
+use crate::link::{Link, Msg, ServerToName};
 use crate::secrets::{COPY, Latest, day, programs};
 use crate::texts::{self, Tone};
 use crate::{look, windows::Window};
@@ -63,8 +63,8 @@ impl SshWindow {
         ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             let mut is_empty = true;
             for (i, key) in all.ssh_keys.iter().enumerate() {
-                let name = format!("{}\n{}\n{}", self.key_name(key), key.about, key.fingerprint);
-                let servers: Vec<_> = key.servers.iter().filter(|s| self.has_all(format!("{name}\n{}\n{}", s.name, s.login))).collect();
+                let name = format!("{}\n{}\n{}\n{}", self.key_name(key), key.access, key.about, key.fingerprint);
+                let servers: Vec<_> = key.servers.iter().filter(|s| self.has_all(format!("{name}\n{}\n{}\n{}", s.name, s.known_as, s.login))).collect();
                 if servers.is_empty() && !self.has_all(name) {
                     continue;
                 }
@@ -75,7 +75,7 @@ impl SshWindow {
                     if servers.is_empty() {
                         look::hint(ui, "No server: ~/.ssh/config names none with this key, and nobody has logged in with it.");
                     } else {
-                        wanted = wanted.take().or(ui.push_id(i, |ui| servers_of(ui, key, &servers, permissions)).inner);
+                        wanted = wanted.take().or(ui.push_id(i, |ui| servers_of(ui, &self.link, key, &servers, permissions)).inner);
                     }
                 });
                 ui.add_space(6.0);
@@ -92,13 +92,16 @@ impl SshWindow {
         let mut wanted = None;
         ui.horizontal(|ui| {
             look::key(ui, "SSH key");
-            let name = look::bold(self.key_name(key));
+            let name = look::bold(if key.access.is_empty() { self.key_name(key) } else { key.access.clone() });
             let Some(record) = &key.record else {
                 ui.label(name).on_hover_text(&key.fingerprint);
                 return look::notable(ui, if key.fingerprint.is_empty() { "only a file, and without its .pub file nobody can tell which key it is" } else { "only a file, KeyKnock does not ask about it" });
             };
             if ui.link(name).on_hover_text(format!("Who used it when\n{}", key.fingerprint)).clicked() {
                 wanted = Some(Chosen { record: record.clone(), server: None });
+            }
+            if !key.access.is_empty() {
+                look::hint(ui, record);
             }
             if ui.link(COPY).clicked() {
                 ui.ctx().copy_text(record.clone());
@@ -180,11 +183,21 @@ fn cells(e: &AccessEvent) -> [String; COLUMNS.len()] {
     [e.time.format("%Y-%m-%d %H:%M:%S").to_string(), used_for, e.secret.clone(), texts::kind(e), texts::app_name(&e.app), e.chain.clone()]
 }
 
+/// The server, when its key is known from a login.
+fn to_name(s: &SshServer) -> Option<ServerToName> {
+    let mut all = s.logins.iter().filter_map(|signs| ServerToName::of(Some(signs)));
+    let mut server = all.next()?;
+    server.ids.extend(all.flat_map(|other| other.ids));
+    server.ids.sort();
+    server.ids.dedup();
+    Some(server)
+}
+
 /// Gives back the server that was clicked.
-fn servers_of(ui: &mut Ui, key: &SshKeyView, servers: &[&SshServer], permissions: &[Permission]) -> Option<Chosen> {
-    let widths = [230.0, 330.0, 100.0, 160.0];
+fn servers_of(ui: &mut Ui, link: &Link, key: &SshKeyView, servers: &[&SshServer], permissions: &[Permission]) -> Option<Chosen> {
+    let widths = [230.0, 330.0, 100.0, 120.0];
     let mut wanted = None;
-    egui::Grid::new("servers").num_columns(4).spacing([12.0, 6.0]).show(ui, |ui| {
+    egui::Grid::new("servers").num_columns(5).spacing([12.0, 6.0]).show(ui, |ui| {
         let cell = |ui: &mut Ui, at: usize, text: RichText| {
             ui.scope(|ui| {
                 ui.set_width(widths[at]);
@@ -200,7 +213,9 @@ fn servers_of(ui: &mut Ui, key: &SshKeyView, servers: &[&SshServer], permissions
             match key.record.as_ref().filter(|_| !s.logins.is_empty()) {
                 Some(record) => {
                     let name = RichText::new(&s.name).color(ui.visuals().hyperlink_color);
-                    if cell(ui, 0, name).interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    let name = cell(ui, 0, name).interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let name = if s.known_as.is_empty() { name } else { name.on_hover_text(&s.known_as) };
+                    if name.clicked() {
                         wanted = Some(Chosen { record: record.clone(), server: Some((s.name.clone(), s.logins.clone())) });
                     }
                 }
@@ -218,6 +233,11 @@ fn servers_of(ui: &mut Ui, key: &SshKeyView, servers: &[&SshServer], permissions
                 1 => RichText::new("1 program"),
                 n => RichText::new(format!("{n} programs")),
             });
+            if let Some(server) = to_name(s)
+                && ui.link("Name...").clicked()
+            {
+                link.send(Msg::NameServer(server));
+            }
             ui.end_row();
         }
     });

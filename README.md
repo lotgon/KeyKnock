@@ -192,10 +192,14 @@ kk run --why "weekly report" -- python report.py   # the program gets the variab
 kk ssh add $HOME\.ssh\id_ed25519 --to acme/web-ssh   # stores the key; one with a passphrase asks for it, hidden
 kk ssh config                                        # once: leads ssh to KeyKnock, with lines at the beginning of ~/.ssh/config
 ssh deploy@web.example.com                           # KeyKnock asks: log in to web.example.com as deploy?
+kk ssh name web.example.com="The web shop"           # your name for this server, or click "Give it a name..." in the question
+kk access acme/web-ssh="Servers of the web shop"     # and words for the key
 ```
 
 - Every connection has a challenge, a number that is new each time (in SSH it is the session id, which `ssh` and the server make together). KeyKnock signs it, and the server checks the signature with the public key.
   So `ssh` never gets the private key, and the signature is of no use for another login. "Always" is for this program, this key, this user and this server.
+- Your name for a server belongs to the key that the server proves at every login, and lies in KeyKnock. Any program can write a name into `known_hosts`, but it can not
+  make another server look like "The web shop".
 - When a login has worked, delete the file with the private key and keep the `.pub` file beside it: `IdentityFile` finds the key by it. With `ssh -i`, name the `.pub` file.
 - For a new key take Ed25519 (`ssh-keygen -t ed25519`). RSA keys work too, but the library for them has a known weakness: a program that may sign very often could learn something from the time it takes.
 - Your other keys work on: what KeyKnock has no key for goes to the agent that ssh asked before (the ssh-agent of Windows, `SSH_AUTH_SOCK` elsewhere), without a question in KeyKnock.

@@ -366,7 +366,7 @@ mod tests {
     #[test]
     fn a_login_says_the_server_and_the_user_and_nothing_is_cut_off() {
         let mut rows = Rows::default();
-        let login = |user: &str, host: &str| AccessEvent { signs: Some(keyknock_core::Signs::Login { user: user.into(), host_key: format!("SHA256:{host}"), host: host.into() }), ..read("acme/ssh-key-of-somebody") };
+        let login = |user: &str, host: &str| AccessEvent { signs: Some(keyknock_core::Signs::Login { user: user.into(), host_key: format!("SHA256:{host}"), host: host.into(), name: String::new() }), ..read("acme/ssh-key-of-somebody") };
         for _ in 0..3 {
             rows.event(login("git", "git.example.com, git.lan"), true);
         }
