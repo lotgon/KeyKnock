@@ -18,6 +18,9 @@ pub trait Window: Send {
         false
     }
 
+    /// The owner calls the servers with these keys so now.
+    fn server_named(&mut self, _ids: &[String], _name: &str) {}
+
     /// A question that needs no answer any more: it closes with its next frame.
     fn is_over(&self) -> bool {
         false
@@ -35,6 +38,8 @@ pub enum Kind {
     Message,
     /// One line of the history.
     Event,
+    /// The name of a server.
+    Name,
     /// Says why KeyKnock does not run.
     Failed,
     Question(u64),
@@ -120,7 +125,7 @@ impl Windows {
         let builder = builder.with_minimize_button(matches!(kind, Kind::History | Kind::Secrets | Kind::SshKeys | Kind::Settings));
         let place = system::work_area().map(|area| place(area, size.into()));
         let builder = if let Some(place) = place { builder.with_inner_size(place.size()).with_position(place.min) } else { builder };
-        self.add(kind, builder, make(), matches!(kind, Kind::Message | Kind::Failed | Kind::Event), String::new());
+        self.add(kind, builder, make(), matches!(kind, Kind::Message | Kind::Failed | Kind::Event | Kind::Name), String::new());
     }
 
     /// A question comes up in the corner, on top of everything, but the keys that the owner is typing go on to their program.
@@ -155,6 +160,13 @@ impl Windows {
     pub fn repaint(&self, ctx: &egui::Context, kind: Kind) {
         if self.is_open(kind) {
             ctx.request_repaint_of(id(kind));
+        }
+    }
+
+    pub fn server_named(&self, ctx: &egui::Context, ids: &[String], name: &str) {
+        for o in &self.open {
+            o.slot.lock().unwrap_or_else(PoisonError::into_inner).window.server_named(ids, name);
+            ctx.request_repaint_of(id(o.kind));
         }
     }
 

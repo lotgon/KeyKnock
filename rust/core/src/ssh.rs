@@ -139,27 +139,8 @@ fn sign_rsa(key: &RsaKeypair, data: &[u8], flags: u32) -> Result<Signature> {
 }
 
 /// The names of servers that ssh trusts, with their keys.
-pub fn known_hosts_file() -> Option<std::path::PathBuf> {
-    std::env::home_dir().map(|home| home.join(".ssh").join("known_hosts"))
-}
-
 pub(crate) fn known_hosts() -> String {
-    known_hosts_file().and_then(|file| std::fs::read(file).ok()).map_or(String::new(), |text| String::from_utf8_lossy(&text).into_owned())
-}
-
-/// The lines of known_hosts, from 1 on, that hold the key with this fingerprint ("SHA256:..."). The owner changes the names there.
-pub fn known_hosts_lines(fingerprint: &str) -> Vec<usize> {
-    lines_in(&known_hosts(), fingerprint)
-}
-
-fn lines_in(known_hosts: &str, fingerprint: &str) -> Vec<usize> {
-    let is_it = |line: &str| {
-        let mut words = line.split_whitespace();
-        let (Some(hosts), Some(_), Some(key)) = (words.next(), words.next(), words.next()) else { return false };
-        let key = || ssh_key::PublicKey::from_bytes(&STANDARD.decode(key).ok()?).ok();
-        !hosts.starts_with(['@', '#']) && key().is_some_and(|key| key.fingerprint(HashAlg::Sha256).to_string() == fingerprint)
-    };
-    known_hosts.lines().enumerate().filter(|(_, line)| is_it(line)).map(|(at, _)| at + 1).collect()
+    std::env::home_dir().and_then(|home| std::fs::read(home.join(".ssh").join("known_hosts")).ok()).map_or(String::new(), |text| String::from_utf8_lossy(&text).into_owned())
 }
 
 /// The names of a server in the text of a known_hosts file. Empty: it has none there, or they are hashed.
@@ -242,15 +223,5 @@ mod tests {
         let text = format!("# old ssh-ed25519 {key}\nweb.example.com,10.0.0.1 ssh-ed25519 {key} me\n@revoked bad ssh-ed25519 {key}\n|1|abc|def ssh-ed25519 {key}\nother ssh-ed25519 AAAA\n[web]:2222 ssh-ed25519 {key}\nweb.example.com ssh-ed25519 {key}\nbroken");
         assert_eq!("web.example.com, 10.0.0.1, [web]:2222", names_in(&text, b"key"));
         assert_eq!("", names_in(&text, b"another"));
-    }
-
-    #[test]
-    fn the_lines_with_the_key_of_a_server_are_found() {
-        let key = |_| PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap().public_key().clone();
-        let [wanted, other] = [0, 1].map(key);
-        let [a, b] = [&wanted, &other].map(|key| key.to_openssh().unwrap());
-        let text = format!("web.example.com {a}\r\n# old {a}\nother {b}\n\n|1|abc|def {a}\n@revoked bad {a}\nweb.lan {a} me\nbroken ssh-ed25519 ???");
-        assert_eq!([1, 5, 7], *lines_in(&text, &wanted.fingerprint(HashAlg::Sha256).to_string()));
-        assert!(lines_in(&text, "").is_empty());
     }
 }

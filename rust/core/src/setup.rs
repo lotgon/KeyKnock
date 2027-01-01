@@ -357,8 +357,27 @@ const ON_SERVERS: &str = "server_permissions";
 /// Permissions to sign with an SSH key. A list of its own for the same reason: they let nobody read the record.
 const SSH: &str = "ssh_permissions";
 
-/// Replaces the lasting permissions; those for an hour are left out.
-pub async fn write_permissions(bao: &BaoClient, all: &[Permission]) -> Result<()> {
+/// What the owner calls servers, by their keys ("SHA256:..."). In the same record, because KeyKnock's own account may write it in every store.
+const SERVER_NAMES: &str = "ssh_server_names";
+const LONGEST_SERVER_NAME: usize = 40;
+
+/// The owner's name for a server: one line, or empty.
+pub(crate) fn check_server_name(name: &str) -> Result<String> {
+    let name = all_in_one_line(name);
+    match name.chars().count() {
+        ..=LONGEST_SERVER_NAME => Ok(name),
+        n => Err(Error::BadInput(format!("the name is too long: {n} letters, and {LONGEST_SERVER_NAME} is the most"))),
+    }
+}
+
+pub async fn read_server_names(bao: &BaoClient) -> Result<BTreeMap<String, String>> {
+    let saved = own_record(bao, PERMISSIONS_PATH).await?;
+    let names = saved[SERVER_NAMES].as_object().into_iter().flatten();
+    Ok(names.filter_map(|(id, name)| Some((id.clone(), check_server_name(name.as_str()?).ok().filter(|name| !name.is_empty())?))).collect())
+}
+
+/// Replaces the lasting permissions and the names of servers; permissions for an hour are left out.
+pub async fn write_permissions(bao: &BaoClient, all: &[Permission], server_names: &BTreeMap<String, String>) -> Result<()> {
     let entry = |p: &Permission| json!({ "account": p.who, "program": p.app, "record": p.record, "since": p.since.to_rfc3339() });
     let (ssh, others): (Vec<_>, Vec<_>) = all.iter().filter(|p| p.until.is_none()).partition(|p| p.signs.is_some());
     let (here, there): (Vec<_>, Vec<_>) = others.into_iter().partition(|p| p.server.is_empty());
@@ -372,7 +391,7 @@ pub async fn write_permissions(bao: &BaoClient, all: &[Permission]) -> Result<()
         entry["signs"] = json!(p.signs);
         entry
     });
-    let data = json!({ "permissions": here.into_iter().map(entry).collect::<Vec<_>>(), ON_SERVERS: there.collect::<Vec<_>>(), SSH: ssh.collect::<Vec<_>>() });
+    let data = json!({ "permissions": here.into_iter().map(entry).collect::<Vec<_>>(), ON_SERVERS: there.collect::<Vec<_>>(), SSH: ssh.collect::<Vec<_>>(), SERVER_NAMES: server_names });
     bao.post(PERMISSIONS_PATH, json!({ "data": data })).await.map(drop)
 }
 

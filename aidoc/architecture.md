@@ -156,7 +156,14 @@ written, by hand: list, sign, and the extension `session-bind@openssh.com`.
 - **Listing asks nobody** and has no line in the history: ssh does it at every login. The list is kept in memory until the next write to OpenBao.
 - **What is signed.** A login, or a file in the format `SSHSIG` (commits and tags of git). With a key of KeyKnock anything else is refused, also RSA with SHA-1.
 - **Which server.** ssh hands over the host key with a signature of the server over this session, and KeyKnock checks it. The question shows the name that `~/.ssh/known_hosts` has
-  for that key, else the fingerprint. The name is only shown: a permission is for program, key, user and host key. Without that proof only "once" is offered.
+  for that key, else the fingerprint. What the owner calls it himself comes before both. A name is only shown: a permission is for program, key, user and host key. Without that proof only "once" is offered.
+- **The owner's name for a server** (0.3.17): `ssh_server_names` in the record of the permissions, by the fingerprint of the host key, up to 40 letters. That record, because
+  KeyKnock's own account may write it in every store already. It is not taken from `known_hosts` or `~/.ssh/config`: every program can write there, so there a foreign server could
+  get the name of a trusted one. Set in `name_window.rs` (from the question, the details and the SSH keys window; nobody is asked), or with `kk ssh name` after the owner's yes. `kk`
+  finds a server by a name only among the logins that the owner has allowed (`Host::servers_seen`), and a name that another server has already is a red line in that question.
+  A server with several host keys gets the name for each one that has been seen. `Signs::Login` carries the name, so the history keeps the one of that time; the SSH keys window and the
+  permissions show the one of now. An older KeyKnock loses the names when it writes a permission.
+- **Words for a key**: the access of its record (`kk access`, `kk ssh add --access`). In the question and in the SSH keys window it stands before the name of the record.
 - **A forwarded agent** (`ssh -A`) gets no keys of KeyKnock and no signature with them: somebody on another computer would ask. Only OpenSSH 8.9 or newer tells it (`session-bind`). With an older one a
   forwarded request looks like a login to an unknown server: only "once", with a warning in the window. Other agents can not tell them apart either.
 - A host certificate is taken for the key in it.
@@ -327,7 +334,7 @@ A copy with `unins000.exe` beside it is an installed one: it starts with Windows
 | **`rust/kk/src/`** | `main.rs` the commands, `child.rs` the program that gets the secrets, `import.rs`, `typed.rs` hidden input |
 | **`rust/tray/src/`** | the program `KeyKnock.exe` |
 | `main.rs`, `windows.rs`, `link.rs` | the program and its menu; the open windows; the way between windows and background |
-| `question.rs`, `corner.rs`, `details.rs`, `history.rs`, `secrets.rs`, `ssh_window.rs` | the questions (`Ask`, `AskChange`, `AskToken`); the corner window; all about one line of it; the history; the list of secrets; the SSH keys |
+| `question.rs`, `corner.rs`, `details.rs`, `name_window.rs`, `history.rs`, `secrets.rs`, `ssh_window.rs` | the questions (`Ask`, `AskChange`, `AskToken`); the corner window; all about one line of it; the name of a server; the history; the list of secrets; the SSH keys |
 | `setup.rs`, `settings.rs`, `servers_page.rs`, `outside_page.rs`, `phrase_pages.rs` | the first setup and a store that does not open; the settings and their pages |
 | `quiet.rs`, `system.rs`, `icon.rs`, `look.rs` | do not disturb; calls of the desktop (autostart, taskbar, full screen); the icon; the look |
 | `rust/*/tests`, `rust/tray/src/tests.rs` | tests; those that need a real OpenBao use `KEYKNOCK_BAO` |
@@ -338,7 +345,7 @@ In a project folder: `run [--why <text>] [--only <NAMES>] [--as <client>] [--fil
 `vars [--as <client>] [--file <file>]`.
 Owner: `set <company/service[#field]> [--from-env NAME]` (hidden input, a pipe, or an environment variable), `new claude-token|codex-token|token <record>
 [--github <owner/repository> [--github-secret NAME]]` (see `rust.md`), `list`, `import <.env> --to <company> [--out <file>]`,
-`ssh add <file> --to <company/service> [--about <text>]`, `ssh config [--file <~/.ssh/config>]`, `ssh list`,
+`ssh add <file> --to <company/service> [--access <text>] [--about <text>]`, `ssh config [--file <~/.ssh/config>]`, `ssh list`, `ssh name <server>=<name>`,
 `ask [add|remove <pattern>]`, `client set <name> --read <records>`, `client list`, `client remove <name>`,
 `setup [--bao <path>] [--port <n>]`, `status`.
 
@@ -365,7 +372,7 @@ The details and why they are so: [rust.md](rust.md), "Tray and windows".
 - **Corner window**: bottom right, on top, never takes the focus, up to 5 rows, hides after 10 seconds. A row: the record, then account, what happened, program and
   the last part of the folder, and why nobody was asked. Colours: green read or allowed, amber ask or change, red denied or refused.
   A login with an SSH key has the server in the first line, "user ..." in the second, and the program in the third; the key is in the details (owner, 2026-12-29: which server matters most, and key and server were mixed up in one line). There, and for a long name, the buttons stand in the second line, so that the name is not cut off.
-  Everywhere else it is "server (user name), key record"; the details have a field for each. There a link opens `known_hosts` in an editor and names the lines with the key of this server: the names come from it (owner, 2026-12-29: where do two names come from, and how to change them).
+  Everywhere else it is "server (user name), key record"; the details have a field for each. There a link opens the window for the owner's own name of this server (until 0.3.16 it opened `known_hosts` in an editor). In the question this link stands only while the server has no such name.
 - **Question window**: lower right, on top, without the focus; waits until it is answered. First the icon out of the file of the program (`app_icon`, Windows only), so that the owner sees at once who asks. Only for a file with a valid signature: any file can carry the icon of another program, and an icon is believed sooner than a path. No icon means: none in the file (git, gh), or not signed. A picture (`look::Picture`: an eye for a read, a pencil for changes, an arrow into a door for a login, a signature, a plus for a new token) stands before the first line and on the main button (owner, 2026-12-29).
   The first line says which program wants what, and named fields tell the rest (owner, 2026-12-28): "Access" (when it is noted, before the name: owner, 2026-12-31), "Secret" or "Server" and "Key" (or "What" for a signature of git), "Who" (signer or folder, and the folder it says it works in), "Why" (in its own words). Then the warnings, the rest behind "Details", a line that says for which program and what "Always" and "1 hour" hold (owner, 2026-12-29: the buttons did not tell), Deny and Allow. Changes and new tokens have the same fields.
 - **Secrets window** (issue 7): the records by company with access (or the description, when none is noted), site, last read and how many programs read without asking; a filter, "Not read in 30 days". Beside

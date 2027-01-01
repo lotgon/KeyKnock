@@ -7,6 +7,7 @@ mod history;
 mod icon;
 mod link;
 mod look;
+mod name_window;
 mod phrase_pages;
 mod question;
 mod quiet;
@@ -283,7 +284,7 @@ impl App {
             // the reply is dropped with the question: no answer
             Msg::Ask(question) if self.quiet.is_on() => self.miss(about(&question.event, &question.records.join(", "))),
             Msg::Change(question) if self.quiet.is_on() => self.miss(about(&question.event, "a change")),
-            Msg::Ask(question) => self.windows.ask(&question::Ask::title(&question), about(&question.event, &question.records.join(", ")), Box::new(question::Ask::new(question, self.answer_seconds()))),
+            Msg::Ask(question) => self.windows.ask(&question::Ask::title(&question), about(&question.event, &question.records.join(", ")), Box::new(question::Ask::new(question, self.answer_seconds()).linked(self.link.clone()))),
             Msg::Change(question) => self.windows.ask(&question::AskChange::title(&question), about(&question.event, "a change"), Box::new(question::AskChange::new(question, self.answer_seconds()))),
             Msg::Token(question) if self.quiet.is_on() => self.miss(about(&question.event, "a new token")),
             Msg::Token(question) => self.windows.ask(&question::AskToken::title(&question), about(&question.event, "a new token"), Box::new(question::AskToken::new(question, self.answer_seconds()))),
@@ -305,15 +306,19 @@ impl App {
             Msg::Details(e, count) => {
                 let (ctx, link) = (self.link.ctx.clone(), self.link.clone());
                 let is_covered = self.is_covered(&e);
-                let lines = texts::server_id(&e).map(keyknock_core::ssh::known_hosts_lines).unwrap_or_default();
                 self.windows.forget(Kind::Event); // another line may be in it
-                self.windows.show(&ctx, Kind::Event, "KeyKnock: details", [560.0, 320.0], || Box::new(details::EventWindow::new(link, *e, count, is_covered, lines)));
+                self.windows.show(&ctx, Kind::Event, "KeyKnock: details", [560.0, 320.0], || Box::new(details::EventWindow::new(link, *e, count, is_covered)));
                 ctx.send_viewport_cmd_to(windows::id(Kind::Event), ViewportCommand::Focus);
             }
-            Msg::EditKnownHosts => match keyknock_core::ssh::known_hosts_file() {
-                Some(file) if file.is_file() => system::edit(&file),
-                _ => self.quiet.note("There is no file known_hosts in the folder .ssh"),
-            },
+            Msg::NameServer(server) => {
+                if let Some(host) = self.host.clone() {
+                    let (ctx, link) = (self.link.ctx.clone(), self.link.clone());
+                    self.windows.forget(Kind::Name); // another server may be in it
+                    self.windows.show(&ctx, Kind::Name, "KeyKnock: name of a server", [460.0, 260.0], || Box::new(name_window::NameWindow::new(link, host, server)));
+                    ctx.send_viewport_cmd_to(windows::id(Kind::Name), ViewportCommand::Focus);
+                }
+            }
+            Msg::ServerNamed(ids, name) => self.windows.server_named(&self.link.ctx, &ids, &name),
             Msg::TakeBack(e) => {
                 if let Some(host) = self.host.clone() {
                     let link = self.link.clone();

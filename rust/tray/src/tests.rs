@@ -5,7 +5,8 @@ mod common;
 
 use crate::details::EventWindow;
 use crate::history::HistoryWindow;
-use crate::link::{Link, Menu, Msg};
+use crate::link::{Link, Menu, Msg, ServerToName};
+use crate::name_window::NameWindow;
 use crate::phrase_pages::{PhrasePages, Step};
 use crate::question::{Ask, AskChange, AskToken};
 use crate::secrets::SecretsWindow;
@@ -248,7 +249,7 @@ fn ask_to_sign(signs: Signs) -> Screen {
 
 #[test]
 fn a_login_shows_the_user_and_the_server() {
-    let login = |host_key: &str, host: &str| ask_to_sign(Signs::Login { user: "deploy".into(), host_key: host_key.into(), host: host.into() });
+    let login = |host_key: &str, host: &str| ask_to_sign(Signs::Login { user: "deploy".into(), host_key: host_key.into(), host: host.into(), name: String::new() });
     let mut screen = login("SHA256:made-up", "web.example.com");
     assert!(screen.has("wants to log in to a server") && screen.has("web.example.com") && screen.has("as the user deploy") && screen.has("acme/web-ssh") && screen.draws("log in") && screen.has("The web server") && screen.has("Always allow"));
     assert!(!screen.has("acme/* for 1 hour") && !screen.has("no reason given") && !screen.has("made-up"));
@@ -262,6 +263,37 @@ fn a_login_shows_the_user_and_the_server() {
     assert!(ask_to_sign(Signs::File { namespace: "git".into() }).has("a commit or a tag of git"));
     assert!(ask_to_sign(Signs::File { namespace: "git".into() }).draws("sign"));
     assert!(ask_to_sign(Signs::File { namespace: "file".into() }).has("something for \"file\""));
+}
+
+#[tokio::test]
+async fn a_server_and_a_key_are_called_as_the_owner_calls_them() {
+    let (link, messages) = Link::new(egui::Context::default(), tokio::runtime::Handle::current());
+    let open = |name: &str, access: &[(String, String)]| {
+        let (reply, answer) = Reply::new();
+        std::mem::forget(answer); // it still waits
+        let signs = Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: "192.0.2.7, web.lan".into(), name: name.into() };
+        let event = AccessEvent { signs: Some(signs), secret: "acme/web-ssh".into(), why: String::new(), ..event("claude.exe") };
+        let about = [("acme/web-ssh".to_owned(), "Key of the robot".to_owned())].into();
+        let question = ReadQuestion { records: vec![event.what()], event, about, sites: Default::default(), access: access.iter().cloned().collect(), on_server: false, every_time: false, may_remember: true, waits: Waits::default(), reply };
+        Screen::new(Ask::new(question, 0).linked(link.clone()))
+    };
+    let mut screen = open("", &[]);
+    assert!(screen.has("192.0.2.7, web.lan") && screen.has("Key of the robot"));
+    screen.0.get_by_label("Give it a name...").click();
+    screen.steps();
+    let Ok(Msg::NameServer(server)) = messages.try_recv() else { panic!("no window for the name") };
+    assert_eq!((&["SHA256:made-up".to_owned()][..], "192.0.2.7, web.lan"), (&*server.ids, &*server.known_as));
+    // the question that is open goes on with it, and one about another server does not
+    for (id, is_it) in [("SHA256:another", false), ("SHA256:made-up", true)] {
+        screen.0.state_mut().0.server_named(&[id.into()], "The web shop");
+        screen.steps();
+        assert_eq!(is_it, screen.0.query_by_label("The web shop").is_some());
+    }
+    assert!(screen.has("192.0.2.7, web.lan") && !screen.has("Give it a name") && screen.has("for the user deploy on The web shop with this key"));
+    // what the key opens comes before the name of its record
+    let screen = open("The web shop", &[("acme/web-ssh".into(), "All servers of the shop".into())]);
+    let top = |text: &str| screen.0.get_by_label(text).rect().top();
+    assert!(top("All servers of the shop") < top("acme/web-ssh") && !screen.has("Key of the robot"));
 }
 
 #[test]
@@ -817,7 +849,7 @@ async fn the_history_can_be_filtered() {
 async fn a_line_of_the_history_tells_all_that_is_known() {
     let (link, messages) = Link::new(egui::Context::default(), tokio::runtime::Handle::current());
     let read = AccessEvent { kind: AccessKind::Read, always: true, folder: "C:/work/shop".into(), program: "node".into(), why: "deploy the shop".into(), ..event("claude.exe (signed by Example)") };
-    let open = |e: &AccessEvent, count, is_covered| Screen::new(EventWindow::new(link.clone(), e.clone(), count, is_covered, vec![23, 45]));
+    let open = |e: &AccessEvent, count, is_covered| Screen::new(EventWindow::new(link.clone(), e.clone(), count, is_covered));
     let mut screen = open(&read, 3, true);
     for text in ["acme/jira", "read, always allowed, 3 times", "did not ask", "Last time", "claude.exe (signed by Example)", "bash < claude", "C:/work/shop", "deploy the shop"] {
         assert!(screen.has(text), "{text}");
@@ -831,17 +863,24 @@ async fn a_line_of_the_history_tells_all_that_is_known() {
 
     assert!(!open(&read, 1, true).has("can not see which one asks") && open(&AccessEvent { go_between: true, ..read.clone() }, 1, true).has("can not see which one asks"));
     // a login: the server is what it is about, and the key and the other names stand on their own
-    let server = Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: "web.example.com, web.lan".into() };
+    let server = Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: "web.example.com, web.lan".into(), name: String::new() };
     let login = AccessEvent { signs: Some(server), secret: "acme/web-ssh".into(), ..read.clone() };
     let mut screen = open(&login, 1, true);
-    for text in ["web.example.com", "logs in, always allowed", "User", "deploy", "SSH key", "acme/web-ssh", "Server", "web.example.com, web.lan", "Server ID", "SHA256:made-up"] {
+    for text in ["logs in, always allowed", "User", "deploy", "SSH key", "acme/web-ssh", "Server", "web.example.com, web.lan", "Server ID", "SHA256:made-up"] {
         assert!(screen.0.query_by_label(text).is_some(), "{text}");
     }
-    // where the names come from, and the way there
-    screen.0.get_by_label("Change the names (known_hosts, lines 23 and 45)").click();
+    // the owner's own name for it
+    screen.0.get_by_label("Give it a name...").click();
     screen.steps();
-    assert!(screen.is_open() && matches!(messages.try_recv(), Ok(Msg::EditKnownHosts)));
-    assert!(!open(&read, 1, true).has("SSH key") && !open(&read, 1, true).has("known_hosts"));
+    let wanted = ServerToName { ids: vec!["SHA256:made-up".into()], name: String::new(), known_as: "web.example.com, web.lan".into() };
+    assert!(screen.is_open() && matches!(messages.try_recv(), Ok(Msg::NameServer(server)) if server == wanted));
+    screen.0.state_mut().0.server_named(&wanted.ids, "The web shop");
+    screen.steps();
+    for text in ["Server", "Known as", "web.example.com, web.lan", "Change the name..."] {
+        assert!(screen.0.query_by_label(text).is_some(), "{text}");
+    }
+    assert!(screen.has("The web shop") && !screen.has("Give it a name"));
+    assert!(!open(&read, 1, true).has("SSH key") && !open(&read, 1, true).has("name..."));
     let mut screen = open(&AccessEvent { kind: AccessKind::Denied, always: false, ..read }, 1, false);
     assert!(screen.has("DENIED") && !screen.has("times") && !screen.has("did not ask") && !screen.has("Take back"));
     screen.press("Close");
@@ -948,10 +987,10 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     let public = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIazEu89wgQZ4bqs3d63QSMzYVa0MuJ2e2gKTKqu+UUO";
     page.post("secrets/data/acme/web-ssh", serde_json::json!({ "data": { "ssh-private-key": "fake-value" } })).await.unwrap();
     page.post("secrets/metadata/acme/web-ssh", serde_json::json!({ "custom_metadata": { "description": "Servers of the web shop", "ssh-public-key": public } })).await.unwrap();
-    let signs = Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: "web.example.com".into() };
-    let as_root = Signs::Login { user: "root".into(), host_key: "SHA256:made-up".into(), host: String::new() };
+    let signs = Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: "web.example.com".into(), name: String::new() };
+    let as_root = Signs::Login { user: "root".into(), host_key: "SHA256:made-up".into(), host: String::new(), name: String::new() };
     // the same login again, when known_hosts had another name for the server
-    let older = Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: "192.0.2.1".into() };
+    let older = Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: "192.0.2.1".into(), name: String::new() };
     for (days, signs, app) in [(4, older, "older.exe"), (3, as_root, "as-root.exe")] {
         host.history.add(&AccessEvent { signs: Some(signs), ..ago(days, "acme/web-ssh", app) }).unwrap();
     }
@@ -969,7 +1008,6 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     for (file, text) in [("web", "made up"), ("web.pub", public), ("nas", "made up")] {
         std::fs::write(home.join(".ssh").join(file), text).unwrap();
     }
-    let lines = all_lines(&host).len();
     ssh.0.get_by_label("Keys").click();
     ssh.wait_for("Also still a file"); // what was known before is shown first
     assert!(ssh.has("Servers of the web shop") && ssh.has("deploy@web.example.com") && ssh.has("2 days ago") && ssh.has("nobody"));
@@ -977,6 +1015,31 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     assert!(!ssh.has("web/hosting"));
     ssh.0.get_by_label("Copy the name").click();
     assert_eq!("acme/web-ssh", ssh.copied());
+    // the owner's names for a server, and for the key
+    ssh.0.query_all_by_label("Name...").next().unwrap().click();
+    ssh.steps();
+    let Ok(Msg::NameServer(server)) = ssh_messages.try_recv() else { panic!("no window for the name") };
+    assert_eq!(["SHA256:made-up"], *server.ids);
+    let (link, name_messages) = Link::new(egui::Context::default(), tokio::runtime::Handle::current());
+    let mut name = Screen::new(NameWindow::new(link, host.clone(), server.clone()));
+    assert!(name.has(&server.known_as));
+    name.fill("Name", &"long".repeat(11));
+    name.press("Save");
+    name.wait_for("40 is the most");
+    name.fill("Name", "The web shop");
+    name.press("Save");
+    name.wait_until(|name| !name.is_open());
+    assert!(matches!(name_messages.try_recv(), Ok(Msg::ServerNamed(ids, name)) if ids == server.ids && name == "The web shop"));
+    page.send(reqwest::Method::PATCH, "secrets/metadata/acme/web-ssh", Some(&serde_json::json!({ "custom_metadata": { "access": "All servers of the shop" } }))).await.unwrap();
+    news.fetch_add(1, Ordering::Relaxed);
+    ssh.wait_for("All servers of the shop");
+    assert!(ssh.0.query_all_by_label("The web shop").next().is_some() && ssh.has("deploy@web.example.com") && ssh.0.query_by_label("acme/web-ssh").is_some());
+    // and back, for what follows
+    host.name_server(&server.ids, "").await.unwrap();
+    page.send(reqwest::Method::PATCH, "secrets/metadata/acme/web-ssh", Some(&serde_json::json!({ "custom_metadata": { "access": null } }))).await.unwrap();
+    news.fetch_add(1, Ordering::Relaxed);
+    ssh.wait_until(|ssh| !ssh.has("The web shop") && !ssh.has("All servers of the shop"));
+    let lines = all_lines(&host).len();
     ssh.0.get_by_role(egui::Role::TextInput).focus();
     ssh.0.run_steps(2);
     ssh.0.get_by_role(egui::Role::TextInput).type_text("SHOP");

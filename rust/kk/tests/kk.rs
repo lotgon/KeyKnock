@@ -749,10 +749,40 @@ async fn an_ssh_key_is_stored_and_ssh_is_led_to_keyknock() {
     *store.owner.change.lock().unwrap() = Some(false);
     has(&kk.run(&["ssh", "add", "web", "--to", "acme/web-ssh"]).await, 5, &["the owner denied it"]);
     *store.owner.change.lock().unwrap() = Some(true);
-    has(&kk.run(&["ssh", "add", "web", "--to", "acme/web-ssh", "--about", "The web server"]).await, 0, &["stored acme/web-ssh", "keep the .pub file"]);
+    has(&kk.run(&["ssh", "add", "web", "--to", "acme/web-ssh", "--about", "The web server", "--access", "All servers of the shop"]).await, 0, &["stored acme/web-ssh", "keep the .pub file"]);
     assert!(kk.folder.join("web").exists(), "the owner deletes it");
     let fingerprint = key.public_key().fingerprint(Default::default()).to_string();
     has(&kk.run(&["ssh", "list"]).await, 0, &["acme/web-ssh", &fingerprint, key.public_key().to_openssh().unwrap().trim()]);
+    has(&kk.run(&["ssh", "list"]).await, 0, &["access: All servers of the shop"]);
+
+    // the owner's name for a server: after a login there, and never for two without a warning
+    let login = |id: &str, name: &str| {
+        let signs = Signs::Login { user: "deploy".into(), host_key: id.into(), host: name.into(), name: String::new() };
+        host.history.add(&AccessEvent { signs: Some(signs), ..AccessEvent::new(AccessKind::Read, "default", "acme/web-ssh") }).unwrap();
+    };
+    has(&kk.run(&["ssh", "name"]).await, 2, &["kk ssh name <server>="]);
+    has(&kk.run(&["ssh", "name", "web.example.com"]).await, 2, &["usage: kk ssh name"]);
+    has(&kk.run(&["ssh", "name", "web.example.com=The web shop"]).await, 2, &["nobody has logged in to a server web.example.com"]);
+    login("SHA256:one", "web.example.com, 192.0.2.7");
+    login("SHA256:two", "192.0.2.7");
+    login("SHA256:other", "db.example.com");
+    store.owner.changes.lock().unwrap().clear();
+    has(&kk.run(&["ssh", "name", "192.0.2.7=The web shop"]).await, 0, &["noted the name of 192.0.2.7"]);
+    let lines = store.owner.change_question();
+    assert_eq!([r#"call this server "The web shop": web.example.com, 192.0.2.7, SHA256:one"#, r#"call this server "The web shop": 192.0.2.7, SHA256:two"#], *lines);
+    has(&kk.run(&["ssh", "name", "192.0.2.7=The web shop"]).await, 0, &["nothing to do"]);
+    has(&kk.run(&["ssh", "name", "db.example.com=the WEB shop"]).await, 0, &["noted"]);
+    assert_eq!([r#"!ANOTHER server is called "the WEB shop" too: db.example.com, SHA256:other"#], *store.owner.change_question());
+    // also when both come at once, and when it is the address of another one
+    has(&kk.run(&["ssh", "name", "SHA256:three=The office", "SHA256:four=The office", "SHA256:five=DB.example.com"]).await, 0, &["noted"]);
+    assert_eq!([r#"!ANOTHER server is called "The office" too: SHA256:four"#, r#"!ANOTHER server is called "DB.example.com" too: SHA256:five"#, r#"call this server "The office": SHA256:three"#], *store.owner.change_question());
+    // by its new name, and away again
+    has(&kk.run(&["ssh", "name", "SHA256:other="]).await, 0, &["noted"]);
+    assert_eq!([r#"no more called "the WEB shop": db.example.com, SHA256:other"#], *store.owner.change_question());
+    *store.owner.change.lock().unwrap() = Some(false);
+    has(&kk.run(&["ssh", "name", "the web shop=Evil"]).await, 5, &["the owner denied it"]);
+    *store.owner.change.lock().unwrap() = Some(true);
+    store.owner.changes.lock().unwrap().clear();
     kk.file("keyknock.env", "KEY=kk:acme/web-ssh#ssh-private-key\n");
     has(&kk.show("KEY", &[]).await, 2, &["which no program gets"]);
 

@@ -269,7 +269,7 @@ fn meaning(data: &[u8], key: &[u8], bound: &Bound, known_hosts: impl Fn() -> Str
         true => (PublicKey::from_bytes(&bound.host_key).ok()?.fingerprint(HashAlg::Sha256).to_string(), ssh::names_in(&known_hosts(), &bound.host_key)),
         false => Default::default(),
     };
-    Some(Signs::Login { user: line(user), host_key, host })
+    Some(Signs::Login { user: line(user), host_key, host, name: String::new() })
 }
 
 /// Ends when the program closes its end.
@@ -494,10 +494,11 @@ impl Host {
         let mut wire = Wire(message);
         let (Some(key), Some(data), Some(flags)) = (wire.text(), wire.text(), wire.number()) else { return Ok(None) };
         let Some((record, _)) = self.known_keys().await?.into_iter().find(|(_, one)| one == key) else { return Ok(None) };
-        let Some(signs) = meaning(data, key, bound, ssh::known_hosts) else {
+        let Some(mut signs) = meaning(data, key, bound, ssh::known_hosts) else {
             log::warn(&format!("A program wants {record} to sign something that is neither a login nor a file: refused"));
             return Ok(None);
         };
+        signs.call(&self.ssh_server_names());
         if ssh::is_sha_1(key, flags) {
             return Err(Error::BadInput(format!("the program or the server wants {record} to sign with SHA-1, which is not safe any more")));
         }

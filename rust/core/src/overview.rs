@@ -2,7 +2,7 @@
 
 use crate::setup::{self, DEFAULT_CLIENT};
 use crate::ssh_servers::{self, Signed, SshKeyView};
-use crate::{AccessEvent, AccessKind, Host, RecordInfo, Result, door::Order, matches};
+use crate::{AccessEvent, AccessKind, Host, RecordInfo, Result, door::Order, matches, permission::Signs};
 use chrono::{DateTime, FixedOffset, Local, TimeDelta};
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
@@ -57,8 +57,12 @@ impl Host {
     /// `home`: the home folder of this user, for the servers of the SSH keys.
     pub async fn overview(self: &Arc<Self>, home: &Path) -> Result<Overview> {
         let host = self.clone();
-        let Uses { records: mut used, signed, ssh, since } = tokio::task::spawn_blocking(move || host.uses()).await??;
+        let Uses { records: mut used, mut signed, mut ssh, since } = tokio::task::spawn_blocking(move || host.uses()).await??;
         let clients = setup::clients(&self.data)?;
+        // also in the lines from before the owner gave a name
+        let names = self.ssh_server_names();
+        signed.iter_mut().for_each(|s| s.signs.call(&names));
+        ssh.iter_mut().filter_map(|e| e.signs.as_mut()).for_each(|signs| signs.call(&names));
         let order = Order { client: DEFAULT_CLIENT.into(), ..Order::default() };
         let records = self.records_of(&order).await?;
         let ssh_keys = ssh_servers::in_home(home, &records, signed);
@@ -68,6 +72,15 @@ impl Host {
             info,
         });
         Ok(Overview { records: records.collect(), ssh_keys, ssh_uses: ssh.into_iter().rev().collect(), since })
+    }
+
+    /// The servers that somebody has logged in to through KeyKnock: their keys, and the names they had in known_hosts.
+    pub(crate) fn servers_seen(&self) -> Result<Vec<(String, String)>> {
+        let logins = self.uses()?.signed.into_iter().filter_map(|s| match s.signs {
+            Signs::Login { host_key, host, .. } if !host_key.is_empty() => Some((host_key, host)),
+            _ => None,
+        });
+        Ok(logins.collect())
     }
 
     fn uses(&self) -> Result<Uses> {

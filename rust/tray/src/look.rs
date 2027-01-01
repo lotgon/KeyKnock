@@ -54,7 +54,11 @@ pub fn set_up(ctx: &egui::Context) {
 }
 
 pub fn bold(text: impl Into<String>) -> RichText {
-    RichText::new(text).family(FontFamily::Name(BOLD.into()))
+    RichText::new(text).family(bold_family())
+}
+
+pub fn bold_family() -> FontFamily {
+    FontFamily::Name(BOLD.into())
 }
 
 /// What a secret gives. Everything is in red.

@@ -191,7 +191,7 @@ async fn the_first_read_asks_and_the_answer_is_remembered() {
 
     // the owner removes the rest on the OpenBao page: it holds for the very next read
     let page = store.page(&host).await;
-    setup::write_permissions(&page, &[]).await.unwrap();
+    setup::write_permissions(&page, &[], &Default::default()).await.unwrap();
     assert_eq!("500", one.get("acme/gitlab").await);
     owner.question();
 

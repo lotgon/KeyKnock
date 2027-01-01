@@ -1,5 +1,6 @@
 //! The questions to the owner. Closing one, or waiting too long, gives nothing and changes nothing.
 
+use crate::link::{self, Link, Msg, ServerToName};
 use crate::texts::{self, Tone};
 use crate::{look::{self, Picture}, windows::Window};
 use eframe::egui::{self, Button, Key, RichText, ScrollArea, Ui, ViewportCommand};
@@ -205,6 +206,8 @@ pub struct Ask {
     choices: Vec<(String, Answer)>,
     details: Details,
     clock: Clock,
+    /// `None`: the window for the name of a server can not be opened from here.
+    link: Option<Link>,
 }
 
 fn these(records: &[String]) -> &'static str {
@@ -221,7 +224,7 @@ fn kept_for(e: &AccessEvent, records: &[String], choices: &[(String, Answer)]) -
     // what runs behind a shell can not be told apart
     let app = if e.go_between { format!("what runs through {}", texts::head(&e.app).name) } else { texts::head(&e.app).name };
     let what = match &e.signs {
-        Some(Signs::Login { user, host, .. }) if host.is_empty() => format!("for the user {user} on this server with this key"),
+        Some(Signs::Login { user, host, name, .. }) if host.is_empty() && name.is_empty() => format!("for the user {user} on this server with this key"),
         Some(Signs::Login { user, .. }) => format!("for the user {user} on {} with this key", texts::subject(e)),
         Some(signs) => format!("for {} with this key", signs.what()),
         None => format!("for {}", these(records)),
@@ -249,7 +252,11 @@ impl Ask {
                 choices.push((format!("{one} for 1 hour"), Answer::CompanyForAnHour));
             }
         }
-        Ask { question: Some(question), choices, details: Details::default(), clock: Clock::new(seconds) }
+        Ask { question: Some(question), choices, details: Details::default(), clock: Clock::new(seconds), link: None }
+    }
+
+    pub fn linked(self, link: Link) -> Ask {
+        Ask { link: Some(link), ..self }
     }
 
     pub fn title(question: &ReadQuestion) -> String {
@@ -264,6 +271,10 @@ impl Ask {
 impl Window for Ask {
     fn is_over(&self) -> bool {
         self.question.as_ref().is_none_or(|q| q.reply.is_closed())
+    }
+
+    fn server_named(&mut self, ids: &[String], name: &str) {
+        link::rename(self.question.as_mut().and_then(|q| q.event.signs.as_mut()), ids, name);
     }
 
     fn show(&mut self, ui: &mut Ui) -> bool {
@@ -292,13 +303,28 @@ impl Window for Ask {
             head(ui, picture, e, asked.wants);
             field(ui, asked.name, |ui| {
                 big(ui, &asked.what);
+                if !asked.known_as.is_empty() {
+                    look::hint(ui, &asked.known_as);
+                }
                 if let Signs::Login { user, .. } = signs {
                     look::hint(ui, format!("as the user {user}"));
                 }
+                if let (Some(link), Some(server)) = (&self.link, ServerToName::of(Some(signs)))
+                    && server.name.is_empty()
+                    && ui.link(RichText::new("Give it a name...").small()).clicked()
+                {
+                    link.send(Msg::NameServer(server));
+                }
             });
-            field(ui, "Key", |ui| {
-                ui.label(&e.secret);
-                about(ui, &e.secret);
+            field(ui, "Key", |ui| match question.access.get(&e.secret) {
+                Some(access) => {
+                    ui.add(egui::Label::new(look::access(ui, access).family(look::bold_family())).wrap());
+                    look::hint(ui, &e.secret);
+                }
+                None => {
+                    ui.label(&e.secret);
+                    about(ui, &e.secret);
+                }
             });
             note = asked.note;
         } else if let [record] = &records[..] {

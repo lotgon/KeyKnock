@@ -84,6 +84,7 @@ pub fn is_full(access: &str) -> bool {
 /// What a line is about: the server of a login, the record, or the account when there is none. An SSH key is never in it, see [`ssh_key`].
 pub fn subject(e: &AccessEvent) -> String {
     match &e.signs {
+        Some(Signs::Login { name, .. }) if !name.is_empty() => name.clone(),
         Some(Signs::Login { host, host_key, .. }) => match host.split(", ").find(|name| !is_address(name)).or(host.split(", ").next()).unwrap_or_default() {
             "" if host_key.is_empty() => "unknown server".into(),
             "" => host_key.clone(),
@@ -223,28 +224,37 @@ pub fn go_between(app: &str) -> String {
     format!("{} runs other programs, and KeyKnock can not see which one asks. A permission holds for all of them.", app_name(app))
 }
 
+/// What the owner calls the server of a login, or empty.
+pub fn own_server_name(e: &AccessEvent) -> &str {
+    if let Some(Signs::Login { name, .. }) = &e.signs { name } else { "" }
+}
+
 /// The question about a signature.
 pub struct AskedSignature {
     pub wants: &'static str,
     /// The name of the field, and what stands in it.
     pub name: &'static str,
     pub what: String,
+    /// The names of the server in known_hosts, when the owner calls it something else.
+    pub known_as: String,
     /// What the owner should know about it.
     pub note: Option<String>,
 }
 
 pub fn asks_to_sign(signs: &Signs) -> AskedSignature {
+    let known_as = if let Signs::Login { name, host, .. } = signs && !name.is_empty() { host.clone() } else { String::new() };
     let (what, note) = match signs {
         Signs::Login { host_key, .. } if host_key.is_empty() => {
             ("not told".into(), Some("The program did not say to which server. It is an older ssh, or somebody on another computer asks through 'ssh -A'. Allow it only if you log in right now.".into()))
         }
+        Signs::Login { name, .. } if !name.is_empty() => (name.clone(), None),
         Signs::Login { host_key, host, .. } if host.is_empty() => ("unknown".into(), Some(format!("Your known_hosts has no name for this server. Its key is {host_key}."))),
         Signs::Login { host, .. } => (host.clone(), None),
         Signs::File { namespace } if namespace == "git" => ("a commit or a tag of git".into(), Some("KeyKnock can not see which one.".into())),
         Signs::File { namespace } => (format!("something for \"{namespace}\""), Some("KeyKnock can not see what it is.".into())),
     };
     let (wants, name) = if matches!(signs, Signs::Login { .. }) { ("log in to a server", "Server") } else { ("sign with your SSH key", "What") };
-    AskedSignature { wants, name, what, note }
+    AskedSignature { wants, name, what, known_as, note }
 }
 
 #[cfg(test)]
@@ -293,7 +303,7 @@ mod tests {
 
     #[test]
     fn a_server_is_called_by_its_name_and_not_by_its_address() {
-        let login = |host: &str| AccessEvent { signs: Some(Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: host.into() }), ..AccessEvent::new(AccessKind::Read, "default", "acme/web-ssh") };
+        let login = |host: &str| AccessEvent { signs: Some(Signs::Login { user: "deploy".into(), host_key: "SHA256:made-up".into(), host: host.into(), name: String::new() }), ..AccessEvent::new(AccessKind::Read, "default", "acme/web-ssh") };
         for (names, shown) in [
             ("web.example.com, web.lan", "web.example.com"),
             ("192.0.2.7, [192.0.2.7]:2222, fe80::1%4, web.example.com", "web.example.com"),
