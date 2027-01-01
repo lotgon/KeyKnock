@@ -146,7 +146,8 @@ own credentials under the same record names.
 
    `kk set` writes them beside the new record. After a change in the file, `kk vars` and `kk run` say that there is something new, and
    `kk describe` takes it over: each person sees the old and the new words in a KeyKnock window and allows it. Two projects that say different
-   things about one record would change it back and forth, so agree on the words like on the names.
+   things about one record would change it back and forth, so agree on the words like on the names. Everybody sees these words: `kk` does not take over
+   a line with something like `API_TOKEN=...` and a value in it.
 4. A new team member clones the project and runs `kk vars` (or just `kk run`): it lists what is
    missing on their computer and the `kk set` command for each.
 

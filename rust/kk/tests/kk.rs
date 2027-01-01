@@ -608,6 +608,18 @@ async fn changes_go_through_the_owner() {
     has(&kk.run(&["describe", "--file", "team.env"]).await, 2, &["team.env, above KK_C: a site is an address"]);
     kk.file("team.env", "# access: one\nKK_C=kk:many/two\n# access: other\nKK_D=kk:many/two#user\n");
     has(&kk.run(&["describe", "--file", "team.env"]).await, 2, &["above KK_D: another \"access:\" for many/two than before"]);
+    for (line, why) in [("# about: old one: API_PASSWORD=fake-old", "\"about:\" looks as if"), ("# access: A_TOKEN = fake-old", "\"access:\" looks as if"), (&format!("# about: {}", "x".repeat(600)), "description is too long")] {
+        kk.file("team.env", &format!("{line}\nKK_C=kk:many/two\n"));
+        let output = kk.run(&["describe", "--file", "team.env"]).await;
+        has(&output, 2, &["team.env, above KK_C: ", why]);
+        assert!(!output.text.contains("fake-old"));
+        // it does not stop a value or a program
+        has(&kk.show("KK_C", &["--file", "team.env"]).await, 7, &["SHOWN KK_C=***"]);
+        has(&kk.with(&[("KK_C", "fake-c")], &["set", "--from-env", "KK_C", "--file", "team.env"]).await, 0, &["left out what the file says about it: team.env, above KK_C", "stored many/two#value"]);
+    }
+    kk.file("team.env", "KK_A=kk:many/one\n# about: First\nKK_A=kk:many/one\n# about: Second, again\nKK_C=kk:many/two\n# about: First\nKK_E=kk:many/one#user\n");
+    has(&kk.run(&["describe", "--file", "team.env"]).await, 0, &["described many/one, many/two\n"]);
+    owner.changes.lock().unwrap().clear();
     // a new record of the project has its words from the beginning
     kk.file("keyknock.env", "# access: Read the wiki\n# about: The wiki\nKK_W=kk:team/wiki\nKK_X=kk:team/other # of a test\n");
     owner.changes.lock().unwrap().clear();

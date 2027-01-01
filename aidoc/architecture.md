@@ -115,8 +115,9 @@ an `Order` (account, reason, program, folder) and the changes with their values 
   `--access` of `kk set`. It is the first and biggest line of a question, before the name; one that begins with the word "Full" is red (`texts::is_full`). Changing a "Full" one into
   another is a red line in the window for changes: later questions would look harmless. KeyKnock does not know whether it is true.
 - **Words for a whole team**: the lines `# about:`, `# access:` and `# site:` above a variable in `keyknock.env` (`env_file::Notes`). `kk` compares them with the records
-  (`Door::check`, no line in the history) and asks for the difference: `kk describe` for records that are there, `kk set` with a new value. `kk vars` and `kk run` only say
-  that there is something new. An ordinary comment still fills only an empty description.
+  (`Door::check`, no line in the history) and asks for the difference: `kk describe` for records that are there, `kk set` for a new one. `kk vars` and `kk run` only say
+  that there is something new. A line that is too long, says two things about one record or looks like `API_TOKEN=...` with a value is refused by `kk describe`; storing a value and
+  starting a program go on without it. An ordinary comment still fills only an empty description.
 - **Settings** (`kk settings`): the audit log on and off and the folder of the backups are changes too (`Change::AuditLogOn`, `AuditLogOff`, `BackupsTo`), with red
   lines in the window. The order names the record of a token or key, never a value, and a key whose site is known is sent nowhere else
   (`Host::key_for`): a program could name a server of its own. The recovery phrase, the readable copy, an address with a password and servers stay in KeyKnock's own

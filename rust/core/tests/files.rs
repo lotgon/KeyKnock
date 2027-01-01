@@ -385,6 +385,7 @@ fn comments_become_a_description() {
         assert_eq!("", description_from(&["Jira", old]), "{old}");
     }
     assert_eq!("like X_TOKEN=kk:acme/jira, URL=x", description_from(&["like X_TOKEN=kk:acme/jira, URL=x"]));
+    assert!(has_secret_line("old one: API_PASSWORD = fake-1") && !has_secret_line("A_TOKEN=kk:acme/jira, URL=x, KEY="));
     let long = description_from(&[&"é".repeat(300)]);
     assert!(long.len() <= setup::LONGEST_DESCRIPTION && long.ends_with("é..."), "{}", long.len());
 }
