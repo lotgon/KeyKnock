@@ -332,9 +332,12 @@ async fn run(mut args: Vec<OsString>) -> Result<i32> {
     let secrets: Vec<_> = wanted.iter().filter_map(|(_, secret)| secret.as_ref().map(SecretRef::full)).collect();
     // all or nothing: KeyKnock looks first whether everything is there, and then asks one question for all of it
     let values = if secrets.is_empty() { Default::default() } else { values(&order(&o, &program), &secrets, &wanted).await? };
-    // only a hint, so nothing about it stops the program
-    if let Ok(notes) = shared_notes(&file, &wanted) && !notes.is_empty() && let Ok(checks) = door()?.check(&order(&o, &program), &secrets).await {
-        let news = news(&notes, &secrets, &checks);
+    // only a hint, so nothing about it stops the program, and only records with notes are looked up for it
+    if let Ok(notes) = shared_notes(&file, &wanted) && !notes.is_empty() && let Ok(door) = door() {
+        let is_noted = |secret: &SecretRef| notes.iter().any(|(record, _)| *record == secret.written());
+        let noted: Vec<_> = wanted.iter().filter_map(|(_, secret)| secret.as_ref()).filter(|secret| is_noted(secret)).map(SecretRef::full).collect();
+        let checks = door.check(&order(&o, &program), &noted).await.unwrap_or_default();
+        let news = news(&notes, &noted, &checks);
         if !news.is_empty() {
             note(format!("kk: {}", news_text(&file, &news)));
         }
@@ -512,7 +515,7 @@ async fn set(o: Options) -> Result<i32> {
     // everybody who has the project gets the same words about the same record
     if let Ok((file, mut variables)) = project_file(None) {
         variables.retain(|(_, of)| of.as_ref().is_some_and(|of| of.written() == secret.written()));
-        let shared = of_new_records(&o, shared_notes(&file, &variables)?).await?;
+        let shared = of_new_records(&o, &file, &variables).await?;
         notes = shared.into_iter().next().map(|(_, notes)| notes).unwrap_or_default();
         if o.get("--about").is_none() {
             changes.extend(descriptions(&variables));
@@ -553,7 +556,7 @@ async fn set_from_project(o: &Options, names: &[&str]) -> Result<i32> {
         changes.push(Change::Set { secret: secret.full(), value: Zeroizing::new(value) });
     }
     changes.extend(descriptions(&described));
-    let shared = of_new_records(o, shared_notes(&file, &described)?).await?;
+    let shared = of_new_records(o, &file, &described).await?;
     changes.extend(shared.iter().flat_map(|(record, notes)| noted(record, notes)));
     change(o, "kk set", &changes).await?;
     for c in &changes {
@@ -573,7 +576,12 @@ fn shared_notes(file: &Path, variables: &[Variable]) -> Result<Vec<(String, Note
         let wrong = |x: String| usage(format!("{}, above {}: {x}", file.display(), line.key));
         let mut notes = line.notes.clone();
         notes.site = setup::check_site(&notes.site).map_err(|x| wrong(x.to_string()))?;
+        setup::check_description(&notes.about).map_err(|x| wrong(x.to_string()))?;
         setup::check_access(&notes.access).map_err(|x| wrong(x.to_string()))?;
+        // everybody sees them
+        if let Some((name, _)) = notes.each().into_iter().find(|(_, text)| has_secret_line(text)) {
+            return Err(wrong(format!("\"{name}:\" looks as if it has a secret value in it")));
+        }
         let at = result.iter().position(|(of, _)| *of == record).unwrap_or_else(|| {
             result.push((record.clone(), Notes::default()));
             result.len() - 1
@@ -592,7 +600,12 @@ fn shared_notes(file: &Path, variables: &[Variable]) -> Result<Vec<(String, Note
 }
 
 /// A new value for a record that is there does not change the words about it: `kk describe` does that, with a question of its own.
-async fn of_new_records(o: &Options, mut notes: Vec<(String, Notes)>) -> Result<Vec<(String, Notes)>> {
+/// The value is what counts here, so a wrong line in the file is only said.
+async fn of_new_records(o: &Options, file: &Path, variables: &[Variable]) -> Result<Vec<(String, Notes)>> {
+    let mut notes = shared_notes(file, variables).unwrap_or_else(|x| {
+        note(format!("kk: left out what the file says about it: {}", x.text));
+        vec![]
+    });
     if notes.is_empty() {
         return Ok(notes);
     }
@@ -666,7 +679,8 @@ async fn describe(o: Options) -> Result<i32> {
                 changes.extend(news(&notes, &secrets, &checks).iter().flat_map(|(record, notes)| noted(record, notes)));
             }
             let mut done = if changes.is_empty() { vec![] } else { change(&o, "kk describe", &changes).await? };
-            done.dedup();
+            let mut seen = HashSet::new();
+            done.retain(|record| seen.insert(record.clone()));
             say(if done.is_empty() { "nothing to do: the records that are here have descriptions".into() } else { format!("described {}", done.join(", ")) });
         }
         [record, text] if o.get("--file").is_none() => {

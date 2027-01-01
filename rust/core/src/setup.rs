@@ -486,7 +486,7 @@ impl Note {
 /// OpenBao takes no more, in bytes.
 pub const LONGEST_DESCRIPTION: usize = 512;
 
-pub(crate) fn check_description(text: &str) -> Result<String> {
+pub fn check_description(text: &str) -> Result<String> {
     let text = all_in_one_line(text);
     if text.len() > LONGEST_DESCRIPTION {
         return Err(Error::BadInput(format!("the description is too long: {} bytes, and {LONGEST_DESCRIPTION} is the most (about 250 letters that are not Latin)", text.len())));

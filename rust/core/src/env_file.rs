@@ -126,8 +126,7 @@ pub fn description_from(comments: &[&str]) -> String {
         }
     }
     let mut text = parts.join("; ");
-    let words = text.replace(" =", "=").replace("= ", "=");
-    if words.split_whitespace().filter_map(parse_env_line).any(|e| looks_secret(&e.key) && !e.value.is_empty() && !e.value.starts_with(SecretRef::SCHEME)) {
+    if has_secret_line(&text) {
         return String::new();
     }
     if text.len() > LONGEST_DESCRIPTION {
@@ -135,6 +134,12 @@ pub fn description_from(comments: &[&str]) -> String {
         text += "...";
     }
     text
+}
+
+/// True when a text looks like a line with a secret that somebody has switched off: "API_TOKEN=...".
+pub fn has_secret_line(text: &str) -> bool {
+    let words = text.replace(" =", "=").replace("= ", "=");
+    words.split_whitespace().filter_map(parse_env_line).any(|e| looks_secret(&e.key) && !e.value.is_empty() && !e.value.starts_with(SecretRef::SCHEME))
 }
 
 /// Lines whose value can not be moved safely. They are named by number only: such a line may be a part of a secret.
