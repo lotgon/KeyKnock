@@ -289,11 +289,18 @@ async fn an_openbao_that_does_not_answer_is_started_again() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         assert!(client.answers(Duration::from_secs(2)).await);
+        // also not for the login that KeyKnock tries itself, 5 seconds after the start
+        let (password, limit) = (json!({ "password": "x" }), Duration::from_secs(2));
+        let login = client.send(Method::POST, "auth/userpass/login/somebody", Some(&password));
+        assert_eq!(400, tokio::time::timeout(limit, login).await.unwrap().unwrap().0);
+        tokio::time::sleep(Duration::from_secs(6)).await;
         let question = owner.open.lock().unwrap().remove(0);
         question.reply.send(Answer::Once);
     };
     assert_eq!("fake-prod-pass", tokio::join!(read(&client, "acme/prod-db"), answered).0);
     assert!(owner.problems.lock().unwrap().is_empty());
+    let logins: Vec<_> = all_lines(&host).into_iter().filter(|e| e.kind == AccessKind::LoginFailed).map(|e| e.who).collect();
+    assert_eq!(["somebody"], *logins, "KeyKnock's own try is not in the history");
 
     // it hangs: started again, with the same store, and said once
     let before = host.bao_pid();

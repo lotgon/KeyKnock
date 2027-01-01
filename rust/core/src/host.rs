@@ -1,11 +1,12 @@
 use crate::changes::{ChangeQuestion, Running};
 use crate::data_folder::new_password;
+use crate::bao_client::login_path;
 use crate::gate::{PERMISSIONS_PATH, RULES_MOUNT, SERVERS_DATA, SERVERS_META, TRAY_USER};
 use crate::outside::Outgoing;
 use crate::questions::{Questions, ReadQuestion, Saved};
 use crate::recovery::RECOVERY_PHRASE;
 use crate::{AccessEvent, AccessKind, BackupState, BaoClient, BaoServer, Caller, DataFolder, Error, History, Reported, Result, Settings, StoreKey};
-use crate::{Verdict, door, log, new_token::{Pasted, TokenQuestion}, record::has_rule, server::Login, setup, ssh_agent::KnownKeys};
+use crate::{Verdict, door, hang, log, new_token::{Pasted, TokenQuestion}, record::has_rule, server::Login, setup, ssh_agent::KnownKeys};
 use axum::{Extension, Router, routing::post};
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::StatusCode;
@@ -70,6 +71,8 @@ pub struct Host {
     pub(crate) key: Mutex<Arc<StoreKey>>,
     // A new secret for every run: only the OpenBao we started can report to us.
     hook_secret: Zeroizing<String>,
+    /// The beginning of account names that nobody has: KeyKnock tries a login with them to see whether OpenBao hangs.
+    nobody: String,
     /// KeyKnock's own login.
     tray_login: Mutex<BaoClient>,
     server: Mutex<Option<BaoServer>>,
@@ -131,6 +134,7 @@ impl Host {
             history: History::new(data.history_file()),
             key: Mutex::new(Arc::new(key)),
             hook_secret: new_password(),
+            nobody: format!("nobody-{}-", &new_password()[..32]),
             tray_login: Mutex::new(BaoClient::new(settings.address())),
             server: Mutex::default(),
             stop: CancellationToken::new(),
@@ -321,28 +325,14 @@ impl Host {
         }
     }
 
-    /// OpenBao can hang (see aidoc/openbao-notes.md), and then nobody gets a secret until it is started again.
     async fn watch_answers(self: Arc<Self>) {
-        const LIMIT: u32 = 3; // one late answer is normal, for example after the computer slept
         let bao = BaoClient::new(self.settings.address());
-        let mut missed = 0;
         loop {
-            if missed == 0 {
-                sleep(Duration::from_secs(5)).await;
-            }
             // the setup and a restore block it for a while
-            if !self.data.is_set_up() || bao.answers(Duration::from_secs(10)).await {
-                missed = 0;
-                continue;
-            }
-            missed += 1;
-            log::info(&format!("OpenBao did not answer for 10 seconds ({missed} of {LIMIT})"));
-            if missed == LIMIT {
-                self.warn("OpenBao does not answer, starting it again");
-                if let Some(server) = &*self.server.lock().unwrap() {
-                    server.restart();
-                }
-                missed = 0;
+            hang::wait_for_hang(&bao, &self.nobody, &hang::USUAL, || !self.data.is_set_up()).await;
+            self.warn("OpenBao does not answer, starting it again");
+            if let Some(server) = &*self.server.lock().unwrap() {
+                server.restart();
             }
         }
     }
@@ -363,6 +353,9 @@ impl Host {
         }
         // After it: what happened.
         let Some(Reported { event: mut e, path, change, client }) = Reported::done(&record) else { return Ok(StatusCode::OK) };
+        if path.starts_with(&login_path(&self.nobody)) {
+            return Ok(StatusCode::OK); // KeyKnock looked whether OpenBao hangs
+        }
         let id = e.request_id.clone().unwrap_or_default();
         let decision = self.asked.lock().unwrap().get(&id).and_then(|d| d.peek().copied()).flatten();
         if decision.is_some_and(|kind| !may_pass(kind)) {

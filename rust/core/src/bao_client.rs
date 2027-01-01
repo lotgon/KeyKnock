@@ -129,6 +129,12 @@ impl BaoClient {
         tokio::time::timeout(limit, self.http.get(format!("{}/v1/sys/seal-status", self.address)).send()).await.is_ok()
     }
 
+    /// The same for a login of an account that does not exist. OpenBao has to look into its database for it, where a hang can be that
+    /// [`BaoClient::answers`] does not see. Audited, so KeyKnock has to be there.
+    pub(crate) async fn answers_login(&self, nobody: &str, limit: Duration) -> bool {
+        tokio::time::timeout(limit, self.send(Method::POST, &login_path(nobody), Some(&json!({ "password": "none" })))).await.is_ok()
+    }
+
     pub async fn wait_for(&self, health: &[u16]) -> Result<()> {
         let end = Instant::now() + Duration::from_secs(60);
         loop {

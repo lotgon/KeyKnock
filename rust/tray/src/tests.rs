@@ -1034,8 +1034,18 @@ async fn the_secrets_are_listed_with_what_became_of_them() {
     news.fetch_add(1, Ordering::Relaxed);
     ssh.wait_for("All servers of the shop");
     assert!(ssh.0.query_all_by_label("The web shop").next().is_some() && ssh.has("deploy@web.example.com") && ssh.0.query_by_label("acme/web-ssh").is_some());
+    // the same name for another server, and for two keys at once: said first
+    let two = ServerToName { ids: vec!["SHA256:other".into(), "SHA256:third".into()], name: String::new(), known_as: "web2.example.com".into() };
+    let mut name = Screen::new(NameWindow::new(Link::new(egui::Context::default(), tokio::runtime::Handle::current()).0, host.clone(), two.clone()));
+    assert!(name.has("It had 2 different keys at its logins, and the name is for all of them: SHA256:other, SHA256:third"));
+    name.fill("Name", "the web-shop");
+    name.press("Save");
+    name.wait_for("Another server is called so");
+    name.press("Save");
+    name.wait_until(|name| !name.is_open());
+    assert!(host.name_server(&two.ids, "", false).await.unwrap());
     // and back, for what follows
-    host.name_server(&server.ids, "").await.unwrap();
+    assert!(host.name_server(&server.ids, "", false).await.unwrap());
     page.send(reqwest::Method::PATCH, "secrets/metadata/acme/web-ssh", Some(&serde_json::json!({ "custom_metadata": { "access": null } }))).await.unwrap();
     news.fetch_add(1, Ordering::Relaxed);
     ssh.wait_until(|ssh| !ssh.has("The web shop") && !ssh.has("All servers of the shop"));

@@ -238,14 +238,18 @@ impl Host {
     }
 
     /// The owner calls servers with these keys so, in a window of KeyKnock: nobody is asked.
-    pub async fn name_server(&self, ids: &[String], name: &str) -> Result<()> {
+    /// `false`: another server is called so, and nothing was written. It can be the same one with a new key, so `also_taken` writes it.
+    pub async fn name_server(&self, ids: &[String], name: &str, also_taken: bool) -> Result<bool> {
         // the owner sits before this window, and another question may wait for hours
         let _changing = tokio::time::timeout(Duration::from_secs(3), self.changing.lock()).await.map_err(|_| Error::State("Another change waits for your answer in a window of KeyKnock. Answer it first, then save this one.".into()))?;
         let steps = self.plan_server_names(ids.iter().map(|id| Ok((id.clone(), setup::check_server_name(name)?))).collect::<Result<_>>()?, true)?;
-        if steps.is_empty() {
-            return Ok(());
+        if !also_taken && steps.iter().any(|step| step.lines.iter().any(|line| line.weakens)) {
+            return Ok(false);
         }
-        self.carry(&own_change(""), steps).await.map(drop)
+        if !steps.is_empty() {
+            self.carry(&own_change(""), steps).await?;
+        }
+        Ok(true)
     }
 
     /// Notes the site of a record on this computer when none is noted. Nobody is asked: the owner has just used the two together
@@ -317,10 +321,7 @@ impl Host {
                 setup::write_note(bao, record, *note, text).await?;
             }
             Act::ServerName { id, name, before } => {
-                if self.ssh_server_names().get(id).cloned().unwrap_or_default() != *before {
-                    return Err(Error::State("somebody changed the name of this server meanwhile, so it was not written".into()));
-                }
-                self.write_server_name(e, id, name).await?;
+                self.write_server_name(e, id, name, before).await?;
             }
             Act::Rules(wanted) => {
                 let mut rules = setup::read_ask_rules(bao).await?;
@@ -550,7 +551,7 @@ impl Host {
                 }
                 if !name.is_empty() {
                     // later questions would show the name of a server that the owner trusts
-                    let is_other = |other: &String, known: &str| !ids.contains(other) && known.to_lowercase() == name.to_lowercase();
+                    let is_other = |other: &String, known: &str| !ids.contains(other) && setup::as_it_looks(known) == setup::as_it_looks(&name);
                     let is_taken = names.iter().any(|(other, known)| is_other(other, known))
                         || seen.iter().any(|(other, hosts)| hosts.split(", ").any(|known| is_other(other, known)))
                         || steps.iter().any(|s| matches!(&s.act, Act::ServerName { id: other, name: known, .. } if is_other(other, known)));

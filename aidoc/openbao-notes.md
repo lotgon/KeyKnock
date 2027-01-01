@@ -100,11 +100,13 @@ KeyKnock does not use these any more (see "The phrase, and no owner password" in
   the test of the phrase hung 2 times out of 4 without it, and 0 of 4 with it. A store over 64 MB could hang again.
 - Two older hangs may have the same cause, not proven: `DELETE sys/mounts/<name>` of a kv v2 mount that never answered (seen in a loop of create + delete on the 13th
   cycle), and one start right after a restore (264 more starts did not show it again). KeyKnock still deletes no mount.
-- The watch in `host.rs` stays: it notices a hang by `sys/seal-status` and starts OpenBao again.
-  **Gap:** in some hangs without the setting `sys/seal-status` still answered, while logins that need a read from the database did not. `watch_answers` does not see those.
+- The watch in `host.rs` stays: it notices a hang by `sys/seal-status` and starts OpenBao again. In some hangs without the setting `sys/seal-status` still answered, while logins
+  that need a read from the database did not. So it also tries a login of an account that does not exist, each time another one (`hang.rs`).
 
 ## Other facts
 
+- A mistake that the request made (a wrong password, a policy that can not be read, 400) is no `error` in the audit record: `error` is missing, and the answer has
+  `response.data.error`, as a hash. Seen on 2027-01-01 with 2.7.4; before 0.3.18 KeyKnock did not record a wrong password because of this, and called such a change done.
 - OpenBao has no events subsystem (`sys/events` does not exist), so audit devices are the only
   hook. (From reading the repository and docs, not from an experiment.)
 - The Windows build needs no Docker. Verify a download: GPG signature of `checksums.txt` and the

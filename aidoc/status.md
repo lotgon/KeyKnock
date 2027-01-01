@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-31. Update this file in the same commit as the work.
+Last updated: 2027-01-01. Update this file in the same commit as the work.
 
 ## Works
 
@@ -55,7 +55,9 @@ Last updated: 2026-12-31. Update this file in the same commit as the work.
 | The icon of the asking program at the top of a question, for signed programs on Windows | test that reads the icon of a real program; seen as pictures, dark, with the icons of real programs. On the owner's PC since 0.3.11 (2026-12-30) |
 | Pictures in the questions, before the first line and on the main button; the lines of a change under each other | tests of the windows; every kind seen as a picture, dark. On the owner's PC since 0.3.5 |
 | Lines about SSH logins: the server first, then the user, the key apart from both, in the corner, the details, the history and the permissions | tests of the windows; corner and details seen as pictures. On the owner's PC since 0.3.6 |
-| The owner's names for servers, and the access of an SSH key, in the question, the details, the SSH keys window and the history; `kk ssh name` (0.3.17, in place of the link to `known_hosts`) | tests against a real OpenBao through the real pipe, and of the windows; seen as pictures, light. Not on the owner's PC yet |
+| The owner's names for servers, and the access of an SSH key, in the question, the details, the SSH keys window and the history; `kk ssh name` (0.3.17, in place of the link to `known_hosts`) | tests against a real OpenBao through the real pipe, and of the windows; seen as pictures, light. On the owner's PC since 2027-01-01, with his names for seven servers and five keys |
+| A wrong password at a login of OpenBao, and every other request that OpenBao answers with a mistake, is a failure in the history (0.3.18); before, the login had no line and the rest looked done | test against a real OpenBao. Not on the owner's PC yet |
+| A wrong line in `keyknock.env` leaves out only the words about its own record; a name that another server has, or that looks the same, is said before it is saved (0.3.18) | tests of `kk` and of the window |
 | A question says for which program, and for what, "Always" and "1 hour" hold | tests of the windows; seen as pictures, dark. On the owner's PC since 0.3.8 |
 | `kk settings`: the audit log and the folder of the backups, after the owner's click | tests against a real OpenBao with a made-up HSM: denied, allowed, a key for another site refused, KeyKnock closed in the middle of the first backup, the settings changed while the question was open. On the owner's PC since 0.3.14 (2026-12-31) |
 | What a secret gives (`kk access`, `--access`) as the first line of a question, red for "Full..."; words for a whole team in `keyknock.env` | tests against a real OpenBao and of the windows; seen as pictures, the owner chose it from one. On the owner's PC since 0.3.15 (2026-12-31), with the words of 17 records |
@@ -133,7 +135,7 @@ independent of the backup work; 10 needs 9.
 | [28](https://github.com/lotgon/KeyKnock/issues/28) | Show who really asks | done 2026-12-23; on the owner's store since then: one question answered with "once" |
 | [29](https://github.com/lotgon/KeyKnock/issues/29) | Ask at the first read, remember the answer, take it back | done 2026-12-23; on the owner's store since then: one question answered with "once" |
 | [30](https://github.com/lotgon/KeyKnock/issues/30) | Small gaps from the review | done 2026-12-26. The history is still not in a backup, the restore window says so |
-| [36](https://github.com/lotgon/KeyKnock/issues/36) | A hang of OpenBao in which `sys/seal-status` still answers | |
+| [36](https://github.com/lotgon/KeyKnock/issues/36) | A hang of OpenBao in which `sys/seal-status` still answers | done 2027-01-01 (0.3.18): a login of an account that does not exist is tried once a minute. Tested with a stand-in that answers only the status; the real hang was not made again |
 | [37](https://github.com/lotgon/KeyKnock/issues/37) | Connect to an OpenBao that somebody else runs | **paused by the owner on 2026-12-26, see the top of `external.md`**; 41; designed 2026-12-24, see `external.md`; all 6 steps are built; tried on 2026-12-25 with a throwaway OpenBao 2.7.4 on another machine of the home network, over https with a CA of its own, a throwaway store and the installed `kk`: reads, refusals, KV version 1, a wrong password, the server sealed and stopped, the place by default. The owner added a server on the page "Servers" on 2026-12-26. Not tried: a server that somebody else really runs |
 | [38](https://github.com/lotgon/KeyKnock/issues/38) | Corner window: history and take back | done 2026-12-24 (Rust), on the owner's PC since then; its buttons were not clicked by a person yet |
 | [39](https://github.com/lotgon/KeyKnock/issues/39) | MCP server | the door of 37, which is built |

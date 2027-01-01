@@ -336,7 +336,8 @@ async fn run(mut args: Vec<OsString>) -> Result<i32> {
     // all or nothing: KeyKnock looks first whether everything is there, and then asks one question for all of it
     let values = if secrets.is_empty() { Default::default() } else { values(&order(&o, &program), &secrets, &wanted).await? };
     // only a hint, so nothing about it stops the program, and only records with notes are looked up for it
-    if let Ok(notes) = shared_notes(&file, &wanted) && !notes.is_empty() && let Ok(door) = door() {
+    let (notes, _) = shared_notes(&file, &wanted);
+    if !notes.is_empty() && let Ok(door) = door() {
         let is_noted = |secret: &SecretRef| notes.iter().any(|(record, _)| *record == secret.written());
         let noted: Vec<_> = wanted.iter().filter_map(|(_, secret)| secret.as_ref()).filter(|secret| is_noted(secret)).map(SecretRef::full).collect();
         let checks = door.check(&order(&o, &program), &noted).await.unwrap_or_default();
@@ -413,13 +414,11 @@ async fn vars(o: Options) -> Result<i32> {
     let order = order(&o, "kk vars");
     let secrets: Vec<_> = variables.iter().filter_map(|(_, secret)| secret.as_ref().map(SecretRef::full)).collect();
     let checks = door()?.check(&order, &secrets).await?;
-    let news = match shared_notes(&file, &variables) {
-        Ok(notes) => news(&notes, &secrets, &checks),
-        Err(x) => {
-            note(format!("kk: {}", x.text));
-            vec![]
-        }
-    };
+    let (notes, wrong) = shared_notes(&file, &variables);
+    for x in wrong {
+        note(format!("kk: {}", x.text));
+    }
+    let news = news(&notes, &secrets, &checks);
     let mut checks = checks.into_iter();
 
     let mut rows = vec![];
@@ -571,44 +570,53 @@ async fn set_from_project(o: &Options, names: &[&str]) -> Result<i32> {
 }
 
 /// What the file says for everybody about each record, see [`Notes`]. Several variables can be fields of one record.
-fn shared_notes(file: &Path, variables: &[Variable]) -> Result<Vec<(String, Notes)>> {
-    let mut result: Vec<(String, Notes)> = vec![];
+/// The errors are about records that are left out.
+fn shared_notes(file: &Path, variables: &[Variable]) -> (Vec<(String, Notes)>, Vec<Stop>) {
+    let (mut result, mut wrong): (Vec<(String, Notes)>, Vec<_>) = Default::default();
     for (line, secret) in variables {
         let Some(secret) = secret.as_ref().filter(|_| !line.notes.is_empty()) else { continue };
         let record = secret.written();
-        let wrong = |x: String| usage(format!("{}, above {}: {x}", file.display(), line.key));
-        let mut notes = line.notes.clone();
-        notes.site = setup::check_site(&notes.site).map_err(|x| wrong(x.to_string()))?;
-        setup::check_description(&notes.about).map_err(|x| wrong(x.to_string()))?;
-        setup::check_access(&notes.access).map_err(|x| wrong(x.to_string()))?;
-        // everybody sees them
-        if let Some((name, _)) = notes.each().into_iter().find(|(_, text)| has_secret_line(text)) {
-            return Err(wrong(format!("\"{name}:\" looks as if it has a secret value in it")));
-        }
-        let at = result.iter().position(|(of, _)| *of == record).unwrap_or_else(|| {
-            result.push((record.clone(), Notes::default()));
-            result.len() - 1
-        });
-        let known = &mut result[at].1;
-        for (name, known, new) in [("about", &mut known.about, notes.about), ("site", &mut known.site, notes.site), ("access", &mut known.access, notes.access)] {
-            if !known.is_empty() && !new.is_empty() && *known != new {
-                return Err(wrong(format!("another \"{name}:\" for {record} than before")));
-            }
-            if !new.is_empty() {
-                *known = new;
-            }
+        if let Err(x) = add_notes(&mut result, file, line, &record) {
+            wrong.push((record, x));
         }
     }
-    Ok(result)
+    result.retain(|(record, _)| !wrong.iter().any(|(of, _)| of == record));
+    (result, wrong.into_iter().map(|(_, x)| x).collect())
+}
+
+fn add_notes(result: &mut Vec<(String, Notes)>, file: &Path, line: &EnvLine, record: &str) -> Result<()> {
+    let wrong = |x: String| usage(format!("{}, above {}: {x}", file.display(), line.key));
+    let mut notes = line.notes.clone();
+    notes.site = setup::check_site(&notes.site).map_err(|x| wrong(x.to_string()))?;
+    setup::check_description(&notes.about).map_err(|x| wrong(x.to_string()))?;
+    setup::check_access(&notes.access).map_err(|x| wrong(x.to_string()))?;
+    // everybody sees them
+    if let Some((name, _)) = notes.each().into_iter().find(|(_, text)| has_secret_line(text)) {
+        return Err(wrong(format!("\"{name}:\" looks as if it has a secret value in it")));
+    }
+    let at = result.iter().position(|(of, _)| *of == record).unwrap_or_else(|| {
+        result.push((record.to_owned(), Notes::default()));
+        result.len() - 1
+    });
+    let known = &mut result[at].1;
+    for (name, known, new) in [("about", &mut known.about, notes.about), ("site", &mut known.site, notes.site), ("access", &mut known.access, notes.access)] {
+        if !known.is_empty() && !new.is_empty() && *known != new {
+            return Err(wrong(format!("another \"{name}:\" for {record} than before")));
+        }
+        if !new.is_empty() {
+            *known = new;
+        }
+    }
+    Ok(())
 }
 
 /// A new value for a record that is there does not change the words about it: `kk describe` does that, with a question of its own.
-/// The value is what counts here, so a wrong line in the file is only said.
+/// The value is what counts here, so a wrong line in the file is only said, and the other records keep their words.
 async fn of_new_records(o: &Options, file: &Path, variables: &[Variable]) -> Result<Vec<(String, Notes)>> {
-    let mut notes = shared_notes(file, variables).unwrap_or_else(|x| {
+    let (mut notes, wrong) = shared_notes(file, variables);
+    for x in wrong {
         note(format!("kk: left out what the file says about it: {}", x.text));
-        vec![]
-    });
+    }
     if notes.is_empty() {
         return Ok(notes);
     }
@@ -672,7 +680,10 @@ async fn describe(o: Options) -> Result<i32> {
         [] => {
             let (file, variables) = project_file(o.get("--file"))?;
             let mut changes = descriptions(&variables);
-            let notes = shared_notes(&file, &variables)?;
+            let (notes, wrong) = shared_notes(&file, &variables);
+            if let Some(x) = wrong.into_iter().next() {
+                return Err(x);
+            }
             if changes.is_empty() && notes.is_empty() {
                 return Err(usage(format!("{} has no comments for its records", file.display())));
             }

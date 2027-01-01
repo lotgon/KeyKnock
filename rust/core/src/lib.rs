@@ -12,6 +12,7 @@ mod data_folder;
 mod door;
 mod env_file;
 mod gate;
+mod hang;
 mod history;
 mod host;
 mod hsm;

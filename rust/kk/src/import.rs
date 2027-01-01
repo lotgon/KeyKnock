@@ -174,10 +174,9 @@ impl Plan {
         if !changes.is_empty() {
             changes.extend(descriptions(&described));
             let is_new: HashSet<_> = changes.iter().filter_map(|c| if let Change::Set { secret, .. } = c { Some(secret.parse::<SecretRef>().ok()?.written()) } else { None }).collect();
-            match shared_notes(Path::new("the file"), &described) {
-                Ok(notes) => changes.extend(notes.iter().filter(|(record, _)| is_new.contains(record)).flat_map(|(record, notes)| noted(record, notes))),
-                Err(x) => report.push(format!("  comments: not taken over, because in {}", x.text)),
-            }
+            let (notes, wrong) = shared_notes(Path::new("the file"), &described);
+            changes.extend(notes.iter().filter(|(record, _)| is_new.contains(record)).flat_map(|(record, notes)| noted(record, notes)));
+            report.extend(wrong.iter().map(|x| format!("  comments: not taken over, because in {}", x.text)));
         }
         Plan { text: format!("{HEADER}{text}"), changes, report, problems }
     }
