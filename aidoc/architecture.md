@@ -34,7 +34,7 @@ and OpenBao refuses a request when no audit device accepted the record. So:
 Details that matter (`host.rs`):
 
 - `bao.exe` is started again when it ends, and also when it hangs: every 5 seconds KeyKnock asks `sys/seal-status`, and after three times
-  10 seconds without an answer it ends the process (about 35 seconds). Once a minute it also tries a login of an account that does not exist (`hang.rs`): for that OpenBao has to look into its database, and there was a hang in which only that got no answer. The names begin with a random text of this run, and the history leaves them out. That path is not audited, so a question that waits for the owner does not
+  10 seconds without an answer it ends the process (about 35 seconds). Once a minute it also tries a login of an account that does not exist (`hang.rs`): for that OpenBao has to look into its database, and there was a hang in which only that got no answer. The names begin with a random text of this run, and the history leaves them out. The status is not audited, and the login passes the audit hook without a question (`gate.rs`), so a question that waits for the owner does not
   look like a hang. Not during the setup or a restore, which block OpenBao for a while.
 - **A password goes only to KeyKnock's own OpenBao.** While `bao.exe` is down, any program can take its port. So before every login KeyKnock checks that the
   process it started, and no other one, listens at 127.0.0.1 with this port (`BaoServer::check`; somebody at 0.0.0.0 does not matter, the system prefers the exact address). `kk` has no login: it goes through the door, see [rust.md](rust.md).

@@ -191,7 +191,7 @@ kk run --why "weekly report" -- python report.py   # the program gets the variab
 ```powershell
 kk ssh add $HOME\.ssh\id_ed25519 --to acme/web-ssh   # stores the key; one with a passphrase asks for it, hidden
 kk ssh config                                        # once: leads ssh to KeyKnock, with lines at the beginning of ~/.ssh/config
-ssh deploy@web.example.com                           # KeyKnock asks: log in to web.example.com as deploy?
+ssh deploy@web.example.com                           # KeyKnock asks about a login to a server: web.example.com, as the user deploy
 kk ssh name web.example.com="The web shop"           # your name for this server, or click "Give it a name..." in the question
 kk access acme/web-ssh="Servers of the web shop"     # and words for the key
 ```
