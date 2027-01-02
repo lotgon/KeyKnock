@@ -10,7 +10,8 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo build --release --locked
 ```
 
-GitHub runs the first two on Windows, Linux and macOS. On Windows `%USERPROFILE%\.cargo\bin` may be missing in PATH.
+GitHub runs the first two on Windows, Linux and macOS; all three have to pass before a merge. A test that starts `kk` needs
+`Store::shared`: with `Store::new` the Keychain of macOS asks a user who is not there. On Windows `%USERPROFILE%\.cargo\bin` may be missing in PATH.
 
 `KEYKNOCK_BAO` = the path of `bao.exe`; without it the tests with a real OpenBao only say SKIPPED (on GitHub they fail). The code for the other systems can be checked from
 Windows: `cargo clippy --all-targets --target x86_64-unknown-linux-gnu --target-dir target/linux`, the same with `aarch64-apple-darwin`. Since the TLS library came in

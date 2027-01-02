@@ -56,7 +56,7 @@ Last updated: 2027-01-01. Update this file in the same commit as the work.
 | Pictures in the questions, before the first line and on the main button; the lines of a change under each other | tests of the windows; every kind seen as a picture, dark. On the owner's PC since 0.3.5 |
 | Lines about SSH logins: the server first, then the user, the key apart from both, in the corner, the details, the history and the permissions | tests of the windows; corner and details seen as pictures. On the owner's PC since 0.3.6 |
 | The owner's names for servers, and the access of an SSH key, in the question, the details, the SSH keys window and the history; `kk ssh name` (0.3.17, in place of the link to `known_hosts`) | tests against a real OpenBao through the real pipe, and of the windows; seen as pictures, light. On the owner's PC since 2027-01-01, with his names for seven servers and five keys |
-| A wrong password at a login of OpenBao, and every other request that OpenBao answers with a mistake, is a failure in the history (0.3.18); before, the login had no line and the rest looked done | test against a real OpenBao. Not on the owner's PC yet |
+| A wrong password at a login of OpenBao, and every other request that OpenBao answers with a mistake, is a failure in the history (0.3.18); before, the login had no line and the rest looked done | test against a real OpenBao. On the owner's PC since 2027-01-02 |
 | A wrong line in `keyknock.env` leaves out only the words about its own record; a name that another server has, or that looks the same, is said before it is saved (0.3.18) | tests of `kk` and of the window |
 | A question says for which program, and for what, "Always" and "1 hour" hold | tests of the windows; seen as pictures, dark. On the owner's PC since 0.3.8 |
 | `kk settings`: the audit log and the folder of the backups, after the owner's click | tests against a real OpenBao with a made-up HSM: denied, allowed, a key for another site refused, KeyKnock closed in the middle of the first backup, the settings changed while the question was open. On the owner's PC since 0.3.14 (2026-12-31) |
@@ -89,7 +89,8 @@ and dark; the program itself on made-up data. "Do not disturb" is new and only i
   in the corner, question and history windows was added in issue 12 and nobody has seen it yet.
 - A question that waits longer than eleven minutes, for example over a night.
 - **`kk` on macOS.** The tests ran on a Mac of GitHub for the first time on 2026-12-24: core, tray and windows pass, three tests of `kk` (`rust/kk/tests/kk.rs`) never ended.
-  The Keychain was asking a user who was not there; since 2026-12-26 the tests give it a key that is open to every program. With a real user macOS asks: see "For stage 6" in `rust.md`.
+  The Keychain was asking a user who was not there; since 2026-12-26 the tests give it a key that is open to every program.
+  One test written on 2026-12-27 did not, and every run on macOS ended at the limit of 40 minutes until 2027-01-02, so the tests of the tray did not run there. With a real user macOS asks: see "For stage 6" in `rust.md`.
 - A long run (days), sleep and wake of the PC, several questions at once from different clients.
 - OpenBao versions other than 2.7.4.
 - The SSH agent with a key of KeyKnock and a server on the internet, on Linux or macOS (only the tests), with a login by ECDSA, and with `scp`, `sftp` or a `git push`.

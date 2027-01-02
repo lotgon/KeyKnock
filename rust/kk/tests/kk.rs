@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
+use tokio::io::AsyncWriteExt as _;
 
 /// Not a test: what a program started by `kk run` does.
 #[test]
@@ -114,14 +115,12 @@ impl Kk {
         command
     }
 
-    async fn output(mut command: Command, input: &'static str) -> Output {
+    async fn output(mut command: Command, input: &str) -> Output {
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = command.spawn().unwrap();
-        let output = tokio::task::spawn_blocking(move || {
-            let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
-            child.wait_with_output().unwrap()
-        });
-        let output = output.await.unwrap();
+        // a test that fails ends its kk too: waiting for it, the test would never say that it failed
+        let mut child = tokio::process::Command::from(command).kill_on_drop(true).spawn().unwrap();
+        let _ = child.stdin.take().unwrap().write_all(input.as_bytes()).await;
+        let output = child.wait_with_output().await.unwrap();
         Output { code: output.status.code().unwrap(), text: String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned() }
     }
 
@@ -436,7 +435,7 @@ async fn a_closed_keyknock_ends_the_wait() {
     if no_bao() {
         return;
     }
-    let store = Store::new(0).await; // the owner does not answer
+    let store = Store::shared(0).await; // the owner does not answer
     // a runtime of its own: when it ends, the connections end, as with the process
     let keyknock = tokio::runtime::Runtime::new().unwrap();
     let host = {
